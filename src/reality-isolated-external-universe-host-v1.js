@@ -6,7 +6,7 @@ import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence} from './rea
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const phases=new Set(['claim','read','record']);
+const phases=new Set(['claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit']);
 
 // Consumption only. This route cannot configure Calendar, accept a Google
 // notification, publish a queue message, approve work or set up authority.
@@ -24,6 +24,20 @@ export async function configureIsolatedExternalUniverse({
  const auth=privateChatConfig(env);
  const db=readDatabase({user_id:owner,config:auth},env);
  if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey)throw unavailable();
+ // A dedicated, short-lived credential for this consented watch is optional.
+ // Never fall back to a generic Google credential or a calendar selected by the model.
+ let calendarAccess;
+ try{calendarAccess=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||'null')}catch{throw unavailable()}
+ const readScopedProviderAccess=calendarAccess?.owner_id===owner&&calendarAccess.channel_id===channel&&
+  uuid.test(calendarAccess.connection_id??'')&&typeof calendarAccess.calendar_id==='string'&&
+  typeof calendarAccess.access_token==='string'&&calendarAccess.scope==='https://www.googleapis.com/auth/calendar.events.readonly'&&
+  Date.parse(calendarAccess.expires_at)>now()?async(op,provider_event_id)=>{
+   if(op.owner_id!==owner||op.channel_id!==channel||op.connection_id!==calendarAccess.connection_id||
+      op.channel_revision!==calendarAccess.channel_revision||Date.parse(calendarAccess.expires_at)<=now())return null;
+   return {...op,status:'CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS',provider_event_id,
+    calendar_id:calendarAccess.calendar_id,access_token:calendarAccess.access_token,scope:calendarAccess.scope,
+    read_only:true,execution_authorized:false,external_actions_authorized:false,installation_authorized:false,production_changed:false};
+  }:undefined;
  const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
  const invokeLedger=async(phase,payload)=>{
   if(!phases.has(phase)||payload?.owner_id!==owner||!uuid.test(payload?.event_id??''))return null;
@@ -35,7 +49,7 @@ export async function configureIsolatedExternalUniverse({
   if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
   return response.json();
  };
- return {callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,
+ return {callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,fetchImpl,readScopedProviderAccess,
   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),
   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.OPENAI_API_KEY,fetchImpl})})};
 }

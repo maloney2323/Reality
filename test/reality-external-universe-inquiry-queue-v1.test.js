@@ -92,3 +92,79 @@ test('external queue uses scoped follow-up or abstains without a prompt, objecti
   assert.deepEqual(selectedRequests,take?['read_1','read_1']:[]);
  }
 });
+
+test('a business wake uses fresh Calendar evidence and independent learning in the same inquiry',async()=>{
+ const hash=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
+ const connection_id=uuid(8),channel_id=uuid(9),channel_revision=sha('0'),read_id=uuid(10);
+ const event='work-event-1';
+ const scope={...delivery,source_ref:'provider:google-calendar:'+hash([delivery.owner_id,connection_id,event]).slice(7)};
+ const base={...common,...scope};
+ const option={id:'read_1',owner_id:scope.owner_id,source_ref:scope.source_ref,read_only:true,
+  exact_read_authorized:true,basis_sha256:sha('e'),description:'Get current status',max_cost_units:1};
+ const original={owner_id:scope.owner_id,source_ref:scope.source_ref,known_at:at,
+  source_read_authorized:true,observation_receipt_sha256:scope.evidence_receipt_sha256,
+  evidence_basis_sha256:sha('c'),observation:'The upcoming handover is scheduled.'};
+ const claim='The old handover was completed.';
+ const external_experiences=[{observation:{owner_id:scope.owner_id,source_ref:'provider:prior-event',
+  observation_id:uuid(11),receipt_sha256:sha('4'),claim,known_at:'2026-03-01T00:00:00Z',
+  source_read_authorized:true},verification:{owner_id:scope.owner_id,source_ref:'independent:receipt-register',
+  verification_id:uuid(12),receipt_sha256:sha('5'),target_observation_id:uuid(11),target_receipt_sha256:sha('4'),
+  target_claim_sha256:hash(claim),verified_at:'2026-03-01T00:00:01Z',schema:'reality-independent-external-outcome-readback-v1',
+  standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}}];
+ for(const [take,withdraw] of [[true,false],[false,false],[true,true]]){
+  let saved=null,fetches=0,recorded=0,reads=0;
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at)+500,
+   async invokeLedger(phase,request){
+    if(phase==='claim'){
+     assert.equal(request.fresh_calendar_available,true);
+     return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',
+      model_inquiry_authorized:true,follow_up_model_reserved:true};
+    }
+    if(phase==='read'){
+     reads++;
+     const snapshot={...base,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+      observations:[original],authorized_read_options:[option],external_experiences:withdraw&&reads>=4?[]:external_experiences};
+     if(!request.evidence_option_id)return snapshot;
+     if(!saved)return {...base,status:'UNIVERSE_FRESH_READ_REQUIRED'};
+     return {...snapshot,selected_option_id:'read_1',selected_option_sha256:option.basis_sha256,selected_observation:saved};
+    }
+    const op={...request,...base,connection_id,channel_id,channel_revision,read_id};
+    if(phase==='fresh_reserve')return {...op,status:'CALENDAR_EXACT_READ_RESERVED'};
+    if(phase==='fresh_current')return {...op,status:'CALENDAR_EXACT_READ_CURRENT'};
+    if(phase==='fresh_access')return {...op,status:'CALENDAR_EXACT_PRIVATE_LOCATOR',provider_event_id:event};
+    if(phase==='fresh_commit'){
+     saved={...request.observation,source_read_authorized:true,observation_receipt_sha256:sha('6'),
+      evidence_basis_sha256:request.observation.provider_revision_sha256};
+     return {...op,status:'CALENDAR_EXACT_READ_RECORDED',observation_receipt_sha256:sha('6'),
+      provider_revision_sha256:saved.evidence_basis_sha256};
+    }
+    assert.equal(phase,'record');recorded++;
+    assert.equal(request.evidence_option_id,take?'read_1':undefined);
+    return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('d'),
+     decision:JSON.parse(request.decision_text)};
+   },async readScopedProviderAccess(op,locator){
+    assert.equal(locator,event);
+    return {...op,read_only:true,execution_authorized:false,external_actions_authorized:false,
+     installation_authorized:false,production_changed:false,status:'CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS',
+     provider_event_id:locator,calendar_id:'test@example.test',access_token:'fixture-only',
+     scope:'https://www.googleapis.com/auth/calendar.events.readonly'};
+   },async fetchImpl(url){
+    fetches++;assert.match(url,/work-event-1/);
+    return {ok:true,json:async()=>({id:event,etag:'rev-1',status:'confirmed',summary:'Handover moved to Thursday'})};
+   },async selectEvidence({options,evidence}){
+    assert.equal(options[0].id,'read_1');assert.equal(evidence.length,2);
+    return {choice:take?'read_1':'none'};
+   },async review({evidence,objective}){
+    assert.equal(objective,undefined);
+    assert.match(evidence.at(-1).observation,/DISPROVEN/);
+    assert.doesNotMatch(JSON.stringify(evidence),/fixture-only|work-event-1/);
+    if(take)assert.match(evidence[1].observation,/Handover moved to Thursday/);
+    return {mode:'defer',reason:'The schedule is not independent proof of completion.',next_step:'',
+     evidence_ids:evidence.map(x=>x.id)};
+   }});
+   const result=await handler(scope,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+   assert.equal(result.status,withdraw?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_RECORDED');
+   assert.equal(fetches,take?1:0);assert.equal(recorded,withdraw?0:1);
+ }
+});

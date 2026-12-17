@@ -261,6 +261,74 @@ BEGIN
  DELETE FROM reality_internal.external_universe_inquiry_v1 WHERE event_id IN (next_event,third_event);
  DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=third_event;
  DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=next_event;
+ -- A separate trusted receipt, a new ordinary event, the exact provider read
+ -- and a later decision share the real SQL boundary (no model or OAuth).
+ INSERT INTO reality_internal.external_universe_verified_readback_v1(target_event_id,external_observation,verifier_readback)
+ VALUES((delivery->>'event_id')::uuid,
+   jsonb_build_object('owner_id',owner,'source_ref',delivery->>'source_ref','observation_id',delivery->>'event_id',
+    'receipt_sha256',delivery->>'evidence_receipt_sha256','claim','The prior event was confirmed.',
+    'known_at',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'source_read_authorized',true),
+   jsonb_build_object('owner_id',owner,'source_ref','independent:receiving','standing','CURRENT_VERIFIED',
+    'verification_id',pg_catalog.gen_random_uuid(),'receipt_sha256',other,'target_observation_id',delivery->>'event_id',
+    'target_receipt_sha256',delivery->>'evidence_receipt_sha256','disposition','DISPROVEN','read_only',true,
+    'target_claim_sha256','sha256:'||encode(sha256(convert_to(to_json('The prior event was confirmed.'::text)::text,'UTF8')),'hex'),
+    'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1'));
+ UPDATE reality_internal.owner_routine_delegations_v1 SET max_daily_inquiries=daily_reserved+2 WHERE owner_id=owner;
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(intake_wake_sha256,source_provider,owner_id,
+   source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id)
+ VALUES(hash,'google-calendar',owner,delivery->>'source_ref','sha256:'||repeat('5',64),'sha256:'||repeat('6',64),
+   clock_timestamp(),'New event update.','business_event-1') RETURNING event_id INTO next_event;
+ result:=delivery||jsonb_build_object('event_id',next_event,'evidence_receipt_sha256','sha256:'||repeat('6',64));
+ inquiry:=public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','claim',
+   result||'{"fresh_calendar_available":true}');
+ act:=result||jsonb_build_object('claim_id',inquiry->>'claim_id');
+ evidence:=reality_internal.external_universe_inquiry_v1('read',act);
+ option_sha:=evidence->'authorized_read_options'->0->>'basis_sha256';
+ IF option_sha IS NULL OR evidence->'external_experiences'->0->'verification'->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+  OR evidence::text LIKE '%business_event-1%' OR has_table_privilege('service_role',
+   'reality_internal.external_universe_verified_readback_v1','INSERT')
+  OR public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','verify',act) IS NOT NULL
+ THEN RAISE EXCEPTION 'fresh offer or independent learning missing, exposed, or forgeable'; END IF;
+ act:=act||jsonb_build_object('evidence_option_id','read_1','evidence_option_sha256',option_sha);
+ IF reality_internal.external_universe_inquiry_v1('read',act)->>'status' IS DISTINCT FROM 'UNIVERSE_FRESH_READ_REQUIRED'
+ THEN RAISE EXCEPTION 'fresh option did not require a provider read'; END IF;
+ pag:=reality_internal.external_universe_inquiry_v1('fresh_reserve',act);
+ IF pag->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RESERVED'
+  OR reality_internal.external_universe_inquiry_v1('fresh_reserve',act) IS NOT NULL
+ THEN RAISE EXCEPTION 'read was not exactly reserved once'; END IF;
+ pag:=pag||jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION');
+ IF reality_internal.external_universe_inquiry_v1('fresh_current',pag)->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_CURRENT'
+  OR reality_internal.external_universe_inquiry_v1('fresh_access',pag)->>'provider_event_id' IS DISTINCT FROM 'business_event-1'
+ THEN RAISE EXCEPTION 'private reader cannot resolve the exact current locator'; END IF;
+ pag:=pag||jsonb_build_object('observation',jsonb_build_object('owner_id',owner,'source_ref',delivery->>'source_ref',
+   'provider_revision_sha256','sha256:'||repeat('7',64),'known_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'effective_at',NULL,'observation','Fresh provider result.'));
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+ IF reality_internal.external_universe_inquiry_v1('fresh_commit',pag) IS NOT NULL
+ THEN RAISE EXCEPTION 'revoked read reached commit'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+ lease:=reality_internal.external_universe_inquiry_v1('fresh_commit',pag);
+ evidence:=reality_internal.external_universe_inquiry_v1('read',act);
+ IF lease->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RECORDED' OR reality_internal.external_universe_inquiry_v1('fresh_commit',pag) IS NOT NULL
+  OR evidence->'selected_observation'->>'observation_receipt_sha256' IS DISTINCT FROM lease->>'observation_receipt_sha256'
+  OR evidence->'selected_observation'->>'observation' IS DISTINCT FROM 'Fresh provider result.'
+  OR reality_internal.external_universe_inquiry_v1('read',act) IS DISTINCT FROM evidence
+ THEN RAISE EXCEPTION 'fresh evidence was not durable or exact'; END IF;
+ act:=act||jsonb_build_object('decision_text',d,'basis_sha256',other,
+  'prior_advisory_receipt_sha256',evidence->'prior_findings'->>'decision_receipt_sha256',
+  'decision_sha256','sha256:'||encode(sha256(convert_to(d,'UTF8')),'hex'));
+ BEGIN
+  UPDATE reality_internal.external_universe_verified_readback_v1 SET verifier_readback=jsonb_set(verifier_readback,'{standing}','"WITHDRAWN"');
+  IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL THEN RAISE EXCEPTION 'withdrawn learning recorded'; END IF;
+  RAISE EXCEPTION 'synthetic verification rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic verification rollback' THEN RAISE; END IF;
+ END;
+ IF reality_internal.external_universe_inquiry_v1('record',act)->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+ THEN RAISE EXCEPTION 'fresh read and independent verification did not reach recording together'; END IF;
+ DELETE FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=next_event;
+ DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=next_event;
  -- The earlier fixture already leased this wake, so expire only its synthetic lease.
  UPDATE reality_internal.calendar_evidence_wake_v1 SET claim_until=now()-interval '1 second' WHERE wake_sha256=other;
  lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2);

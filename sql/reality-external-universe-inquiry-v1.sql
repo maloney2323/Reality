@@ -9,8 +9,21 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_universe_inquiry_v1 (
 );
 ALTER TABLE reality_internal.external_universe_inquiry_v1
  ADD COLUMN IF NOT EXISTS offered_event_id uuid REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
- ADD COLUMN IF NOT EXISTS selected_read_sha256 text;
+ ADD COLUMN IF NOT EXISTS selected_read_sha256 text,
+ ADD COLUMN IF NOT EXISTS offer_fresh_read boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS fresh_read_id uuid,
+ ADD COLUMN IF NOT EXISTS fresh_read_observation jsonb;
 REVOKE ALL ON TABLE reality_internal.external_universe_inquiry_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+-- Only the independently controlled verifier may populate this private
+-- projection. There is no write phase on the Universe or Calendar RPC.
+CREATE TABLE IF NOT EXISTS reality_internal.external_universe_verified_readback_v1(
+ target_event_id uuid PRIMARY KEY REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ verifier_readback jsonb NOT NULL CHECK(jsonb_typeof(verifier_readback)='object'),
+ external_observation jsonb NOT NULL CHECK(jsonb_typeof(external_observation)='object')
+);
+ALTER TABLE reality_internal.external_universe_verified_readback_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_universe_verified_readback_v1 FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
@@ -22,8 +35,9 @@ DECLARE
  claimed uuid; id uuid; at_time timestamptz; receipt text;
  remaining integer; reserve_count integer; potentially_useful uuid;
  follow_up jsonb; listed_option jsonb; follow_up_sha text; requested_option boolean;
+ fresh boolean; exact_scope jsonb; exact_observation jsonb; experiences jsonb;
 BEGIN
- IF coalesce(p_phase,'') NOT IN ('claim','read','record') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
+ IF coalesce(p_phase,'') NOT IN ('claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
   OR p->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
   OR coalesce(p->>'event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' THEN RETURN NULL; END IF;
  id:=(p->>'event_id')::uuid;
@@ -66,7 +80,8 @@ BEGIN
   IF review.claim_until>at_time THEN RETURN common||jsonb_build_object('status','UNIVERSE_EXTERNAL_INQUIRY_BUSY'); END IF;
   -- The current and immediately preceding versions are available up front.
   -- At most one older version on this exact watch may be offered separately.
-  IF remaining>=2 THEN
+  fresh:=coalesce(remaining>=2 AND p->'fresh_calendar_available'='true'::jsonb AND anchor.private_provider_event_id IS NOT NULL,false);
+  IF remaining>=2 AND NOT fresh THEN
    SELECT e.event_id INTO potentially_useful
    FROM reality_internal.external_business_observation_outbox_v1 e
    JOIN reality_internal.calendar_evidence_wake_v1 e_wake ON e_wake.wake_sha256=e.intake_wake_sha256
@@ -75,7 +90,7 @@ BEGIN
     AND e_wake.channel_id=w.channel_id AND e_wake.envelope->>'channel_revision'=w.channel_revision
    ORDER BY e.known_at DESC,e.event_id OFFSET 1 LIMIT 1;
   END IF;
-  reserve_count:=CASE WHEN potentially_useful IS NULL THEN 1 ELSE 2 END;
+  reserve_count:=CASE WHEN potentially_useful IS NULL AND NOT fresh THEN 1 ELSE 2 END;
   UPDATE reality_internal.owner_routine_delegations_v1
   SET daily_reserved=CASE WHEN daily_date=current_date THEN daily_reserved+reserve_count ELSE reserve_count END,
    daily_date=current_date,last_reserved_at=at_time,updated_at=at_time
@@ -83,13 +98,14 @@ BEGIN
    AND (CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)+reserve_count<=max_daily_inquiries;
   IF NOT FOUND THEN RETURN NULL; END IF;
   claimed:=pg_catalog.gen_random_uuid();
-  INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,claim_id,claim_until,offered_event_id)
-  VALUES(id,claimed,at_time+interval '2 minutes',potentially_useful)
+  INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,claim_id,claim_until,offered_event_id,offer_fresh_read)
+  VALUES(id,claimed,at_time+interval '2 minutes',potentially_useful,fresh)
   ON CONFLICT (event_id) DO UPDATE SET claim_id=excluded.claim_id,claim_until=excluded.claim_until,
-   offered_event_id=excluded.offered_event_id,snapshot_sha256=NULL,selected_read_sha256=NULL;
+   offered_event_id=excluded.offered_event_id,offer_fresh_read=excluded.offer_fresh_read,
+   snapshot_sha256=NULL,selected_read_sha256=NULL,fresh_read_id=NULL,fresh_read_observation=NULL;
   RETURN common||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_LEASED','claim_id',claimed,
    'scope','EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1','model_inquiry_authorized',true,
-   'follow_up_model_reserved',potentially_useful IS NOT NULL);
+   'follow_up_model_reserved',fresh OR potentially_useful IS NOT NULL);
  END IF;
 
  IF review.claim_id IS NULL OR p->>'claim_id' IS DISTINCT FROM review.claim_id::text OR review.claim_until<=at_time
@@ -109,8 +125,16 @@ BEGIN
    AND (e.event_id=id OR e.known_at<anchor.known_at)
    AND e_wake.channel_id=w.channel_id AND e_wake.envelope->>'channel_revision'=w.channel_revision
    AND e.event_id IS DISTINCT FROM review.offered_event_id
-  ORDER BY e.known_at DESC,e.event_id LIMIT CASE WHEN review.offered_event_id IS NULL THEN 4 ELSE 2 END) o;
- IF review.offered_event_id IS NOT NULL THEN
+  ORDER BY e.known_at DESC,e.event_id LIMIT CASE WHEN review.offer_fresh_read OR review.offered_event_id IS NOT NULL THEN 2 ELSE 4 END) o;
+ IF review.offer_fresh_read THEN
+  IF anchor.private_provider_event_id IS NULL THEN RETURN NULL; END IF;
+  follow_up_sha:='sha256:'||encode(sha256(convert_to(jsonb_build_array('calendar-exact-read-v1',review.claim_id,
+   anchor.evidence_receipt_sha256,w.channel_revision,anchor.private_provider_event_id)::text,'UTF8')),'hex');
+  listed_option:=jsonb_build_object('id','read_1','owner_id',anchor.owner_id,'source_ref',anchor.source_ref,
+   'read_only',true,'exact_read_authorized',true,'basis_sha256',follow_up_sha,'max_cost_units',1,
+   'description','Read the current provider record again. Use only if it could change the understanding.');
+  follow_up:=review.fresh_read_observation;
+ ELSIF review.offered_event_id IS NOT NULL THEN
   SELECT jsonb_build_object('owner_id',e.owner_id,'source_ref',e.source_ref,'source_read_authorized',true,
    'observation_receipt_sha256',e.evidence_receipt_sha256,'evidence_basis_sha256',e.provider_revision_sha256,
    'observation',e.observation,'known_at',to_char(e.known_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -152,24 +176,86 @@ BEGIN
    AND CASE WHEN jsonb_typeof(h.receipt->'decision'->'findings')='array'
        THEN jsonb_array_length(h.receipt->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
  ORDER BY (h.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1;
- fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior,listed_option)::text,'UTF8')),'hex');
+
+ -- Only independently written readbacks for earlier, source-scoped events
+ -- enter a later inquiry. A withdrawn result changes the recorded basis.
+ SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb) INTO experiences
+ FROM (SELECT e.known_at,e.event_id,
+  jsonb_build_object('observation',v.external_observation,'verification',v.verifier_readback) AS item
+  FROM reality_internal.external_universe_verified_readback_v1 v
+  JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
+  JOIN reality_internal.calendar_evidence_wake_v1 ew ON ew.wake_sha256=e.intake_wake_sha256
+  WHERE e.owner_id=anchor.owner_id AND e.known_at<anchor.known_at
+    AND ew.channel_id=w.channel_id AND ew.envelope->>'channel_revision'=w.channel_revision
+    AND v.external_observation->>'owner_id'=anchor.owner_id::text
+    AND v.external_observation->>'source_ref'=e.source_ref
+    AND v.external_observation->>'observation_id'=e.event_id::text
+    AND v.external_observation->>'receipt_sha256'=e.evidence_receipt_sha256
+    AND v.verifier_readback->>'owner_id'=anchor.owner_id::text
+    AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
+  ORDER BY e.known_at DESC,e.event_id LIMIT 2) x;
+ fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior,listed_option,experiences)::text,'UTF8')),'hex');
+
+ IF p_phase IN ('fresh_reserve','fresh_current','fresh_access','fresh_commit') THEN
+  IF NOT review.offer_fresh_read OR NOT requested_option OR review.snapshot_sha256 IS DISTINCT FROM fingerprint
+   OR review.fresh_read_observation IS NOT NULL THEN RETURN NULL; END IF;
+  exact_scope:=(common-'kind')||jsonb_build_object('claim_id',review.claim_id,'evidence_option_id','read_1',
+   'evidence_option_sha256',follow_up_sha,'connection_id',w.connection_id,'channel_id',w.channel_id,
+   'channel_revision',w.channel_revision);
+  IF p_phase='fresh_reserve' THEN
+   IF review.fresh_read_id IS NOT NULL OR review.selected_read_sha256 IS NOT NULL THEN RETURN NULL; END IF;
+   claimed:=pg_catalog.gen_random_uuid();
+   UPDATE reality_internal.external_universe_inquiry_v1 SET fresh_read_id=claimed,selected_read_sha256=follow_up_sha
+   WHERE event_id=id;
+   RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_READ_RESERVED','read_id',claimed);
+  END IF;
+  IF review.fresh_read_id IS NULL OR review.selected_read_sha256 IS DISTINCT FROM follow_up_sha
+   OR p->>'read_id' IS DISTINCT FROM review.fresh_read_id::text OR p->>'channel_id' IS DISTINCT FROM w.channel_id::text
+   OR p->>'connection_id' IS DISTINCT FROM w.connection_id::text
+   OR p->>'channel_revision' IS DISTINCT FROM w.channel_revision THEN RETURN NULL; END IF;
+  exact_scope:=exact_scope||jsonb_build_object('read_id',review.fresh_read_id);
+  IF p_phase='fresh_current' THEN
+   RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_READ_CURRENT');
+  ELSIF p_phase='fresh_access' THEN
+   RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_PRIVATE_LOCATOR','provider_event_id',anchor.private_provider_event_id);
+  END IF;
+  exact_observation:=p->'observation';
+  IF jsonb_typeof(exact_observation) IS DISTINCT FROM 'object'
+   OR exact_observation->>'owner_id' IS DISTINCT FROM anchor.owner_id::text
+   OR exact_observation->>'source_ref' IS DISTINCT FROM anchor.source_ref
+   OR coalesce(exact_observation->>'provider_revision_sha256','') !~ '^sha256:[0-9a-f]{64}$'
+   OR coalesce(length(exact_observation->>'observation'),0) NOT BETWEEN 1 AND 1600
+   OR coalesce(exact_observation->>'known_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+   OR (exact_observation->>'known_at')::timestamptz<anchor.known_at
+   OR (exact_observation->>'known_at')::timestamptz>at_time+interval '5 seconds' THEN RETURN NULL; END IF;
+  receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_array('fresh-calendar-observation-v1',review.fresh_read_id,exact_observation)::text,'UTF8')),'hex');
+  follow_up:=jsonb_build_object('owner_id',anchor.owner_id,'source_ref',anchor.source_ref,'source_read_authorized',true,
+   'observation_receipt_sha256',receipt,'evidence_basis_sha256',exact_observation->>'provider_revision_sha256',
+   'observation',exact_observation->>'observation','known_at',exact_observation->>'known_at','effective_at',exact_observation->>'effective_at');
+  UPDATE reality_internal.external_universe_inquiry_v1 SET fresh_read_observation=follow_up WHERE event_id=id;
+  RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_READ_RECORDED','observation_receipt_sha256',receipt,
+   'provider_revision_sha256',exact_observation->>'provider_revision_sha256');
+ END IF;
 
  IF p_phase='read' THEN
   IF review.snapshot_sha256 IS NOT NULL AND review.snapshot_sha256<>fingerprint THEN RETURN NULL; END IF;
   IF requested_option AND (review.snapshot_sha256 IS DISTINCT FROM fingerprint OR
       (review.selected_read_sha256 IS NOT NULL AND review.selected_read_sha256<>follow_up_sha))
   THEN RETURN NULL; END IF;
+  IF requested_option AND review.offer_fresh_read AND follow_up IS NULL THEN
+   RETURN common||jsonb_build_object('status','UNIVERSE_FRESH_READ_REQUIRED','claim_id',review.claim_id);
+  END IF;
   UPDATE reality_internal.external_universe_inquiry_v1 SET snapshot_sha256=fingerprint,
    selected_read_sha256=CASE WHEN requested_option THEN follow_up_sha ELSE selected_read_sha256 END WHERE event_id=id;
   RETURN common||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT','claim_id',review.claim_id,
-   'model_inquiry_authorized',true,'observations',snapshot,'prior_findings',prior,
+   'model_inquiry_authorized',true,'observations',snapshot,'prior_findings',prior,'external_experiences',experiences,
    'authorized_read_options',CASE WHEN listed_option IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(listed_option) END)
    ||CASE WHEN requested_option THEN jsonb_build_object('selected_option_id','read_1',
      'selected_option_sha256',follow_up_sha,'selected_observation',follow_up) ELSE '{}'::jsonb END;
  END IF;
 
  decision_text:=p->>'decision_text';
- IF (requested_option AND review.selected_read_sha256 IS DISTINCT FROM follow_up_sha)
+ IF (requested_option AND (review.selected_read_sha256 IS DISTINCT FROM follow_up_sha OR follow_up IS NULL))
   OR (NOT requested_option AND review.selected_read_sha256 IS NOT NULL)
   OR p->>'prior_advisory_receipt_sha256' IS DISTINCT FROM prior->>'decision_receipt_sha256'
   OR review.snapshot_sha256 IS DISTINCT FROM fingerprint OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
@@ -231,7 +317,7 @@ BEGIN
  IF p_path='calendar' AND p_phase IN ('read','enqueue','lease','access','commit','dispatch','ack','cursor_expired') THEN
   RETURN reality_internal.calendar_evidence_delivery_v1(p_phase,p_channel,p_payload);
  END IF;
- IF p_path='universe' AND p_phase IN ('claim','read','record')
+ IF p_path='universe' AND p_phase IN ('claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit')
   AND p_payload->>'owner_id'=p_owner::text
   AND coalesce(p_payload->>'event_id','') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' THEN
   requested_event:=(p_payload->>'event_id')::uuid;
