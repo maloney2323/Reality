@@ -62,8 +62,7 @@ LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $src$
 DECLARE a reality_internal.external_business_observation_outbox_v1%rowtype;
 BEGIN
  SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 e
- WHERE e.event_id=p_event AND e.owner_id=p_owner AND e.evidence_receipt_sha256=p_receipt
-  AND e.known_at<=pg_catalog.clock_timestamp();
+ WHERE e.event_id=p_event AND e.owner_id=p_owner AND e.evidence_receipt_sha256=p_receipt;
  IF NOT FOUND THEN RETURN; END IF;
  IF a.source_provider='google-calendar' THEN
   RETURN QUERY SELECT w.channel_id,w.channel_revision,w.grant_activated_at,w.expires_at,w.connection_id
