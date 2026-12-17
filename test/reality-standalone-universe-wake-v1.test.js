@@ -101,6 +101,7 @@ test('external changes can reconsider a same-owner advisory without importing ol
   const saved=await f.args.readExact(s);
   // The earlier raw observation can still be in the history window.
   return {...saved,observations:[saved.observations[0],{...saved.observations[1],
+   source_ref:source,known_at:'2026-12-15T10:00:00Z',
    observation_receipt_sha256:prior.anchor_receipt_sha256}],prior_findings:prior};
  },
   async review({evidence,universePPF}){
@@ -109,7 +110,12 @@ test('external changes can reconsider a same-owner advisory without importing ol
    assert.equal(saved.prior_anchor_receipt_sha256,sha('c'));
    assert.equal(saved.current_applicability_verified,false);
    assert.equal(saved.findings[0].evidence_ids,undefined);
-   assert.deepEqual(universePPF.evidence_horizons.past.known_before_anchor,['evidence_3']);
+   assert.deepEqual(universePPF.evidence_horizons.past.known_before_anchor,['evidence_2','evidence_3']);
+   const comparison=universePPF.present.temporal_relation;
+   assert.equal(comparison.status,'SOURCE_EVIDENCE_CHANGED');
+   assert.equal(comparison.past.proof_ref,sha('2'));
+   assert.equal(comparison.future.reconsider_source_dependent_conclusions,true);
+   assert.equal(comparison.change_cause_verified,false);
    return {mode:'defer',reason:'The earlier estimate is not a verified count.',next_step:'',evidence_ids:['evidence_1']};
   },async recordExact(s){rec=s;return f.args.recordExact(s);}};
  assert.equal((await stimulateStandaloneUniverse(opts)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
@@ -124,7 +130,7 @@ test('external changes can reconsider a same-owner advisory without importing ol
  }
  let reads=0;
  const changed=await stimulateStandaloneUniverse({...opts,claimExact:x.args.claimExact,async readExact(s){
-  return {...await x.args.readExact(s),prior_findings:{...prior,decision_receipt_sha256:++reads===1?sha('d'):sha('e')}};
+  return {...await opts.readExact(s),prior_findings:{...prior,decision_receipt_sha256:++reads===1?sha('d'):sha('e')}};
  },recordExact:async()=>assert.fail('changed history reached recording')});
  assert.equal(changed.status,'UNIVERSE_WAKE_BASIS_CHANGED');
 });

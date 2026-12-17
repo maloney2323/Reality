@@ -945,7 +945,10 @@ export async function stimulateStandaloneUniverse({
  const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest([scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
- const prior=related.filter(row=>row.source_ref===scope.source_ref&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
+ // An advisory may be newer than the real historical read, but is not
+ // provider evidence and must not displace it in the temporal comparison.
+ const prior=related.filter(row=>row.source_ref===scope.source_ref&&
+  signedShiftSHA.test(row.evidence_basis_sha256||'')&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0];
  const ppf=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?projectOperationalInquiryHorizon({
   binding:basis,scope:[scope.owner_id,'standalone-external-observation'],sourceRef:scope.source_ref,scopedDiscovery:true,
