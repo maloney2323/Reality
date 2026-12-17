@@ -133,3 +133,87 @@ test('handled or withdrawn native outcomes do not repeat the provider read',asyn
   assert.deepEqual(f.calls,['target']);
  }
 });
+
+test('preview queue invokes the actual verifier and separates proof-source credentials from Ledger credentials',async()=>{
+ const {configureIsolatedIndependentOutcomeVerifier,EXTERNAL_OUTCOME_TOPIC}=
+  await import('../src/reality-isolated-external-outcome-verifier-host-v1.js');
+ const project='txqgqqievsttobujcsli';
+ const database='https://'+project+'.supabase.co';
+ const provider='https://receiving.example.test/proofs/exact';
+ const binding={
+  owner:scope.owner_id,target:scope.target_observation_id,receipt:scope.target_receipt_sha256,
+  allowance:exact.source_grant_id,source_system:exact.source_system,source_ref:exact.source_ref,
+  attestation:'f'.repeat(64),proof_url:provider,access_token:'the-scoped-provider-token',
+  expires_at:'2026-12-16T18:04:00.000Z'
+ };
+ const env={
+  VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  VERCEL_DEPLOYMENT_ID:'dpl_test',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_SUPABASE_URL:database,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_test',
+  REALITY_CHAT_RECEIPT_HMAC_KEY:'secret-test-value-unique',
+  REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify(binding)
+ };
+ const fixture=createFixture();
+ const trace=[];
+ const sdk={handleNodeCallback(fn){return (authenticated,notice,topic)=>{
+  if(authenticated!==true)throw Error('transport rejected');
+  return fn(notice,{topicName:topic});
+ }}};
+ let revoked=false,replay=null,unknown=false;
+ const deps={env,now,makeQueue:()=>sdk,
+  readDatabase:()=>({strictSecrets:true,project,url:database,secretKey:'the-db-token'}),
+  fetchImpl:async(url,options)=>{
+   assert.equal(options.redirect,'error');
+   if(url===provider){
+    trace.push('provider');
+    assert.equal(options.method,'GET');
+    assert.equal(options.headers.authorization,'Bearer the-scoped-provider-token');
+    assert.equal(options.body,undefined);
+    return Response.json({...fixture.proof,...(unknown?{outcome_check:'UNKNOWN'}:{})});
+   }
+   assert.equal(url,database+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1');
+   assert.equal(options.headers.authorization,'Bearer the-db-token');
+   assert.equal(options.headers.apikey,'the-db-token');
+   const {p_capability,p_owner,p_target,p_receipt,p_phase,p_payload}=JSON.parse(options.body);
+   assert.equal(p_owner,scope.owner_id);
+   assert.equal(p_target,scope.target_observation_id);
+   assert.equal(p_receipt,scope.target_receipt_sha256);
+   assert.equal(p_capability,binding.attestation);
+   trace.push(p_phase);
+   if(p_phase==='target')return Response.json((await fixture.params.ledger.query(
+    'read_external_outcome_verification_target_v1',Object.values(scope))).rows[0].value);
+   if(p_phase==='allowance')return Response.json(fixture.allowance);
+   if(p_phase==='replay'){
+    assert.deepEqual(p_payload,fixture.allowance);
+    return Response.json(replay??{...exact,...confined,status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
+   }
+   assert.equal(p_phase,'record');
+   assert.deepEqual(p_payload.allowance,fixture.allowance);
+   assert.equal(p_payload.proof.source_receipt_sha256,fixture.proof.source_receipt_sha256);
+   return Response.json(revoked?null:{...p_payload.proof,schema:'reality-independent-external-outcome-readback-v1',
+    standing:'CURRENT_VERIFIED',disposition:'CONFIRMED',verification_id:uuid(4),receipt_sha256:sha('d')});
+  }};
+ const {callback}=await configureIsolatedIndependentOutcomeVerifier(deps);
+ assert.throws(()=>callback(false,scope,EXTERNAL_OUTCOME_TOPIC),/transport rejected/);
+ assert.equal(callback(true,scope,'wrong').status,'EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+ assert.equal(callback(true,{...scope,owner_id:uuid(50)},EXTERNAL_OUTCOME_TOPIC).status,'EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+ assert.equal((await callback(true,{...scope,proof_url:provider},EXTERNAL_OUTCOME_TOPIC)).status,
+  'EXTERNAL_OUTCOME_TARGET_UNVERIFIED');
+ assert.deepEqual(trace,[]);
+ revoked=true;
+ assert.equal((await callback(true,scope,EXTERNAL_OUTCOME_TOPIC)).status,'EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
+ assert.deepEqual(trace.splice(0),['target','allowance','replay','provider','record']);
+ revoked=false;unknown=true;
+ assert.equal((await callback(true,scope,EXTERNAL_OUTCOME_TOPIC)).status,'EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+ assert.deepEqual(trace.splice(0),['target','allowance','replay','provider']);
+ unknown=false;
+ assert.equal((await callback(true,scope,EXTERNAL_OUTCOME_TOPIC)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
+ assert.deepEqual(trace.splice(0),['target','allowance','replay','provider','record']);
+ replay={...exact,...confined,status:'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',verification_id:uuid(4),receipt_sha256:sha('d')};
+ assert.equal((await callback(true,scope,EXTERNAL_OUTCOME_TOPIC)).recovered,true);
+ assert.deepEqual(trace,['target','allowance','replay']);
+ for(const change of [{VERCEL_ENV:'production'},{VERCEL_GIT_COMMIT_REF:'main'},
+  {REALITY_ISOLATE_CEO_REVIEW_REHEARSAL:'1'},{REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:undefined}]){
+  await assert.rejects(configureIsolatedIndependentOutcomeVerifier({...deps,env:{...env,...change}}),/NOT_CONFIGURED/);
+ }
+});

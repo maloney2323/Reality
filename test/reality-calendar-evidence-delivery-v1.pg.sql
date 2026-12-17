@@ -547,7 +547,30 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic outcome source revocation rollback' THEN RAISE; END IF;
  END;
- verified:=reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,allowance);
+ -- The hosted boundary is distinct from Calendar/Universe credentials and
+ -- pinned to this active allowance and exact owner/receipt.
+ INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+ VALUES('sha256:'||encode(sha256(convert_to(repeat('f',64),'UTF8')),'hex'),independent_grant,
+  clock_timestamp()+interval '10 minutes');
+ IF has_function_privilege('authenticated','public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
+  OR NOT has_function_privilege('service_role','public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
+  OR public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'target','{}') IS NOT NULL
+  OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),foreign_owner,prior_id,stored_receipt,'target','{}') IS NOT NULL
+  OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,current_receipt,'target','{}') IS NOT NULL
+  OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,'allowance','{}') IS DISTINCT FROM allowance
+ THEN RAISE EXCEPTION 'host verifier binding not exact and service-only'; END IF;
+ BEGIN
+  UPDATE reality_internal.isolate_external_outcome_verifier_v1 SET revoked_at=clock_timestamp()
+   WHERE source_grant_id=independent_grant;
+  IF public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,'record',
+    jsonb_build_object('allowance',allowance,'proof',proof)) IS NOT NULL
+  THEN RAISE EXCEPTION 'revoked verifier host wrote a receipt'; END IF;
+  RAISE EXCEPTION 'synthetic verifier host revocation rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic verifier host revocation rollback' THEN RAISE; END IF;
+ END;
+ verified:=public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,'record',
+  jsonb_build_object('allowance',allowance,'proof',proof));
  IF verified->>'disposition' IS DISTINCT FROM 'CONFIRMED'
  THEN RAISE EXCEPTION 'generic external outcome not independently recorded'; END IF;
  IF reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance)->>'receipt_sha256'

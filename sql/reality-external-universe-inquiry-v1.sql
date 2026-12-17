@@ -781,3 +781,48 @@ END $fn$;
 REVOKE ALL ON FUNCTION public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb) TO service_role;
 
+
+-- The independently hosted verifier has a separate, exact transport
+-- attestation. No business ingress, deadline, model or Chat credential may
+-- select this binding. It neither creates nor extends the source allowance.
+CREATE TABLE IF NOT EXISTS reality_internal.isolate_external_outcome_verifier_v1(
+ capability_sha256 text PRIMARY KEY CHECK(capability_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ source_grant_id uuid NOT NULL REFERENCES reality_internal.external_outcome_source_allowance_v1(source_grant_id),
+ expires_at timestamptz NOT NULL,
+ revoked_at timestamptz
+);
+ALTER TABLE reality_internal.isolate_external_outcome_verifier_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.isolate_external_outcome_verifier_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_isolate_external_outcome_verifier_v1(
+ p_capability text,p_owner uuid,p_target uuid,p_receipt text,p_phase text,p_payload jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host$
+DECLARE binding reality_internal.isolate_external_outcome_verifier_v1%rowtype; a jsonb;
+BEGIN
+ IF p_owner IS NULL OR p_target IS NULL OR coalesce(p_receipt,'') !~ '^sha256:[0-9a-f]{64}$'
+  OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
+  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record')
+  OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+ SELECT * INTO binding FROM reality_internal.isolate_external_outcome_verifier_v1
+ WHERE capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
+  AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_target,p_receipt);
+ IF a IS NULL OR a->>'source_grant_id' IS DISTINCT FROM binding.source_grant_id::text
+  OR binding.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+ IF p_phase='target' AND p_payload='{}' THEN
+  RETURN reality_internal.read_external_outcome_verification_target_v1(p_owner,p_target,p_receipt);
+ ELSIF p_phase='allowance' AND p_payload='{}' THEN
+  RETURN a;
+ ELSIF p_phase='replay' AND p_payload=a THEN
+  RETURN reality_internal.read_external_outcome_verifier_replay_v1(p_owner,p_target,p_receipt,a);
+ ELSIF p_phase='record' AND p_payload->'allowance'=a
+  AND p_payload->'proof'->>'target_receipt_sha256'=p_receipt THEN
+  RETURN reality_internal.record_external_outcome_under_allowance_v1(p_owner,p_target,p_payload->'proof',a);
+ END IF;
+ RETURN NULL;
+END $host$;
+REVOKE ALL ON FUNCTION public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)
+ TO service_role;

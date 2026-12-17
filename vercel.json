@@ -65,6 +65,14 @@
         }
       ]
     },
+    "api/reality/universe-independent-outcome-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-universe-independent-outcome-v1"
+        }
+      ]
+    },
     "api/reality/universe-external-evidence-queue.js": {
       "experimentalTriggers": [
         {
