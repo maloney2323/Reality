@@ -87,7 +87,7 @@ test('direct route is GET-only, authenticated, and returns before conversation o
  const end=api.indexOf("if(req.method==='GET'&&String(req.query?.list",start);
  assert.ok(api.indexOf("if(!session)fail('CHAT_SIGN_IN_REQUIRED',401)")<start && start>0);
  assert.ok(end>start&&end<api.indexOf("const conversationId=",end));
- const block=api.slice(start,end);
+ const block=api.slice(start,api.indexOf("if(req.query?.qualification_intake",start));
  assert.match(block,/directIsolatedRehearsalScope\(\{session\}\)/);
  assert.match(block,/CHAT_SCOPE_REVIEW_UNAVAILABLE/);
  assert.doesNotMatch(block,/await|request_id|execute|assertSameOrigin|body/);
@@ -98,16 +98,22 @@ test('mobile deep link has its own read-only render, and never renders an approv
  const els=new Map(),calls=[];
  const sandbox={el:id=>{if(!els.has(id))els.set(id,{removeAttribute(attr){delete this[attr]}});return els.get(id)},
   AbortSignal,URLSearchParams,location:{search:'?review=RLT-01'},realityCurrentRoute:()=>'chat',
-  fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>out}}};
+  fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>args[0].includes('qualification_intake')?
+   {ok:true,qualification_intake:{job_id:'RLT-01',status:'RLT01_EXACT_SCOPE_READY_TO_REGISTER',
+    scope_fingerprint:'sha256:'+'a'.repeat(64),owner_approval_ready:false,new_original_admitted:false,
+    shift_started:false,execution_authorized:false,installation_authorized:false,production_changed:false}}:out}}};
  let out={ok:true,scope:direct(fixture)};
  vm.runInNewContext(script,sandbox);
  await sandbox.loadPinnedRehearsal(false);
  assert.equal(calls.length,0);
  await sandbox.loadPinnedRehearsal(true);
- assert.equal(calls.length,1);
+ assert.equal(calls.length,2);
  assert.equal(calls[0][0],'/api/reality/personal-chat?scope_review=RLT-01');
  assert.equal(calls[0][1].method,undefined);
  assert.equal(calls[0][1].body,undefined);
+ assert.equal(calls[1][0],'/api/reality/personal-chat?qualification_intake=RLT-01');
+ assert.equal(calls[1][1].method,undefined);
+ assert.equal(els.get('privatePinnedRehearsalRegister').hidden,false);
  assert.equal(els.get('privatePinnedRehearsalTitle').textContent,'RLT-01 scope review');
  assert.match(els.get('privatePinnedRehearsalBody').textContent,/Nothing was approved or started/);
  out={...out,scope:{...out.scope,signed_approval_ready:true}};

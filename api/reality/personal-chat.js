@@ -1,3 +1,4 @@
+import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
 import {isolatedRehearsalReview,directIsolatedRehearsalScope} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
 import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
@@ -143,6 +144,26 @@ export default async function handler(req,res){
    const scope=directIsolatedRehearsalScope({session});
    if(!scope)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
    return res.status(200).json({ok:true,scope});
+  }
+  if(req.query?.qualification_intake==='RLT-01'){
+   if(!directIsolatedRehearsalScope({session}))fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
+   if(Object.keys(req.query).length!==1)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
+   const register=req.method==='POST';
+   if(register&&(!req.headers?.origin||
+      !String(req.headers['content-type']||'').toLowerCase().startsWith('application/json')||
+      Object.keys(req.body||{}).sort().join(',')!=='action,scope_fingerprint'||
+      req.body?.action!=='REGISTER_FOR_QUALIFICATION'||
+      !/^sha256:[a-f0-9]{64}$/.test(req.body?.scope_fingerprint||'')))
+    fail('CHAT_EXACT_INTAKE_CONFIRMATION_REQUIRED',400);
+   try{
+    const qualification_intake=await requestRlt01Intake({session,
+      db:resolvePrivateConversationDatabase(session),call:shiftRpc,
+      mode:register?'register':'read',fingerprint:register?req.body.scope_fingerprint:null});
+    return res.status(200).json({ok:true,qualification_intake});
+   }catch{
+    return res.status(503).json({ok:false,error:'RLT01_INTAKE_NOT_INDEPENDENTLY_VERIFIED',
+     check_saved_status:true,shift_started:false,execution_authorized:false,installation_authorized:false});
+   }
   }
   if(req.method==='GET'&&String(req.query?.list||'')==='1')
    return res.status(200).json({ok:true,conversations:await listPrivateConversations(session)});

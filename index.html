@@ -1642,6 +1642,8 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
     <strong id="privatePinnedRehearsalTitle">Isolated rehearsal scope</strong>
     <p id="privatePinnedRehearsalBody"></p>
     <a id="privatePinnedRehearsalPlan" hidden>Open the pinned rehearsal plan</a>
+    <p id="privatePinnedRehearsalIntake" aria-live="polite" hidden></p>
+    <button type="button" id="privatePinnedRehearsalRegister" class="simple-secondary" hidden>Register this scope for qualification</button>
     <button type="button" id="privatePinnedRehearsalRetry" class="simple-secondary" hidden>Check scope again</button>
    </div>
   </section>
@@ -7065,11 +7067,49 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  });
 
  let pinnedRehearsalRead=0;
+ async function readPinnedRehearsalIntake(read,fingerprint=null){
+  const control=el('privatePinnedRehearsalRegister'),note=el('privatePinnedRehearsalIntake');
+  const retry=el('privatePinnedRehearsalRetry');
+  if(read!==pinnedRehearsalRead)return;
+  control.hidden=true;control.onclick=null;note.hidden=false;
+  note.textContent=fingerprint?'Registering this scope for qualification only…':'Checking qualification status…';
+  try{
+   const options={credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(16000)};
+   if(fingerprint){
+    options.method='POST';options.headers={'content-type':'application/json'};
+    options.body=JSON.stringify({action:'REGISTER_FOR_QUALIFICATION',scope_fingerprint:fingerprint});
+   }
+   const r=await fetch('/api/reality/personal-chat?qualification_intake=RLT-01',options);
+   const out=await r.json(),q=out?.qualification_intake;
+   if(read!==pinnedRehearsalRead)return;
+   if(!r.ok||out?.ok!==true||q?.job_id!=='RLT-01'||
+      !['RLT01_CANDIDATE_REGISTERED_AWAITING_QUALIFICATION','RLT01_EXACT_SCOPE_READY_TO_REGISTER'].includes(q.status)||
+      !/^sha256:[a-f0-9]{64}$/.test(q.scope_fingerprint||'')||
+      (fingerprint&&(q.scope_fingerprint!==fingerprint||q.status!=='RLT01_CANDIDATE_REGISTERED_AWAITING_QUALIFICATION'))||
+      ['owner_approval_ready','new_original_admitted','shift_started','execution_authorized',
+       'installation_authorized','production_changed'].some(key=>q[key]!==false))throw Error('RLT01_QUALIFICATION_UNVERIFIED');
+   if(q.status==='RLT01_CANDIDATE_REGISTERED_AWAITING_QUALIFICATION'){
+    note.textContent='Registered once for qualification. Hold: the signed worker and independent verifier must be qualified before approval. No shift or rehearsal started.';
+   }else{
+    note.textContent='Register this exact scope for qualification only. This does not approve, claim, install or start work.';
+    control.onclick=()=>{void readPinnedRehearsalIntake(read,q.scope_fingerprint)};
+    control.hidden=false;
+   }
+  }catch{
+   if(read!==pinnedRehearsalRead)return;
+   note.textContent='Registration status could not be verified. Check the saved status before trying again. Nothing was started by this control.';
+   retry.hidden=false;
+  }
+ }
+
  async function loadPinnedRehearsal(yes){
   const panel=el('privatePinnedRehearsal'),body=el('privatePinnedRehearsalBody');
   const title=el('privatePinnedRehearsalTitle'),link=el('privatePinnedRehearsalPlan');
   const retry=el('privatePinnedRehearsalRetry'),read=++pinnedRehearsalRead;
   panel.hidden=true;link.hidden=true;link.removeAttribute('href');retry.hidden=true;
+  el('privatePinnedRehearsalIntake').hidden=true;
+  el('privatePinnedRehearsalRegister').hidden=true;
+  el('privatePinnedRehearsalRegister').onclick=null;
   title.textContent='Isolated rehearsal scope';body.textContent='';
   if(!yes||realityCurrentRoute()!=='chat'||new URLSearchParams(location.search).get('review')!=='RLT-01')return;
   panel.hidden=false;body.textContent='Checking the pinned scope…';
@@ -7086,6 +7126,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    title.textContent='RLT-01 scope review';
    body.textContent=s.scope+' '+s.finish+' Review only. Nothing was approved or started.';
    link.href=s.plan_url;link.hidden=false;
+   await readPinnedRehearsalIntake(read);
   }catch{
    if(read!==pinnedRehearsalRead)return;
    body.textContent='This account or preview could not verify the pinned scope. Nothing was approved or started.';
