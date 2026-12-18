@@ -76,7 +76,7 @@ test('Reality Chat requires two explicit owner clicks and cannot claim or execut
  assert.doesNotMatch(endpoint,/reality_claim_approved_business_original_effect_v1/);
 });
 
-test('signed worker recognizes next owner-approved original but cannot claim when no registered handler is connected',()=>{
+test('signed worker preflights only the exact owner-approved original without reserving execution',()=>{
  const sql=readFileSync(new URL('../supabase/migrations/20261122004000_signed_worker_next_approved_business_effect_v1.sql',import.meta.url),'utf8');
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
@@ -87,12 +87,15 @@ test('signed worker recognizes next owner-approved original but cannot claim whe
  assert.match(sql,/effect_reserved',false/);
  assert.match(sql,/handler_installed_and_verified_by_read',false/);
  assert.doesNotMatch(sql,/\b(update|insert into|delete from)\s+reality_internal\./i);
- assert.match(worker,/reality_read_next_signed_business_effect_handoff_v1/);
- assert.match(worker,/p_worker_run_id:actualWorkerRunId/);
- assert.match(worker,/EXACT_APPROVED_BUSINESS_EFFECT_REGISTERED_HANDLER_REQUIRED/);
- assert.match(worker,/exact_approved_business_effect_handoff:exactApprovedBusinessEffectHandoff/);
- assert.doesNotMatch(worker,/reality_claim_approved_business_original_effect_v1/);
- assert.match(boundary,/read_next_signed_business_effect_handoff_v1/);
+ const lane=worker.match(/if\(process\.env\.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_BUSINESS_EFFECT_PREFLIGHT\)\{([\s\S]*?)\n  \}\n  if\(/)?.[1];
+ assert.ok(lane,'the real signed worker must bind the exact preflight lane');
+ assert.match(lane,/!canonicalEventRuntime\|\|claimedEvidenceCapability\|\|claimedParentStage\|\|claimedSourceAdmission/);
+ assert.match(lane,/await readExactSignedBusinessEffectPreflight\(\{\s*db,delivery:governedWakeScope,claim:canonicalWakeClaim,\s*workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId\s*\}\)/);
+ assert.match(lane,/handoff\.status!=='EXACT_APPROVED_BUSINESS_EFFECT_REGISTERED_HANDLER_REQUIRED'/);
+ assert.match(lane,/!await attestCompletion\(db\)\|\|!await releaseCompletedWake\(db\)/);
+ assert.match(lane,/return res\.status\(202\)\.json\(handoff\)/);
+ assert.doesNotMatch(worker,/reality_(?:claim_approved_business_original_effect|read_next_signed_business_effect_handoff)_v1/);
+ assert.match(boundary,/read_exact_signed_business_effect_preflight_v1/);
 });
 
 test('independent owner receipt readback resolves lost approval response without second approval click',()=>{
