@@ -172,14 +172,11 @@ BEGIN
   'read_only',true,'target_claim_sha256',claim_sha,'verified_at',checked,
   'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1');
  INSERT INTO reality_internal.external_universe_verified_readback_v1(target_event_id,external_observation,verifier_readback)
- VALUES(p_event,o,v||jsonb_build_object('verification_id',pg_catalog.gen_random_uuid())||
-  CASE WHEN starts_with(a.source_ref,'provider:reality-release:ppf-release-01:')
-   THEN jsonb_build_object('known_at',pg_catalog.clock_timestamp()) ELSE '{}'::jsonb END)
- ON CONFLICT DO NOTHING;
+ VALUES(p_event,o,v||jsonb_build_object('verification_id',pg_catalog.gen_random_uuid())) ON CONFLICT DO NOTHING;
  SELECT verifier_readback INTO saved FROM reality_internal.external_universe_verified_readback_v1
  WHERE target_event_id=p_event AND external_observation=o;
  -- Retry can recover the same receipt, never overwrite or revive it.
- IF (saved-'verification_id'-'known_at') IS DISTINCT FROM v THEN RETURN NULL; END IF;
+ IF (saved-'verification_id') IS DISTINCT FROM v THEN RETURN NULL; END IF;
  RETURN saved;
 END $function$;
 
@@ -202,11 +199,10 @@ BEGIN
  IF exact_ref IS NULL THEN RETURN NULL; END IF;
  allowance:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_event,p_target_receipt);
  IF allowance IS NULL OR allowance->>'source_ref' IS DISTINCT FROM exact_ref THEN RETURN NULL; END IF;
- SELECT r.external_observation,r.verifier_readback INTO observation,verification
+ SELECT r.external_observation,r.verifier_readback,r.recorded_at INTO observation,verification,learned_at
  FROM reality_internal.external_universe_verified_readback_v1 r
  WHERE r.target_event_id=p_event;
- IF NOT FOUND OR verification->>'known_at' IS NULL THEN RETURN NULL; END IF;
- learned_at:=(verification->>'known_at')::timestamptz;
+ IF NOT FOUND OR learned_at IS NULL THEN RETURN NULL; END IF;
  IF learned_at>p_as_of OR observation->>'owner_id' IS DISTINCT FROM p_owner::text
   OR observation->>'observation_id' IS DISTINCT FROM p_event::text
   OR observation->>'receipt_sha256' IS DISTINCT FROM p_target_receipt
@@ -217,7 +213,7 @@ BEGIN
   OR verification->>'source_ref' IS DISTINCT FROM exact_ref
   OR verification->>'standing' IS DISTINCT FROM 'CURRENT_VERIFIED'
  THEN RETURN NULL; END IF;
- RETURN jsonb_build_object('observation',observation,'verification',verification);
+ RETURN jsonb_build_object('observation',observation,'verification',verification||jsonb_build_object('known_at',learned_at));
 END;
 $experience$;
 REVOKE ALL ON FUNCTION reality_internal.read_isolate_ppf_release_verified_experience_v1(uuid,uuid,text,text,timestamptz)

@@ -27,7 +27,8 @@ CREATE TABLE reality_internal.external_outcome_source_allowance_v1 (
  source_system text,source_ref text,target_claim_sha256 text,expires_at timestamptz,revoked_at timestamptz
 );
 CREATE TABLE reality_internal.external_universe_verified_readback_v1 (
- target_event_id uuid PRIMARY KEY, external_observation jsonb, verifier_readback jsonb
+ target_event_id uuid PRIMARY KEY, external_observation jsonb, verifier_readback jsonb,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE OR REPLACE FUNCTION reality_internal.read_external_observation_source_scope_v1(p_event uuid, p_owner uuid, p_receipt text)
  RETURNS TABLE(scope_id uuid, scope_revision text, grant_activated_at timestamp with time zone, expires_at timestamp with time zone, calendar_connection_id uuid)
@@ -75,7 +76,15 @@ BEGIN
  RETURN reality_internal.record_independent_external_outcome_v1(p_owner,p_event,p_proof);
 END $function$;
 
+-- The normal reader's Chat scope is present but empty in this isolate fixture.
+CREATE TABLE reality_internal.ppf_verified_experience_scope_v1 (
+ owner_id uuid,chat_source_id uuid,chat_source_head text,target_event_id uuid,
+ target_receipt_sha256 text,verifier_source_ref text,revoked_at timestamptz,valid_until timestamptz,
+ approved_at timestamptz,approval_verifier_receipt_sha256 text,approval_source_scope_id uuid,
+ approval_source_scope_revision text,approval_grant_activated_at timestamptz
+);
 \ir ../sql/reality-isolate-ppf-release-verifier-consent-v1.sql
+\ir ../sql/reality-isolate-ppf-release-shared-experience-v1.sql
 
 BEGIN;
 DO $test$
@@ -145,15 +154,21 @@ BEGIN
   RAISE EXCEPTION 'existing verifier did not save and replay the exact claim';
  END IF;
  experience:=reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp());
- IF experience IS NULL OR experience->'verification' IS DISTINCT FROM saved
+ IF experience IS NULL OR (experience->'verification'-'known_at') IS DISTINCT FROM saved
     OR experience->'observation'->>'claim' IS DISTINCT FROM claim
     OR reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,
-       (saved->>'known_at')::timestamptz-interval '1 microsecond') IS NOT NULL
+       (experience->'verification'->>'known_at')::timestamptz-interval '1 microsecond') IS NOT NULL
     OR reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,repeat('f',64),clock_timestamp()) IS NOT NULL
     OR reality_internal.read_isolate_ppf_release_verified_experience_v1(grant_id,ev,receipt,bind_key,clock_timestamp()) IS NOT NULL
     OR has_function_privilege('service_role',
      'reality_internal.read_isolate_ppf_release_verified_experience_v1(uuid,uuid,text,text,timestamptz)','EXECUTE')
  THEN RAISE EXCEPTION 'experience did not preserve exact claim, authority or knowledge cutoff'; END IF;
+ IF reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),grant_id,bind_key,NULL,NULL,'reality-release')
+       IS DISTINCT FROM jsonb_build_array(experience)
+  OR reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),ev,bind_key,NULL,NULL,'reality-release')<>'[]'
+  OR reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),grant_id,bind_key,ev,receipt,'reality-release')<>'[]'
+  OR reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),grant_id,bind_key,NULL,NULL,'google-calendar')<>'[]'
+ THEN RAISE EXCEPTION 'shared PPF reader did not isolate the exact release experience'; END IF;
  IF reality_internal.record_external_outcome_under_allowance_v1(own,ev,
    jsonb_set(proof,'{source_ref}',to_jsonb(other_ref)),allowance) IS NOT NULL THEN
   RAISE EXCEPTION 'mismatched proof admitted';
@@ -162,6 +177,7 @@ BEGIN
  IF reality_internal.read_exact_external_outcome_allowance_v1(own,ev,receipt) IS NOT NULL OR
     reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp()) IS NOT NULL OR
     reality_internal.record_external_outcome_under_allowance_v1(own,ev,proof,allowance) IS NOT NULL OR
+    reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),grant_id,bind_key,NULL,NULL,'reality-release')<>'[]' OR
     (SELECT count(*) FROM reality_internal.external_universe_verified_readback_v1)<>1 THEN
   RAISE EXCEPTION 'revocation failed to fence reads and new writes while preserving historical proof';
  END IF;
