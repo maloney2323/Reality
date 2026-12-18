@@ -23,6 +23,8 @@ on:
       - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
       - 'api/reality/universe-independent-outcome-queue.js'
       - 'test/reality-independent-external-outcome-readback-v1.test.js'
+      - 'src/reality-independent-verifier-recheck-v1.js'
+      - 'test/reality-independent-verifier-recheck-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
       - 'src/reality-isolated-external-universe-host-v1.js'
       - 'src/reality-isolated-exact-operation-ledger-v1.js'
@@ -64,6 +66,8 @@ on:
       - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
       - 'api/reality/universe-independent-outcome-queue.js'
       - 'test/reality-independent-external-outcome-readback-v1.test.js'
+      - 'src/reality-independent-verifier-recheck-v1.js'
+      - 'test/reality-independent-verifier-recheck-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
       - 'src/reality-isolated-external-universe-host-v1.js'
       - 'src/reality-isolated-exact-operation-ledger-v1.js'
@@ -92,7 +96,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-chat-exact-reply-readback-v1.test.js test/reality-saved-work-fresh-evidence-v1.test.js test/reality-chat-verified-experience-approval-v1.test.js test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js test/reality-isolated-exact-operation-ledger-v1.test.js test/reality-github-actions-test-outcome-v1.test.js
+      - run: node --test test/reality-independent-verifier-recheck-v1.test.js test/reality-chat-exact-reply-readback-v1.test.js test/reality-saved-work-fresh-evidence-v1.test.js test/reality-chat-verified-experience-approval-v1.test.js test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js test/reality-isolated-exact-operation-ledger-v1.test.js test/reality-github-actions-test-outcome-v1.test.js
 
   calendar-evidence-postgres:
     runs-on: ubuntu-latest
