@@ -602,8 +602,15 @@ export function hasCurrentCausalDecisionBasis(decision,horizon,currentCaseEviden
  const prior=new Set([...causal.known_by_anchor,...causal.known_after_anchor].map(row=>row.evidence_id));
  const current=new Set(currentCaseEvidenceIds??
   [horizon.selected_source_read?.current_evidence_id??horizon.anchor_id]);
- const grounded=ids=>!ids.some(id=>prior.has(id))||
-  ids.some(id=>current.has(id)&&!prior.has(id));
+ const contemporaneous=(causal.opposing_checks??[]).filter(group=>group.temporal_standing==='KNOWN_BY_ANCHOR');
+ const grounded=ids=>{
+  if(ids.some(id=>prior.has(id))&&!ids.some(id=>current.has(id)&&!prior.has(id)))return false;
+  // If the cited finding uses a known dispute, its citations must retain
+  // both sides. A later disagreement cannot retroactively change the basis.
+  return contemporaneous.every(group=>
+   group.affirmed.some(check=>ids.includes(check.evidence_id))===
+   group.denied.some(check=>ids.includes(check.evidence_id)));
+ };
  return grounded(decision.evidence_ids)&&
   (decision.findings??[]).every(finding=>grounded(finding.evidence_ids));
 }

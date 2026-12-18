@@ -521,6 +521,29 @@ test('the inquiry retains opposing exact premise checks without backdating or in
  }
 });
 
+test('current advice cannot selectively cite one side of an already known causal dispute',async()=>{
+ const {projectStandaloneInquiryHorizons,hasCurrentCausalDecisionBasis}=await import('../src/reality-universe-cognition-v0.1.js');
+ const anchor='2026-03-02T00:00:00.000Z', old='2026-03-01T20:00:00.000Z';
+ const premise={scope:'EXACT_CHECKED_PREMISE_ONLY',claim:'The repeated count used the same input.',
+  evidence_origin_relationship:'ORIGIN_RELATION_UNKNOWN',origin_independence_established:false};
+ const read=(id,known_at,claim_disposition,verdict_ref)=>({id,observation:JSON.stringify({
+  kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',known_at:old,verified_at:old,
+  checked_causal_premises:[{...premise,known_at:Date.parse(known_at),verdict_ref,claim_disposition}]
+ })});
+ const horizon=late=>projectStandaloneInquiryHorizons([
+  {id:'evidence_1',observation:JSON.stringify({known_at:anchor})},
+  read('evidence_2',old,'CONFIRMED',sha('1')),
+  read('evidence_3',late?'2026-03-02T00:05:00.000Z':old,'DISPROVEN',sha('2'))
+ ]);
+ const both={evidence_ids:['evidence_1','evidence_2','evidence_3']};
+ const onlyOne={evidence_ids:['evidence_1','evidence_2']};
+ assert.equal(hasCurrentCausalDecisionBasis(both,horizon(false)),true);
+ assert.equal(hasCurrentCausalDecisionBasis(onlyOne,horizon(false)),false);
+ assert.equal(hasCurrentCausalDecisionBasis({...both,findings:[onlyOne]},horizon(false)),false);
+ assert.equal(hasCurrentCausalDecisionBasis(onlyOne,horizon(true)),true);
+ assert.equal(hasCurrentCausalDecisionBasis({evidence_ids:['evidence_1']},horizon(false)),true);
+});
+
 test('a verified correction wakes a new advisory, never replays the old decision or renews spend',async()=>{
  const wake={...delivery,kind:'VERIFIED_VERDICT_CORRECTION',event_id:uuid(19),evidence_receipt_sha256:sha('a')};
  const base={...common,...wake};
