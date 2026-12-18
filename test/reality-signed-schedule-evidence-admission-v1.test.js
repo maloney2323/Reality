@@ -185,14 +185,28 @@ test('database admission only builds existing read-only evidence-job records and
  assert.doesNotMatch(sql,/update reality_internal\.governed_employee_shifts_v1/i);
  assert.doesNotMatch(sql,/grant execute[^;]+to (anon|authenticated)/is);
 });
-test('existing signed worker actually hands a qualified evidence job to the subsequent executor',()=>{
+test('existing signed worker hands only the exact scheduled evidence item to its qualified executor',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
   import.meta.url),'utf8');
- const admitted=worker.indexOf('await admitOneSignedScheduledEvidenceJob({');
- const consumed=worker.indexOf('await advanceOneQualifiedEmployeeEvidenceJob({');
- assert.ok(admitted>0&&consumed>admitted);
- assert.match(worker,/workerRunId:actualWorkerRunId/);
- assert.match(worker,/signed_schedule_evidence_admission:signedScheduleAdmission/);
+ const broker=readFileSync(new URL('../src/reality-exact-scheduled-evidence-delivery-v1.js',
+  import.meta.url),'utf8');
+ const start=worker.indexOf('if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_SCHEDULED_EVIDENCE)');
+ const end=worker.indexOf('// One evidence-selected capability',start);
+ assert.ok(start>0&&end>start);
+ const lane=worker.slice(start,end);
+ assert.match(lane,/!canonicalEventRuntime\|\|claimedEvidenceCapability\|\|claimedParentStage\|\|claimedSourceAdmission/);
+ assert.match(lane,/await deliverCanonicalExactScheduledEvidence\(\{\s*db,delivery:governedWakeScope,claim:canonicalWakeClaim,\s*workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId/);
+ assert.match(lane,/if\(!await attestCompletion\(db\)\|\|!await releaseCompletedWake\(db\)\)/);
+ assert.match(lane,/execution_authorized:false,original_job_completed:false/);
+ assert.doesNotMatch(worker,/\b(?:admitOneSignedScheduledEvidenceJob|advanceOneQualifiedEmployeeEvidenceJob)\s*\(/);
+ const described=broker.indexOf("const bound=await invoke('describe')");
+ const executed=broker.indexOf('return advanceExactQualifiedEmployeeEvidenceJob');
+ assert.ok(described>0&&executed>described);
+ const binding=broker.slice(described,executed);
+ for(const match of ['bound.owner_id!==delivery.owner_id','bound.shift_id!==delivery.shift_id',
+  'bound.event_id!==delivery.event_id','bound.worker_run_id!==workerRunId','bound.lease_id!==workerLeaseId',
+  'bound.authorized_evidence_only!==true']) assert.ok(binding.includes(match),match);
+ assert.match(broker.slice(executed),/assignment:bound,workerRunId,leaseId:workerLeaseId/);
 });
 test('service-only transport allowlists exact schedule read and admit methods',async()=>{
  for(const rpc of [
