@@ -281,7 +281,7 @@ DO $$ BEGIN
 END $$;
 
 GRANT USAGE ON SCHEMA net TO service_role;
-GRANT SELECT ON net.fixture_outbox TO service_role;
+GRANT SELECT ON net.fixture_outbox,reality_internal.final_loop_resume_conditions_v1 TO service_role;
 SET ROLE service_role;
 CREATE FUNCTION pg_temp.observe_effect_alias(deployment text) RETURNS jsonb LANGUAGE sql AS $$
  SELECT public.reality_record_review_release_alias_observation_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
@@ -320,6 +320,8 @@ BEGIN
  IF eid IS DISTINCT FROM public.effect_fixture_id(3) OR h->>'x-reality-governed-wake-kind' IS DISTINCT FROM 'RESUME'
   OR pg_temp.claim_exact_effect(h,public.effect_fixture_id(8),nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
   OR pg_temp.claim_exact_effect(h,eid,public.effect_fixture_id(8))->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+  OR pg_temp.claim_exact_effect(h||'{"x-reality-governed-wake-kind":"RESUME_WITH_LEDGER_RETURN"}'::jsonb,
+      eid,nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
  THEN RAISE EXCEPTION 'wrong signed event or nonce was accepted';END IF;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
  IF pg_temp.claim_exact_effect(h,eid,nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
