@@ -4,6 +4,9 @@ on:
     branches:
       - feature/final-loop-governed-qualification-handoff-20261123
     paths:
+      - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
+      - 'src/reality-exact-signed-business-effect-preflight-v1.js'
+      - 'test/reality-exact-signed-business-effect-preflight-v1.*'
       - 'src/reality-final-loop-*.js'
       - 'sql/reality-governed-provider-continuity-checkpoint-v1.sql'
       - 'test/reality-governed-provider-continuity-checkpoint-smoke-v1.sql'
@@ -157,6 +160,9 @@ on:
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
+      - 'src/reality-exact-signed-business-effect-preflight-v1.js'
+      - 'test/reality-exact-signed-business-effect-preflight-v1.*'
       - 'src/reality-final-loop-*.js'
       - 'sql/reality-governed-provider-continuity-checkpoint-v1.sql'
       - 'test/reality-governed-provider-continuity-checkpoint-smoke-v1.sql'
