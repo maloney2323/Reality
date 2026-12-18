@@ -365,7 +365,12 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
      WHEN 'SOURCE_PENDING' THEN ' The source reported the record as pending.'
      WHEN 'SOURCE_INCONCLUSIVE' THEN ' The source reported inconclusive evidence.'
      WHEN 'SOURCE_RECORD_AMBIGUOUS' THEN ' The source reported an ambiguous record.'
-     WHEN 'SOURCE_RECEIPT_REUSED' THEN ' The read reused an earlier receipt. The reported result was kept but cannot independently corroborate or change the verdict.'
+     WHEN 'SOURCE_RECEIPT_REUSED' THEN
+      CASE p.check_receipt->>'reported_outcome_check'
+       WHEN 'CONTRADICTS' THEN ' The source reported a contradiction using an earlier receipt.'
+       WHEN 'MATCH' THEN ' The source reported agreement using an earlier receipt.'
+       ELSE ' The source reused an earlier receipt.' END||
+      ' It cannot independently corroborate or change the verdict.'
      ELSE '' END
    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
   END,
@@ -1740,7 +1745,7 @@ BEGIN
    -- count the same source receipt as new independent evidence.
    out:=jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
     'source_assessment_reason','SOURCE_RECEIPT_REUSED','reported_outcome_check',proof->>'outcome_check',
-    'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at',
+    'source_ref',g.source_ref,'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at',
     'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
    UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;
    RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RESULT_RECORDED','result',out);
