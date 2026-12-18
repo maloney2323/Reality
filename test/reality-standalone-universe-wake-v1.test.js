@@ -198,24 +198,43 @@ test('unscoped, circular, modified or not-yet-known verification never enters mo
 test('an independently verified late correction revises present understanding without rewriting what was known',async()=>{
  const f=fixture(),item=experience('DISPROVEN');
  item.verification.verified_at='2026-12-16T13:00:01Z';
- let reviewed=false;
- const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+ item.verification.known_at='2026-12-16T13:00:02Z';
+ const initial=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
   return {...await f.args.readExact(scope),external_experiences:[item]};
- },async review({evidence,universePPF}){
-  reviewed=true;
-  const historical=JSON.parse(evidence[2].observation);
-  assert.equal(historical.known_at,'2026-12-15T01:00:00Z');
-  assert.equal(historical.verified_at,'2026-12-16T13:00:01Z');
-  assert.equal(historical.causal_explanation_verified,false);
-  const horizon=universePPF.evidence_horizons;
-  assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
-  assert.deepEqual(horizon.past.independently_checked_outcomes,[]);
-  assert.deepEqual(horizon.present.independent_checks_after_anchor,[{
-   id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
-  }]);
-  return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
-   evidence_ids:['evidence_1','evidence_3']};
- }});
+ },review:async()=>assert.fail('the original wake saw a later verification')});
+ assert.equal(initial.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+
+ const later={...identity,event_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',evidence_receipt_sha256:sha('9')};
+ let reviewed=false;
+ const r=await stimulateStandaloneUniverse({...f.args,delivery:later,
+  async claimExact(s){
+   assert.deepEqual(s,later);
+   return {...await f.args.claimExact(identity),...later};
+  },
+  async readExact(s){
+   const prior=await f.args.readExact({...identity,claim_id:s.claim_id});
+   return {...prior,...later,external_experiences:[item],observations:[
+    {...prior.observations[0],known_at:'2026-12-16T13:00:03Z',observation_receipt_sha256:later.evidence_receipt_sha256},
+    prior.observations[1]
+   ]};
+  },
+  async review({evidence,universePPF}){
+   reviewed=true;
+   const historical=JSON.parse(evidence[2].observation);
+   assert.equal(historical.known_at,'2026-12-15T01:00:00Z');
+   assert.equal(historical.verified_at,'2026-12-16T13:00:01Z');
+   assert.equal(historical.verification_known_at,'2026-12-16T13:00:02Z');
+   assert.equal(historical.causal_explanation_verified,false);
+   const horizon=universePPF.evidence_horizons;
+   assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
+   assert.deepEqual(horizon.past.independently_checked_outcomes,[{
+    id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
+   }]);
+   assert.deepEqual(horizon.present.independent_checks_after_anchor,[]);
+   return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
+    evidence_ids:['evidence_1','evidence_3']};
+  }
+ });
  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
  assert.equal(reviewed,true);
 });
