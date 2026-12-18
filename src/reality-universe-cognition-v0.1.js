@@ -595,14 +595,23 @@ export function projectStandaloneInquiryHorizons(rows) {
  };
 }
 
-// Citation shape is a minimum grounding check, not proof of applicability.
-export function hasCurrentCausalDecisionBasis(decision,horizon,currentCaseEvidenceIds) {
- const causal=horizon?.checked_causal_premises;
- if(!causal)return true;
- const prior=new Set([...causal.known_by_anchor,...causal.known_after_anchor].map(row=>row.evidence_id));
+// A verified historical outcome, with or without an attached causal check,
+// is not current-case evidence. Citations are a floor, not proof of applicability.
+export function hasCurrentCausalDecisionBasis(decision,horizon,currentCaseEvidenceIds,{allowExactOutcomeOnly=false}={}) {
+ if(!horizon)return true;
+ const causal=horizon.checked_causal_premises;
+ const prior=new Set([
+  ...(allowExactOutcomeOnly?[]:[
+   ...(horizon.past?.independently_checked_outcomes??[]).map(row=>row.id),
+   ...(horizon.present?.independent_checks_after_anchor??[]).map(row=>row.id),
+  ]),
+  ...(causal?.known_by_anchor??[]).map(row=>row.evidence_id),
+  ...(causal?.known_after_anchor??[]).map(row=>row.evidence_id),
+ ]);
+ if(!prior.size)return true;
  const current=new Set(currentCaseEvidenceIds??
   [horizon.selected_source_read?.current_evidence_id??horizon.anchor_id]);
- const contemporaneous=(causal.opposing_checks??[]).filter(group=>group.temporal_standing==='KNOWN_BY_ANCHOR');
+ const contemporaneous=(causal?.opposing_checks??[]).filter(group=>group.temporal_standing==='KNOWN_BY_ANCHOR');
  const grounded=ids=>{
   if(ids.some(id=>prior.has(id))&&!ids.some(id=>current.has(id)&&!prior.has(id)))return false;
   // If the cited finding uses a known dispute, its citations must retain

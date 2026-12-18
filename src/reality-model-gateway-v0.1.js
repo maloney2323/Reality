@@ -947,8 +947,9 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
  const exact=validateStandaloneUniverseDecision(answer,id=>normalized.some(row=>row.id===id));
  // Chat can have several independent current-case rows. Historical rows,
  // prior recommendations and a clock observation do not establish fit.
+ // An exact saved-request verification may still answer its own factual question.
  const currentCaseEvidenceIds=normalized.filter((_,i)=>['handoff','registry','fresh_observation'].includes(sources[i])).map(row=>row.id);
- if(!exact||!hasCurrentCausalDecisionBasis(exact,evidenceHorizons,currentCaseEvidenceIds)||!exact.evidence_ids.some(id=>isSavedInquiryDecisionBasis(sources[Number(id.slice(9))-1])))return null;
+ if(!exact||!hasCurrentCausalDecisionBasis(exact,evidenceHorizons,currentCaseEvidenceIds,{allowExactOutcomeOnly:true})||!exact.evidence_ids.some(id=>isSavedInquiryDecisionBasis(sources[Number(id.slice(9))-1])))return null;
  return {mode:exact.mode,reason:exact.reason,next_step:exact.next_step,
   evidence_ids:exact.evidence_ids.map(id=>sources[Number(id.slice(9))-1])};
 }
