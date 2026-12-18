@@ -1,3 +1,4 @@
+import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-release-handoff-v1.js';
 import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
 import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
@@ -145,6 +146,16 @@ export default async function handler(req,res){
     db:resolvePrivateConversationDatabase(session),call:shiftRpc});
    if(!scope)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
    return res.status(200).json({ok:true,scope});
+  }
+  if(req.query?.scope_consent==='PPF-RELEASE-01'){
+   if(req.method!=='POST'||Object.keys(req.query).length!==1||!req.headers?.origin||
+      !/^application\/json(?:;|$)/i.test(req.headers['content-type']??''))
+    fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
+   const handoff=await handoffIsolatedPpfReleaseEvidence({session,
+    db:resolvePrivateConversationDatabase(session),body:req.body,call:shiftRpc});
+   if(!handoff)fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
+   return res.status(handoff.status==='EXACT_RELEASE_VERIFIER_DELIVERY_UNCONFIRMED'?503:200)
+    .json({ok:handoff.status!=='EXACT_RELEASE_VERIFIER_DELIVERY_UNCONFIRMED',handoff});
   }
   // A pinned plan read is independent of conversation and model availability.
   if(req.method==='GET'&&req.query?.scope_review==='RLT-01'){

@@ -272,6 +272,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify the scoped Chat handoff sends only the saved verifier notice
+        if: github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108'
+        run: |
+          node --check api/reality/personal-chat.js
+          node --test test/reality-isolated-ppf-release-handoff-v1.test.js
       - name: Verify exact PPF release handoff without standing authority
         if: github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108'
         env:
