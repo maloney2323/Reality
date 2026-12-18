@@ -752,7 +752,24 @@ BEGIN
  -- This rollback exercises an independent correction without changing the
  -- existing withdrawal test below or dispatching any model.
  DECLARE recheck_grant uuid:=gen_random_uuid(); correction jsonb; new_proof jsonb; known_before timestamptz;
+  indirect_id uuid:=gen_random_uuid(); unrelated_id uuid:=gen_random_uuid(); different_scope uuid:=gen_random_uuid();
  BEGIN
+  -- Model-free descendants represent decisions that used a stored advisory
+  -- rather than the original verifier receipt. A different scope cannot follow it.
+  INSERT INTO reality_internal.external_business_observation_outbox_v1(
+   event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+  SELECT id,revision,'reality-release',own,scoped_ref,
+   'sha256:'||encode(sha256(convert_to(id::text||':fixture-revision','UTF8')),'hex'),
+   'sha256:'||encode(sha256(convert_to(id::text,'UTF8')),'hex'),clock_timestamp(),'Qualification fixture only'
+  FROM unnest(ARRAY[indirect_id,unrelated_id,different_scope]) AS fixture(id);
+  INSERT INTO reality_internal.external_universe_inquiry_v1(
+   event_id,claim_id,claim_until,source_scope_id,source_scope_revision,grant_activated_at,receipt)
+  SELECT id,gen_random_uuid(),clock_timestamp(),source_scope,
+   CASE WHEN id=different_scope THEN current_receipt ELSE revision END,grant_time,
+   jsonb_build_object('owner_id',own,'status','UNIVERSE_WAKE_DECISION_RECORDED',
+    'decision_receipt_sha256','sha256:'||encode(sha256(convert_to(id::text,'UTF8')),'hex'),
+    'prior_advisory_receipt_sha256',CASE WHEN id<>unrelated_id THEN advice->>'decision_receipt_sha256' END)
+  FROM unnest(ARRAY[indirect_id,unrelated_id,different_scope]) AS fixture(id);
   known_before:=clock_timestamp();
   new_proof:=proof||jsonb_build_object('outcome_check','CONTRADICTS',
    'source_ref','provider:github-actions:separate-correction-fixture','source_receipt_sha256','sha256:'||repeat('f',64),
@@ -781,7 +798,9 @@ BEGIN
    OR correction->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
    OR reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance)->>'status'
         IS DISTINCT FROM 'EXTERNAL_OUTCOME_VERDICT_SUPERSEDED'
-   OR (SELECT count(*) FROM reality_internal.external_universe_verdict_reconsideration_v1)<>1
+   OR (SELECT count(*) FROM reality_internal.external_universe_verdict_reconsideration_v1)<>2
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE decision_event_id=indirect_id)
+   OR EXISTS(SELECT 1 FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE decision_event_id IN (unrelated_id,different_scope))
    OR (SELECT d.decision_receipt_sha256 FROM reality_internal.external_universe_verdict_reconsideration_v1 d
         WHERE d.decision_event_id=current_id) IS DISTINCT FROM advice->>'decision_receipt_sha256'
    OR (SELECT r.verifier_readback FROM reality_internal.external_universe_verified_readback_v1 r

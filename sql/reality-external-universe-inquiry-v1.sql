@@ -232,6 +232,10 @@ ALTER TABLE reality_internal.external_universe_inquiry_v1
  ADD COLUMN IF NOT EXISTS basis_verifier_receipts text[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS external_universe_inquiry_verifier_basis_v1
  ON reality_internal.external_universe_inquiry_v1 USING gin(basis_verifier_receipts);
+CREATE INDEX IF NOT EXISTS external_universe_inquiry_prior_advisory_v1
+ ON reality_internal.external_universe_inquiry_v1((receipt->>'prior_advisory_receipt_sha256'))
+ WHERE receipt IS NOT NULL;
+
 
 CREATE OR REPLACE FUNCTION reality_internal.append_external_outcome_correction_v1(
  p_owner uuid,p_event uuid,p_grant uuid,p_proof jsonb
@@ -316,15 +320,23 @@ BEGIN
    VALUES(p_owner,p_event,p_grant,previous_receipt,proof_receipt,p_proof,stamp) RETURNING * INTO saved;
   INSERT INTO reality_internal.external_universe_verdict_reconsideration_v1(
    correction_id,decision_event_id,decision_receipt_sha256,source_scope_id,source_scope_revision,grant_activated_at)
-  SELECT saved.correction_id,d.event_id,d.receipt->>'decision_receipt_sha256',
-   d.source_scope_id,d.source_scope_revision,d.grant_activated_at
-  FROM reality_internal.external_universe_inquiry_v1 d
-  WHERE d.basis_verifier_receipts @> ARRAY[previous_receipt]
-   AND d.receipt->>'owner_id'=p_owner::text
-   AND d.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
-   AND d.receipt->>'decision_receipt_sha256' ~ '^sha256:[a-f0-9]{64}$'
-   AND d.source_scope_id=source_scope.scope_id AND d.source_scope_revision=source_scope.scope_revision
-   AND d.grant_activated_at=source_scope.grant_activated_at;
+  WITH RECURSIVE scoped_decisions AS NOT MATERIALIZED (
+   SELECT d.event_id,d.receipt->>'decision_receipt_sha256' AS receipt_sha,
+    d.receipt->>'prior_advisory_receipt_sha256' AS prior_sha,d.basis_verifier_receipts
+   FROM reality_internal.external_universe_inquiry_v1 d
+   WHERE d.receipt IS NOT NULL AND d.receipt->>'owner_id'=p_owner::text
+    AND d.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
+    AND d.receipt->>'decision_receipt_sha256' ~ '^sha256:[a-f0-9]{64}$'
+    AND d.source_scope_id=source_scope.scope_id AND d.source_scope_revision=source_scope.scope_revision
+    AND d.grant_activated_at=source_scope.grant_activated_at
+  ), affected(event_id,receipt_sha) AS (
+   SELECT d.event_id,d.receipt_sha FROM scoped_decisions d WHERE d.basis_verifier_receipts @> ARRAY[previous_receipt]
+   UNION
+   SELECT child.event_id,child.receipt_sha FROM affected parent
+    JOIN scoped_decisions child ON child.prior_sha=parent.receipt_sha
+  )
+  SELECT saved.correction_id,d.event_id,d.receipt_sha,
+   source_scope.scope_id,source_scope.scope_revision,source_scope.grant_activated_at FROM affected d;
  END IF;
  RETURN jsonb_build_object('status','INDEPENDENT_VERDICT_CORRECTION_RECORDED',
   'receipt_sha256',saved.receipt_sha256,'prior_verifier_receipt_sha256',saved.prior_verifier_receipt_sha256,
