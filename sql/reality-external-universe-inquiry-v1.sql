@@ -1568,7 +1568,7 @@ BEGIN
  sought_event:=(CASE WHEN correction THEN p_payload->>'affected_event_id' ELSE p_payload->>'event_id' END)::uuid;
  -- Do not take an owner lock before the source lock: the private reader
  -- takes them in source-to-owner order and rechecks the same live scope.
- SELECT s.scope_id,s.owner_id INTO bound FROM reality_internal.external_observation_source_scope_v1 s
+ SELECT s.scope_id,s.owner_id,s.grant_activated_at INTO bound FROM reality_internal.external_observation_source_scope_v1 s
  WHERE s.event_id=sought_event AND s.source_system='reality-release'
   AND s.source_ref=p_payload->>'source_ref' AND s.owner_id::text=p_payload->>'owner_id'
   AND (correction OR s.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256')
@@ -1577,6 +1577,32 @@ BEGIN
   AND s.release_delivery_capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
  FOR SHARE OF s;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF p_phase='recheck_ready' THEN
+  SELECT coalesce(jsonb_agg(x.verdict_receipt_sha256 ORDER BY x.verdict_receipt_sha256),'[]'::jsonb)
+  INTO ready FROM (
+    SELECT c.verdict_receipt_sha256 FROM reality_internal.external_verifier_recheck_candidate_v1 c
+    JOIN reality_internal.external_verifier_recheck_judgment_v1 j
+     ON j.trigger_event_id=c.trigger_event_id AND j.verdict_receipt_sha256=c.verdict_receipt_sha256
+    JOIN reality_internal.external_outcome_source_allowance_v1 a ON a.source_grant_id=j.check_source_grant_id
+    JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=c.owner_id AND g.enabled
+      AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.activated_at=bound.grant_activated_at
+    WHERE c.trigger_event_id=sought_event AND c.owner_id=bound.owner_id AND c.source_scope_id=bound.scope_id
+     AND c.source_scope_revision=p_scope_revision AND c.grant_activated_at=bound.grant_activated_at
+     AND c.new_evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256'
+     AND j.lease_id IS NULL AND j.revoked_at IS NULL AND j.check_cost_units<=j.read_budget_units
+     AND a.owner_id=bound.owner_id AND a.target_observation_id=c.previous_event_id
+     AND a.revalidation_of_receipt_sha256=c.verdict_receipt_sha256 AND a.revoked_at IS NULL
+     AND least(j.expires_at,j.useful_until,a.expires_at,g.expires_at)
+       >clock_timestamp()+j.check_duration_ms*interval '1 millisecond'
+    ORDER BY c.verdict_receipt_sha256 LIMIT 16
+  ) x;
+  RETURN jsonb_build_object('status','VERIFIER_RECHECK_DELIVERIES_READY','verdict_receipts',ready,'execution_authorized',false);
+ END IF;
+ IF recheck THEN
+  RETURN reality_internal.external_verifier_recheck_judgment_v1(
+   substring(p_phase from 9),bound.owner_id,sought_event,p_payload->>'verdict_receipt_sha256',
+   (p_payload->>'lease_id')::uuid,p_payload->'result');
+ END IF;
  IF correction THEN RETURN reality_internal.external_universe_verdict_wake_v1(
   bound.owner_id,bound.scope_id,p_scope_revision,p_phase,p_payload); END IF;
  RETURN reality_internal.external_universe_inquiry_v1(p_phase,p_payload-'fresh_calendar_available');
