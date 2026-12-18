@@ -61,6 +61,29 @@ export function exactOwnerEffectReceiptReadback(r,owner,packetId){
   return r.approval_verified===true&&r.effect_reserved===false;
  return r.approval_verified===true&&r.effect_reserved===true;
 }
+// A replayed owner click may recover its own immutable receipt only. Even a
+// matching approval is not proof that a release is current or a wake exists.
+export function qualifyOwnerEffectHandoffReadback(read,receipt,{owner,packetId,requestId,proposalFingerprint}){
+ if(!exactOwnerEffectReceiptReadback(read,owner,packetId)||
+    read.approval_verified!==true||
+    read.approval_receipt_sha256!==receipt?.approval_receipt_sha256||
+    read.approval_request_id!==requestId||
+    read.proposal_fingerprint!==proposalFingerprint||
+    (receipt.original_work_id!==undefined&&receipt.original_work_id!==read.original_work_id))
+  return null;
+ const reserved=read.authority_state==='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY';
+ // A reservation racing the readback still wins; the caller must not stage
+ // another wake from the approval receipt.
+ return {
+  packet_id:read.packet_id,original_work_id:read.original_work_id,
+  approval_receipt_sha256:read.approval_receipt_sha256,
+  independent_approval_readback_verified:true,
+  itemized_owner_approval_recorded:true,
+  effect_reserved:reserved,execution_started:false,provider_effect_performed:false,
+  next_action:reserved?'RECONCILE_EXACT_EXISTING_RESERVATION_NO_REPLAY':
+   'SIGNED_WORKER_MUST_INDEPENDENTLY_RESERVE_EXACT_APPROVED_EFFECT'
+ };
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -171,38 +194,30 @@ export default async function handler(req,res){
     p_proposal_fingerprint:body.proposal_fingerprint,
     p_approval_request_id:body.approval_request_id
    },{timeoutMs:17000});
-   if(receipt?.status!=='EXACT_BUSINESS_EFFECT_OWNER_APPROVED_ONE_USE'||
+   const fresh=receipt?.status==='EXACT_BUSINESS_EFFECT_OWNER_APPROVED_ONE_USE';
+   const duplicate=receipt?.status==='EXACT_BUSINESS_EFFECT_ALREADY_APPROVED_OR_RESERVED_NO_REPLAY';
+   if((!fresh&&!duplicate)||
       receipt.owner_id!==owner||receipt.packet_id!==body.packet_id||
-      !WORK.test(receipt.original_work_id||'')||
       !SHA.test(receipt.approval_receipt_sha256||'')||
-      receipt.itemized_owner_approval_recorded!==true||
       receipt.execution_authorized!==false||
-      receipt.effect_reserved!==false||
       receipt.original_job_completed!==false||
-      receipt.production_changed!==false)
+      receipt.production_changed!==false||
+      typeof receipt.effect_reserved!=='boolean'||
+      (fresh&&(!WORK.test(receipt.original_work_id||'')||
+       receipt.itemized_owner_approval_recorded!==true||receipt.effect_reserved!==false)))
     return safe(res,'EXACT_BUSINESS_EFFECT_APPROVAL_OUTCOME_UNCERTAIN',409,{
      check_status_required:true,retry_owner_approval:false});
    phase='INDEPENDENT_APPROVAL_RECEIPT_READBACK';
    const confirm=await shiftRpc(db,'reality_read_owner_exact_business_effect_receipt_v1',{
     p_owner_id:owner,p_packet_id:body.packet_id
    },{timeoutMs:12000});
-   if(!exactOwnerEffectReceiptReadback(confirm,owner,body.packet_id)||
-      confirm.approval_verified!==true||
-      confirm.approval_receipt_sha256!==receipt.approval_receipt_sha256||
-      confirm.approval_request_id!==body.approval_request_id||
-      confirm.proposal_fingerprint!==body.proposal_fingerprint||
-      !['APPROVED_ONE_USE_NOT_EXECUTED',
-        'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(confirm.authority_state))
+   const handoff=qualifyOwnerEffectHandoffReadback(confirm,receipt,{owner,
+    packetId:body.packet_id,requestId:body.approval_request_id,
+    proposalFingerprint:body.proposal_fingerprint});
+   if(!handoff)
     return safe(res,'EXACT_BUSINESS_EFFECT_APPROVED_READBACK_UNCERTAIN',409,{
      check_status_required:true,retry_owner_approval:false});
-   return safe(res,receipt.status,200,{
-    packet_id:receipt.packet_id,original_work_id:receipt.original_work_id,
-    approval_receipt_sha256:receipt.approval_receipt_sha256,
-    independent_approval_readback_verified:true,
-    itemized_owner_approval_recorded:true,
-    execution_started:false,provider_effect_performed:false,
-    next_action:'SIGNED_WORKER_MUST_INDEPENDENTLY_RESERVE_EXACT_APPROVED_EFFECT'
-   });
+   return safe(res,receipt.status,200,handoff);
   }
   return safe(res,'EXACT_BUSINESS_OWNER_ACTION_NOT_REGISTERED',400);
  }catch(e){
