@@ -332,7 +332,9 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,f
   const fields=['verification_ref','expected_from','expected_by','success_probability','actual_event_at',
    'actual_success','outcome_known_at','timing','causal_assumptions_verified','execution_authorized',
    'current_applicability_verified','learning_established'];
-  if(Object.keys(f).length!==fields.length||!fields.every(k=>Object.hasOwn(f,k))||
+  const hasCausalFields=Object.hasOwn(f,'causal_conclusion_established')||Object.hasOwn(f,'independently_checked_causal_premises');
+  const expectedFields=hasCausalFields?[...fields,'causal_conclusion_established','independently_checked_causal_premises']:fields;
+  if(Object.keys(f).length!==expectedFields.length||!expectedFields.every(k=>Object.hasOwn(f,k))||
      f.verification_ref!==v.receipt_sha256||f.actual_success!==(v.disposition==='CONFIRMED')||
      ![from,by,actual,knowledge].every(Number.isFinite)||from>by||actual>at(v.verified_at)||
      actual!==at(v.actual_event_at)||knowledge!==at(v.known_at)||knowledge>asOf||
@@ -341,6 +343,22 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,f
      f.causal_assumptions_verified!==false||f.execution_authorized!==false||
      f.current_applicability_verified!==false||f.learning_established!==false)return null;
   comparison=Object.fromEntries(fields.map(k=>[k,f[k]]));
+  if(hasCausalFields){
+   if(f.causal_conclusion_established!==false||!Array.isArray(f.independently_checked_causal_premises))return null;
+   const seen=new Set(), premises=[];
+   const keys=['hypothesis_sha256','verdict_ref','claim','claim_disposition','source_receipt_sha256','known_at','scope'];
+   for(const item of f.independently_checked_causal_premises){
+    if(!item||Object.keys(item).length!==keys.length||!keys.every(k=>Object.hasOwn(item,k))||
+       !sha.test(item.hypothesis_sha256||'')||!sha.test(item.verdict_ref||'')||
+       !sha.test(item.source_receipt_sha256||'')||item.verdict_ref===v.receipt_sha256||
+       [v.source_receipt_sha256,o.receipt_sha256].includes(item.source_receipt_sha256)||
+       seen.has(item.verdict_ref)||!Number.isSafeInteger(item.known_at)||item.known_at<knowledge||item.known_at>asOf||
+       typeof item.claim!=='string'||!item.claim.trim()||item.claim.length>500||
+       item.scope!=='EXACT_CHECKED_PREMISE_ONLY'||!['CONFIRMED','DISPROVEN'].includes(item.claim_disposition))return null;
+    seen.add(item.verdict_ref); premises.push(Object.fromEntries(keys.map(k=>[k,item[k]])));
+   }
+   comparison={...comparison,causal_conclusion_established:false,independently_checked_causal_premises:premises};
+  }
  }
  const checked=freeze({
   kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',

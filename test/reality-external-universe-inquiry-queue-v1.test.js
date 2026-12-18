@@ -413,9 +413,18 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   expected_by:'2026-03-01T21:00:00.000Z',actual_event_at:actual,outcome_known_at:checkedAt,
   success_probability:.2,actual_success:true,timing:'EARLY',causal_assumptions_verified:false,
   current_applicability_verified:false,learning_established:false,execution_authorized:false};
+ const causal={hypothesis_sha256:sha('1'),verdict_ref:sha('2'),
+  claim:'The version-locked dependency caused the delay.',claim_disposition:'DISPROVEN',
+  source_receipt_sha256:sha('3'),known_at:Date.parse('2026-03-01T22:00:00.000Z'),scope:'EXACT_CHECKED_PREMISE_ONLY'};
+ const compared={...comparison,causal_conclusion_established:false,independently_checked_causal_premises:[causal]};
  for(const {verified,recorded,visible,feedback} of [
   {verified:checkedAt,recorded:checkedAt,visible:true},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:comparison},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,causal_conclusion_established:true}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[{...causal,known_at:Date.parse(laterAt)}]}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[{...causal,source_receipt_sha256:old.receipt_sha256}]}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[causal,causal]}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,learning_established:true}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,verification_ref:sha('9')}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,outcome_known_at:laterAt}},
