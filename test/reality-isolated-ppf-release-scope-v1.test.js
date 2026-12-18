@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 import {directIsolatedPpfReleaseEvidenceScope,projectIsolatedPpfReleaseEvidenceScope,attachPpfReleaseSourceRecord} from '../src/reality-isolated-rehearsal-review-v1.js';
 test('PPF release proposal distinguishes a pinned preview and independent job without granting anything',()=>{
  const s=projectIsolatedPpfReleaseEvidenceScope();
@@ -38,4 +39,20 @@ test('the rendered PPF review requires an exact durable source without any autho
  for(const mismatch of [{deployment_id:'other'},{job_id:'10'},{run_attempt:2},{source_read_authorized:true},
   {owner_approval_ready:true},{read_at:'2026-12-18T01:03:01.000Z'},{scope_fingerprint:'forged'}])
   assert.equal(attachPpfReleaseSourceRecord(scope,{...record,...mismatch},{now}),null);
+});
+
+test('the existing RPC transport permits only the exact PPF source read, not a write',async()=>{
+ const host='https://fixture.example.test',db={url:host,secretKey:'test-fixture'};
+ const payload={p_owner:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',p_review:'PPF-RELEASE-01'};
+ let calls=0;
+ const options={fetchImpl:async(url,request)=>{
+  calls++;
+  assert.equal(url,host+'/rest/v1/rpc/reality_read_isolate_ppf_release_source_review_v1');
+  assert.deepEqual(JSON.parse(request.body),payload);
+  return Response.json({status:'PPF_RELEASE_SOURCE_RECORD_PENDING_APPROVAL_WIRING'});
+ }};
+ const r=await shiftRpc(db,'reality_read_isolate_ppf_release_source_review_v1',payload,options);
+ assert.equal(r.status,'PPF_RELEASE_SOURCE_RECORD_PENDING_APPROVAL_WIRING');
+ await assert.rejects(shiftRpc(db,'reality_write_isolate_ppf_release_source_review_v1',payload,options),/SHIFT_RPC_NOT_ALLOWLISTED/);
+ assert.equal(calls,1);
 });
