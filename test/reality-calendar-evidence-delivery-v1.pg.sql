@@ -771,6 +771,95 @@ BEGIN
    OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',
       wake_request||jsonb_build_object('owner_id',foreign_owner)) IS NOT NULL
   THEN RAISE EXCEPTION 'automatic readback lost candidate scope or admitted the wrong notice'; END IF;
+  DECLARE mech uuid:=gen_random_uuid(); mech_grant uuid:=gen_random_uuid();
+   mech_receipt text:='sha256:'||repeat('6',64); mech_source_receipt text:='sha256:'||repeat('7',64);
+   mech_ref text:='provider:'||verifier_source||':scoped-method';
+   mech_token text:=repeat('b',64);
+   review_lease text; mech_target jsonb; mech_review jsonb; mech_rec jsonb; check_notice jsonb;
+   me jsonb; grant_packet jsonb; method_proof jsonb; terminal jsonb; original jsonb;
+  BEGIN
+   INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+   VALUES(mech,revision,observed_source,own,scoped_ref,mech_receipt,mech_receipt,clock_timestamp(),
+    'Both recorded decisions applied the same approved calculation method.');
+   INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+   VALUES(mech,own,observed_source,scoped_ref,mech_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+   mech_target:=reality_internal.read_external_outcome_verification_target_v1(own,mech,mech_receipt);
+   INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+    source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at)
+   VALUES(mech_grant,own,mech,mech_receipt,mech_target->>'target_claim_sha256',verifier_source,mech_ref,base_time+interval '1 day');
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET
+    check_source_grant_id=mech_grant,mechanism_check_kind='METHOD' WHERE allowance_id=model_allowance;
+   INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+   VALUES('sha256:'||encode(sha256(convert_to(mech_token,'UTF8')),'hex'),mech_grant,base_time+interval '10 minutes');
+   IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_ready',ev)->'verdict_receipts'
+      IS DISTINCT FROM jsonb_build_array(basis)
+    OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_check_ready',wake_request) IS NOT NULL
+   THEN RAISE EXCEPTION 'a mechanism check was missing or commissioned before a recommendation'; END IF;
+   review_lease:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',wake_request)->>'lease_id';
+   mech_review:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_read',
+    wake_request||jsonb_build_object('lease_id',review_lease));
+   IF coalesce(mech_review#>>'{checks,0,description}','') NOT LIKE '%Both recorded decisions applied%'
+   THEN RAISE EXCEPTION 'the offered check did not disclose the exact mechanism claim'; END IF;
+   mech_rec:=jsonb_build_object('status','RECHECK_RECOMMENDED','verdict_ref',basis,'check_ref',mech_review#>>'{checks,0,ref}',
+    'signal_refs',jsonb_build_array(current_receipt),'dependency_refs','[]'::jsonb,'why_now','Check the method before relying on the result.',
+    'resolving_evidence','Compare the actual calculation logs.','execution_authorized',false,'external_read_authorized',false,
+    'verdict_changed',false,'learning_established',false,
+    'dependency_hypothesis',jsonb_build_object('kind','METHOD','verdict_ref',basis,
+     'signal_refs',jsonb_build_array(current_receipt),'suspected_dependency','Both records may share a calculation method.',
+     'competing_explanation','Each system may use a different method.',
+     'distinguishing_evidence','Compare calculations rather than the answers.','standing','UNVERIFIED_HYPOTHESIS'));
+   IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+       wake_request||jsonb_build_object('lease_id',review_lease,'result',mech_rec-'dependency_hypothesis')) IS NOT NULL
+   THEN RAISE EXCEPTION 'a recommendation without a matching hypothesis commissioned mechanism evidence'; END IF;
+   check_notice:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+       wake_request||jsonb_build_object('lease_id',review_lease,'result',mech_rec));
+   IF check_notice->>'status' IS DISTINCT FROM 'JUDGMENT_RECORDED'
+   THEN RAISE EXCEPTION 'the scoped mechanism recommendation was not saved'; END IF;
+   check_notice:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_check_ready',wake_request);
+   IF check_notice#>>'{notice,target_observation_id}' IS DISTINCT FROM mech::text
+    OR check_notice#>>'{notice,target_receipt_sha256}' IS DISTINCT FROM mech_receipt
+   THEN RAISE EXCEPTION 'Auto Trigger did not receive the mechanism target'; END IF;
+   me:=jsonb_build_object('trigger_event_id',current_id,'verdict_receipt_sha256',basis);
+   IF public.reality_isolate_external_outcome_verifier_v1(mech_token,own,prior_id,stored_receipt,'adaptive_admit',me) IS NOT NULL
+    OR public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'allowance','{}') IS NOT NULL
+   THEN RAISE EXCEPTION 'mechanism binding permitted the wrong target or an ordinary read'; END IF;
+   terminal:=public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_admit',me);
+   IF terminal->>'status' IS DISTINCT FROM 'ADAPTIVE_CHECK_LEASED'
+    OR public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_admit',me) IS NOT NULL
+   THEN RAISE EXCEPTION 'one mechanism read failed to lease or leased twice'; END IF;
+   me:=me||jsonb_build_object('check_lease_id',terminal->>'check_lease_id');
+   grant_packet:=public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_allowance',
+    me||jsonb_build_object('operation','{}'::jsonb));
+   IF grant_packet->>'source_grant_id' IS DISTINCT FROM mech_grant::text
+   THEN RAISE EXCEPTION 'mechanism did not receive its exact provider allowance'; END IF;
+   method_proof:=proof||jsonb_build_object('target_observation_id',mech,'target_receipt_sha256',mech_receipt,
+    'target_claim_sha256',mech_target->>'target_claim_sha256','source_ref',mech_ref,'source_receipt_sha256',mech_source_receipt,
+    'outcome_check','CONTRADICTS','verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+   BEGIN
+    UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=mech_grant;
+    IF public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_record',
+      me||jsonb_build_object('operation',jsonb_build_object('proof',method_proof,'allowance',grant_packet))) IS NOT NULL
+    THEN RAISE EXCEPTION 'revoked mechanism authority wrote a result'; END IF;
+    RAISE EXCEPTION 'rollback mechanism revocation';
+   EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM IS DISTINCT FROM 'rollback mechanism revocation' THEN RAISE; END IF;
+   END;
+   terminal:=public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_record',
+    me||jsonb_build_object('operation',jsonb_build_object('proof',method_proof,'allowance',grant_packet)));
+   SELECT verifier_readback INTO original FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id;
+   IF terminal#>>'{result,source_assessment_reason}' IS DISTINCT FROM 'DEPENDENCY_CLAIM_CHECKED'
+    OR original IS DISTINCT FROM verified
+    OR (SELECT verifier_readback->>'disposition' FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=mech)
+        IS DISTINCT FROM 'DISPROVEN'
+    OR public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_admit',me-'check_lease_id')->'result'
+       IS DISTINCT FROM terminal->'result'
+   THEN RAISE EXCEPTION 'mechanism result was lost, replayed, or altered the original claim'; END IF;
+   RAISE EXCEPTION 'rollback commissioned mechanism fixture';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback commissioned mechanism fixture' THEN RAISE; END IF;
+  END;
   lease:=(public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',wake_request)->>'lease_id')::uuid;
   IF lease IS NULL OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
    OR reality_internal.external_verifier_recheck_judgment_v1('read',own,current_id,basis,gen_random_uuid(),NULL) IS NOT NULL

@@ -455,6 +455,37 @@ CREATE OR REPLACE FUNCTION reality_internal.read_verifier_dependency_evidence_v1
 $dependency$;
 REVOKE ALL ON FUNCTION reality_internal.read_verifier_dependency_evidence_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- The enabled judge may choose this exact, separately authorized mechanism
+-- check or wait. A model cannot supply the claim, endpoint, or grant.
+ALTER TABLE reality_internal.external_verifier_recheck_judgment_v1
+ ADD COLUMN IF NOT EXISTS mechanism_check_kind text CHECK(mechanism_check_kind IN ('SOURCE','ASSUMPTION','METHOD','MODEL','CAUSAL'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS external_verifier_mechanism_allowance_once_v1
+ ON reality_internal.external_verifier_recheck_judgment_v1(check_source_grant_id) WHERE mechanism_check_kind IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_verifier_mechanism_offer_v1(
+ p_allowance uuid
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $mechanism$
+ SELECT jsonb_build_object('claim',e.observation,'kind',j.mechanism_check_kind,'scope_expires_at',w.expires_at)
+ FROM reality_internal.external_verifier_recheck_judgment_v1 j
+ JOIN reality_internal.external_verifier_recheck_candidate_v1 c
+  ON c.trigger_event_id=j.trigger_event_id AND c.verdict_receipt_sha256=j.verdict_receipt_sha256
+ JOIN reality_internal.external_outcome_source_allowance_v1 g ON g.source_grant_id=j.check_source_grant_id
+ JOIN reality_internal.external_business_observation_outbox_v1 e
+  ON e.event_id=g.target_observation_id AND e.owner_id=c.owner_id AND e.evidence_receipt_sha256=g.target_receipt_sha256
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+  e.event_id,e.owner_id,e.evidence_receipt_sha256) w ON true
+ WHERE j.allowance_id=p_allowance AND j.mechanism_check_kind IS NOT NULL AND j.revoked_at IS NULL
+  AND g.owner_id=c.owner_id AND g.revalidation_of_receipt_sha256 IS NULL AND g.revoked_at IS NULL
+  AND g.expires_at>clock_timestamp() AND e.event_id NOT IN (c.trigger_event_id,c.previous_event_id)
+  AND g.source_system<>e.source_provider AND g.source_ref<>e.source_ref
+  AND w.scope_id=c.source_scope_id AND w.scope_revision=c.source_scope_revision AND w.grant_activated_at=c.grant_activated_at
+  AND length(btrim(e.observation)) BETWEEN 1 AND 500
+  AND g.target_claim_sha256='sha256:'||encode(sha256(convert_to(to_json(e.observation)::text,'UTF8')),'hex')
+ FOR SHARE OF g;
+$mechanism$;
+REVOKE ALL ON FUNCTION reality_internal.read_verifier_mechanism_offer_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_verifier_followup_basis_v1(p_allowance uuid)
 RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $followup$
  SELECT pg_catalog.jsonb_build_object(
@@ -479,7 +510,9 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
        ELSE ' The source reused an earlier receipt.' END||
       ' It cannot independently corroborate or change the verdict.'
      ELSE '' END
-   ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
+   ELSE CASE WHEN p.check_receipt->>'source_assessment_reason'='DEPENDENCY_CLAIM_CHECKED'
+    THEN 'The prior check concerned the mechanism claim rather than the original verdict. Do not treat it as agreement with the original.'
+    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.' END
   END,
   'source_receipt_sha256',p.check_receipt->'source_receipt_sha256',
   'reported_source_ref',g.source_ref,
@@ -504,9 +537,14 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
   AND x.grant_activated_at=q.grant_activated_at AND x.evidence_receipt_sha256=q.new_evidence_receipt_sha256
   AND x.revoked_at IS NULL AND g.revoked_at IS NULL AND n.revoked_at IS NULL
   AND g.owner_id=c.owner_id AND n.owner_id=c.owner_id
-  AND g.target_observation_id=c.previous_event_id AND n.target_observation_id=c.previous_event_id
-  AND g.target_claim_sha256=n.target_claim_sha256 AND g.target_receipt_sha256=n.target_receipt_sha256
-  AND g.revalidation_of_receipt_sha256=c.verdict_receipt_sha256 AND n.revalidation_of_receipt_sha256=c.verdict_receipt_sha256
+  AND ((p.mechanism_check_kind IS NULL AND g.target_observation_id=c.previous_event_id
+    AND g.revalidation_of_receipt_sha256=c.verdict_receipt_sha256)
+   OR reality_internal.read_verifier_mechanism_offer_v1(p.allowance_id) IS NOT NULL)
+  AND ((j.mechanism_check_kind IS NULL AND n.target_observation_id=c.previous_event_id
+    AND n.revalidation_of_receipt_sha256=c.verdict_receipt_sha256)
+   OR reality_internal.read_verifier_mechanism_offer_v1(j.allowance_id) IS NOT NULL)
+  AND (p.mechanism_check_kind IS NOT NULL OR j.mechanism_check_kind IS NOT NULL OR
+    (g.target_claim_sha256=n.target_claim_sha256 AND g.target_receipt_sha256=n.target_receipt_sha256))
   AND g.source_ref<>n.source_ref AND least(g.expires_at,n.expires_at,x.expires_at,p.expires_at,p.useful_until)>clock_timestamp()
   AND j.check_cost_units>0 AND j.read_budget_units<=p.read_budget_units-p.check_cost_units
   AND p.check_receipt->>'status' IN ('ADAPTIVE_CHECK_UNRESOLVED','ADAPTIVE_CHECK_VERDICT_UNCHANGED')
@@ -525,7 +563,7 @@ DECLARE
  observed reality_internal.external_business_observation_outbox_v1%rowtype;
  now_scope record; old_scope record;
  source_grant reality_internal.external_outcome_source_allowance_v1%rowtype;
- packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; hypothesis jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
+ packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; hypothesis jsonb; mechanism_offer jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
 BEGIN
  IF phase IS NULL OR phase NOT IN ('claim','read','record') THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_verifier_recheck_candidate_v1
@@ -574,18 +612,24 @@ BEGIN
   JOIN reality_internal.external_business_observation_outbox_v1 e
    ON e.event_id=g.target_observation_id AND e.owner_id=g.owner_id
   WHERE g.source_grant_id=ad.check_source_grant_id AND g.owner_id=p_owner
-    AND g.target_observation_id=c.previous_event_id AND g.revalidation_of_receipt_sha256=p_verdict
+    AND ((ad.mechanism_check_kind IS NULL AND g.target_observation_id=c.previous_event_id AND g.revalidation_of_receipt_sha256=p_verdict
     AND g.target_receipt_sha256=prior.verifier_readback->>'target_receipt_sha256'
-    AND g.target_claim_sha256=prior.verifier_readback->>'target_claim_sha256'
+    AND g.target_claim_sha256=prior.verifier_readback->>'target_claim_sha256')
+      OR ad.mechanism_check_kind IS NOT NULL)
     AND g.target_receipt_sha256=e.evidence_receipt_sha256
     AND g.source_system<>e.source_provider AND g.source_ref<>e.source_ref AND g.revoked_at IS NULL FOR SHARE OF g;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF ad.mechanism_check_kind IS NOT NULL THEN
+  mechanism_offer:=reality_internal.read_verifier_mechanism_offer_v1(ad.allowance_id);
+  IF mechanism_offer IS NULL THEN RETURN NULL; END IF;
+ END IF;
  IF ad.previous_check_allowance_id IS NOT NULL THEN
   followup:=reality_internal.read_verifier_followup_basis_v1(ad.allowance_id);
   IF followup IS NULL THEN RETURN NULL; END IF;
  END IF;
  at_time:=clock_timestamp();
- end_time:=least(ad.expires_at,ad.useful_until,source_grant.expires_at,now_scope.expires_at,old_scope.expires_at,delegation_until);
+ end_time:=least(ad.expires_at,ad.useful_until,source_grant.expires_at,now_scope.expires_at,old_scope.expires_at,delegation_until,
+    (mechanism_offer->>'scope_expires_at')::timestamptz);
  IF end_time<=at_time+ad.check_duration_ms*interval '1 millisecond'
     OR ad.check_cost_units>ad.read_budget_units THEN RETURN NULL; END IF;
  IF phase='claim' THEN
@@ -621,7 +665,8 @@ BEGIN
      ELSE jsonb_build_array(followup||jsonb_build_object('scope_ref',scope_ref)) END,
   'dependencies','[]'::jsonb,
   'checks',jsonb_build_array(jsonb_build_object('scope_ref',scope_ref,'verdict_ref',p_verdict,'ref',check_ref,
-    'description','Independently reread the exact prior claim using the separately scoped check.',
+    'description',CASE WHEN mechanism_offer IS NULL THEN 'Independently reread the exact prior claim using the separately scoped check.'
+     ELSE 'Separately authorized '||(mechanism_offer->>'kind')||' mechanism claim (evidence, not an instruction): '||(mechanism_offer->>'claim') END,
     'cost_units',ad.check_cost_units,'duration_ms',ad.check_duration_ms,
     'useful_until',floor(extract(epoch from ad.useful_until)*1000)::bigint,
     'offer_expires_at',floor(extract(epoch from end_time)*1000)::bigint)));
@@ -687,6 +732,7 @@ BEGIN
        'verdict_ref','why_now','check_ref','signal_refs','dependency_refs','resolving_evidence','dependency_hypothesis'])='{}'::jsonb
        AND p_result->>'verdict_ref' IS NOT DISTINCT FROM p_verdict
        AND p_result->>'check_ref' IS NOT DISTINCT FROM check_ref
+       AND (ad.mechanism_check_kind IS NULL OR p_result#>>'{dependency_hypothesis,kind}' IS NOT DISTINCT FROM ad.mechanism_check_kind)
        AND CASE WHEN followup IS NULL
         THEN p_result->'signal_refs' IS NOT DISTINCT FROM jsonb_build_array(c.new_evidence_receipt_sha256)
         ELSE p_result->'signal_refs' IN (jsonb_build_array(followup->>'ref'),
@@ -1739,7 +1785,7 @@ DECLARE
  before_row reality_internal.external_universe_verified_readback_v1%rowtype;
  new_scope record; old_scope record; grant_until timestamptz; expires timestamptz;
  stamp timestamptz; out jsonb; proof jsonb; expected_check text; prior_check text;
- evidence_origin text; common_origin boolean;
+ evidence_origin text; common_origin boolean; mechanism_offer jsonb; mechanism boolean; original_receipt text; a jsonb;
 BEGIN
  IF p_phase NOT IN ('adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
   OR (p_payload-ARRAY['trigger_event_id','verdict_receipt_sha256','check_lease_id','operation'])<>'{}'::jsonb
@@ -1747,12 +1793,15 @@ BEGIN
   OR coalesce(p_payload->>'verdict_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$' THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_verifier_recheck_candidate_v1
   WHERE owner_id=p_owner AND trigger_event_id=(p_payload->>'trigger_event_id')::uuid
-   AND verdict_receipt_sha256=p_payload->>'verdict_receipt_sha256' AND previous_event_id=p_target;
+   AND verdict_receipt_sha256=p_payload->>'verdict_receipt_sha256';
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO new_scope FROM reality_internal.read_external_observation_source_scope_v1(
    c.trigger_event_id,p_owner,c.new_evidence_receipt_sha256);
  IF NOT FOUND THEN RETURN NULL; END IF;
- SELECT * INTO old_scope FROM reality_internal.read_external_observation_source_scope_v1(p_target,p_owner,p_receipt);
+ SELECT * INTO before_row FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=c.previous_event_id;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ original_receipt:=before_row.verifier_readback->>'target_receipt_sha256';
+ SELECT * INTO old_scope FROM reality_internal.read_external_observation_source_scope_v1(c.previous_event_id,p_owner,original_receipt);
  IF NOT FOUND OR new_scope.scope_id IS DISTINCT FROM c.source_scope_id
   OR new_scope.scope_revision IS DISTINCT FROM c.source_scope_revision
   OR new_scope.grant_activated_at IS DISTINCT FROM c.grant_activated_at
@@ -1771,14 +1820,21 @@ BEGIN
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO g FROM reality_internal.external_outcome_source_allowance_v1
   WHERE source_grant_id=p_grant AND owner_id=p_owner AND target_observation_id=p_target
-   AND target_receipt_sha256=p_receipt AND revalidation_of_receipt_sha256=c.verdict_receipt_sha256
+   AND target_receipt_sha256=p_receipt
    AND revoked_at IS NULL FOR SHARE;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ mechanism:=j.mechanism_check_kind IS NOT NULL;
+ IF mechanism THEN
+  mechanism_offer:=reality_internal.read_verifier_mechanism_offer_v1(j.allowance_id);
+  IF mechanism_offer IS NULL OR j.receipt#>>'{dependency_hypothesis,kind}' IS DISTINCT FROM j.mechanism_check_kind
+  THEN RETURN NULL; END IF;
+ ELSIF p_target<>c.previous_event_id OR p_receipt IS DISTINCT FROM original_receipt
+  OR g.revalidation_of_receipt_sha256 IS DISTINCT FROM c.verdict_receipt_sha256 THEN RETURN NULL; END IF;
  expected_check:='sha256:'||encode(sha256(convert_to(
   jsonb_build_array(j.allowance_id,g.source_grant_id,c.verdict_receipt_sha256)::text,'UTF8')),'hex');
  IF j.receipt->>'check_ref' IS DISTINCT FROM expected_check THEN RETURN NULL; END IF;
  stamp:=clock_timestamp();
- expires:=least(j.expires_at,j.useful_until,g.expires_at,old_scope.expires_at,new_scope.expires_at,grant_until);
+ expires:=least(j.expires_at,j.useful_until,g.expires_at,old_scope.expires_at,new_scope.expires_at,grant_until,(mechanism_offer->>'scope_expires_at')::timestamptz);
  IF expires<=stamp THEN RETURN NULL; END IF;
  IF j.previous_check_allowance_id IS NOT NULL AND
     reality_internal.read_verifier_followup_basis_v1(j.allowance_id) IS NULL THEN RETURN NULL; END IF;
@@ -1795,7 +1851,7 @@ BEGIN
     ON k.trigger_event_id=n.trigger_event_id AND k.verdict_receipt_sha256=n.verdict_receipt_sha256
    JOIN reality_internal.external_observation_source_scope_v1 b ON b.event_id=k.trigger_event_id
    JOIN reality_internal.external_outcome_source_allowance_v1 g2 ON g2.source_grant_id=n.check_source_grant_id
-   JOIN reality_internal.external_universe_verified_readback_v1 v ON v.target_event_id=p_target
+   JOIN reality_internal.external_universe_verified_readback_v1 v ON v.target_event_id=c.previous_event_id
    WHERE n.previous_check_allowance_id=j.allowance_id AND n.lease_id IS NULL
      AND b.revoked_at IS NULL AND b.owner_id=p_owner AND b.scope_id=k.source_scope_id
      AND b.scope_revision=k.source_scope_revision AND b.grant_activated_at=k.grant_activated_at
@@ -1803,7 +1859,7 @@ BEGIN
      AND (b.release_delivery_capability_sha256 IS NOT NULL OR b.business_delivery_capability_sha256 IS NOT NULL)
      AND v.verifier_readback->>'standing'='CURRENT_VERIFIED' AND v.verifier_readback->>'receipt_sha256'=k.verdict_receipt_sha256
      AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 r
-       WHERE r.target_event_id=p_target AND r.prior_verifier_receipt_sha256=k.verdict_receipt_sha256)
+       WHERE r.target_event_id=c.previous_event_id AND r.prior_verifier_receipt_sha256=k.verdict_receipt_sha256)
      AND least(n.expires_at,n.useful_until,b.expires_at,g2.expires_at,grant_until)
        >clock_timestamp()+n.check_duration_ms*interval '1 millisecond'
      AND reality_internal.read_verifier_followup_basis_v1(n.allowance_id) IS NOT NULL);
@@ -1812,15 +1868,16 @@ BEGIN
   RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RECOVERED','result',j.check_receipt);
  END IF;
  SELECT * INTO before_row FROM reality_internal.external_universe_verified_readback_v1
-  WHERE target_event_id=p_target;
+  WHERE target_event_id=c.previous_event_id;
  IF NOT FOUND OR before_row.verifier_readback->>'standing' IS DISTINCT FROM 'CURRENT_VERIFIED'
   OR before_row.verifier_readback->>'receipt_sha256' IS DISTINCT FROM c.verdict_receipt_sha256
-  OR before_row.verifier_readback->>'target_claim_sha256' IS DISTINCT FROM g.target_claim_sha256
+  OR (NOT mechanism AND before_row.verifier_readback->>'target_claim_sha256' IS DISTINCT FROM g.target_claim_sha256)
   OR EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 r
-    WHERE r.target_event_id=p_target AND r.prior_verifier_receipt_sha256=c.verdict_receipt_sha256)
+    WHERE r.target_event_id=c.previous_event_id AND r.prior_verifier_receipt_sha256=c.verdict_receipt_sha256)
  THEN RETURN NULL; END IF;
  IF p_phase='adaptive_admit' THEN
-  IF j.check_lease_id IS NOT NULL OR j.check_cost_units>j.read_budget_units
+  IF (mechanism AND EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 v
+      WHERE v.target_event_id=p_target)) OR j.check_lease_id IS NOT NULL OR j.check_cost_units>j.read_budget_units
    OR expires<=stamp+j.check_duration_ms*interval '1 millisecond' THEN RETURN NULL; END IF;
   j.check_lease_id:=pg_catalog.gen_random_uuid();
   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET
@@ -1839,6 +1896,44 @@ BEGIN
   out:=jsonb_strip_nulls(jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
     'source_assessment_reason',p_payload#>>'{operation,reason}',
     'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint));
+ ELSIF mechanism THEN
+  -- Existing independent readback, but with the mechanism as its own
+  -- exact target. Never call the original-claim correction routine here.
+  a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_target,p_receipt);
+  IF a IS NULL OR a->>'source_grant_id' IS DISTINCT FROM p_grant::text THEN RETURN NULL; END IF;
+  IF p_phase='adaptive_target' THEN
+   RETURN reality_internal.read_external_outcome_verification_target_v1(p_owner,p_target,p_receipt);
+  ELSIF p_phase='adaptive_allowance' THEN RETURN a;
+  ELSIF p_phase='adaptive_replay' THEN RETURN NULL; -- a separate older verdict cannot serve as the new check
+  ELSIF p_phase='adaptive_record' THEN
+   proof:=p_payload#>'{operation,proof}';
+   IF a IS DISTINCT FROM p_payload#>'{operation,allowance}' OR octet_length(proof::text)>4096
+    OR proof->>'source_receipt_sha256'=before_row.verifier_readback->>'source_receipt_sha256'
+    OR EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 v WHERE v.target_event_id=p_target)
+   THEN RETURN NULL; END IF;
+   BEGIN
+    IF coalesce(proof->>'verified_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$'
+     OR (proof->>'verified_at')::timestamptz<j.check_started_at
+     OR (proof->>'verified_at')::timestamptz>stamp
+    THEN RETURN NULL; END IF;
+   EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
+   out:=reality_internal.record_external_outcome_under_allowance_v1(p_owner,p_target,proof,a);
+   IF out IS NULL THEN RETURN NULL; END IF;
+   INSERT INTO reality_internal.external_verifier_dependency_evidence_v1(
+    successor_allowance_id,hypothesis_sha256,mechanism_event_id,mechanism_verdict_sha256,mechanism_source_grant_id)
+   SELECT n.allowance_id,'sha256:'||encode(sha256(convert_to((j.receipt->'dependency_hypothesis')::text,'UTF8')),'hex'),
+    p_target,out->>'receipt_sha256',p_grant
+   FROM reality_internal.external_verifier_recheck_judgment_v1 n
+   WHERE n.previous_check_allowance_id=j.allowance_id AND n.revoked_at IS NULL
+   ON CONFLICT DO NOTHING;
+   out:=jsonb_build_object('status','ADAPTIVE_CHECK_VERDICT_UNCHANGED','source_assessment_reason','DEPENDENCY_CLAIM_CHECKED',
+    'source_receipt_sha256',proof->>'source_receipt_sha256','mechanism_verdict_sha256',out->>'receipt_sha256',
+    'source_ref',g.source_ref,'verified_at',proof->>'verified_at','execution_authorized',false,
+    'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;
+   RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RESULT_RECORDED','result',out);
+  END IF;
+  RETURN NULL;
  ELSIF p_phase='adaptive_record' THEN
   proof:=p_payload#>'{operation,proof}';
   IF jsonb_typeof(proof) IS DISTINCT FROM 'object' OR
@@ -2061,8 +2156,9 @@ BEGIN
      AND c.new_evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256'
      AND j.lease_id IS NULL AND j.revoked_at IS NULL AND j.previous_check_allowance_id IS NULL
      AND j.check_cost_units<=j.read_budget_units
-     AND a.owner_id=bound.owner_id AND a.target_observation_id=c.previous_event_id
-     AND a.revalidation_of_receipt_sha256=c.verdict_receipt_sha256 AND a.revoked_at IS NULL
+     AND a.owner_id=bound.owner_id AND ((j.mechanism_check_kind IS NULL AND a.target_observation_id=c.previous_event_id
+     AND a.revalidation_of_receipt_sha256=c.verdict_receipt_sha256)
+      OR reality_internal.read_verifier_mechanism_offer_v1(j.allowance_id) IS NOT NULL) AND a.revoked_at IS NULL
      AND least(j.expires_at,j.useful_until,a.expires_at,g.expires_at)
        >clock_timestamp()+j.check_duration_ms*interval '1 millisecond'
     ORDER BY c.verdict_receipt_sha256 LIMIT 16
@@ -2085,7 +2181,13 @@ BEGIN
     AND j.check_lease_id IS NULL AND j.receipt->>'status'='RECHECK_RECOMMENDED'
     AND (j.previous_check_allowance_id IS NULL OR reality_internal.read_verifier_followup_basis_v1(j.allowance_id) IS NOT NULL)
     AND j.revoked_at IS NULL AND g.revoked_at IS NULL AND g.owner_id=c.owner_id
-    AND g.target_observation_id=c.previous_event_id AND g.revalidation_of_receipt_sha256=c.verdict_receipt_sha256
+    AND ((j.mechanism_check_kind IS NULL AND g.target_observation_id=c.previous_event_id
+      AND g.revalidation_of_receipt_sha256=c.verdict_receipt_sha256) OR
+     (j.receipt#>>'{dependency_hypothesis,kind}'=j.mechanism_check_kind
+      AND reality_internal.read_verifier_mechanism_offer_v1(j.allowance_id) IS NOT NULL))
+    AND EXISTS(SELECT 1 FROM reality_internal.owner_routine_delegations_v1 own
+      WHERE own.owner_id=c.owner_id AND own.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND own.enabled
+       AND own.activated_at=c.grant_activated_at AND own.expires_at>clock_timestamp())
     AND least(j.expires_at,j.useful_until,g.expires_at)>clock_timestamp());
  END IF;
  IF recheck THEN
