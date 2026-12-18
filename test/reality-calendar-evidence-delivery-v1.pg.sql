@@ -749,6 +749,51 @@ BEGIN
   jsonb_build_object('basis_sha256',revision,'decision_sha256','sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex'),
    'decision_text',decision_text));
  IF advice->>'experience_basis_sha256' IS NULL THEN RAISE EXCEPTION 'derived advice not sealed to experience'; END IF;
+ -- This rollback exercises an independent correction without changing the
+ -- existing withdrawal test below or dispatching any model.
+ DECLARE recheck_grant uuid:=gen_random_uuid(); correction jsonb; new_proof jsonb; known_before timestamptz;
+ BEGIN
+  known_before:=clock_timestamp();
+  new_proof:=proof||jsonb_build_object('outcome_check','CONTRADICTS',
+   'source_ref','provider:github-actions:separate-correction-fixture','source_receipt_sha256','sha256:'||repeat('f',64),
+   'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  IF reality_internal.append_external_outcome_correction_v1(own,prior_id,independent_grant,new_proof) IS NOT NULL
+  THEN RAISE EXCEPTION 'ordinary source allowance authorized correction'; END IF;
+  INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+   source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,
+   source_ref,expires_at,revalidation_of_receipt_sha256)
+  VALUES(recheck_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256','github-actions',
+   new_proof->>'source_ref',base_time+interval '1 day',verified->>'receipt_sha256');
+  IF reality_internal.read_exact_external_outcome_allowance_v1(own,prior_id,stored_receipt) IS DISTINCT FROM allowance
+   OR reality_internal.append_external_outcome_correction_v1(foreign_owner,prior_id,recheck_grant,new_proof) IS NOT NULL
+   OR reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,
+       new_proof||jsonb_build_object('target_claim_sha256',repeat('9',64))) IS NOT NULL
+   OR has_function_privilege('service_role','reality_internal.append_external_outcome_correction_v1(uuid,uuid,uuid,jsonb)','EXECUTE')
+  THEN RAISE EXCEPTION 'correction crossed allowance, owner or claim boundary'; END IF;
+  UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=recheck_grant;
+  IF reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof) IS NOT NULL
+  THEN RAISE EXCEPTION 'revoked correction grant recorded an outcome'; END IF;
+  UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=NULL WHERE source_grant_id=recheck_grant;
+  correction:=reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof);
+  IF correction->>'status' IS DISTINCT FROM 'INDEPENDENT_VERDICT_CORRECTION_RECORDED'
+   OR correction->>'prior_verifier_receipt_sha256' IS DISTINCT FROM verified->>'receipt_sha256'
+   OR correction IS DISTINCT FROM reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof)
+   OR correction->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+   OR (SELECT count(*) FROM reality_internal.external_universe_verdict_reconsideration_v1)<>1
+   OR (SELECT d.decision_receipt_sha256 FROM reality_internal.external_universe_verdict_reconsideration_v1 d
+        WHERE d.decision_event_id=current_id) IS DISTINCT FROM advice->>'decision_receipt_sha256'
+   OR (SELECT r.verifier_readback FROM reality_internal.external_universe_verified_readback_v1 r
+        WHERE target_event_id=prior_id) IS DISTINCT FROM verified
+   OR (SELECT receipt FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=current_id) IS DISTINCT FROM advice
+   OR reality_internal.read_ppf_verified_experiences_v1(own,clock_timestamp(),source_scope,revision,NULL,NULL,'reality-release') IS DISTINCT FROM '[]'::jsonb
+   OR reality_internal.read_ppf_verified_experiences_v1(own,known_before,source_scope,revision,NULL,NULL,'reality-release')
+        #>>'{0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
+  THEN RAISE EXCEPTION 'correction lost lineage or targeted reconsideration, rewrote history, or leaked superseded evidence'; END IF;
+  RAISE EXCEPTION 'synthetic correction rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic correction rollback' THEN RAISE; END IF;
+ END;
+
  INSERT INTO reality_internal.external_business_observation_outbox_v1(
    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
  VALUES(successor_id,revision,'reality-release',own,scoped_ref,successor_receipt,successor_receipt,clock_timestamp(),
