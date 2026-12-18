@@ -11,14 +11,15 @@ CREATE TABLE reality_internal.owner_business_original_effect_approvals_v1(
  approval_receipt_sha256 text,continuity_ref text,source_epoch_fingerprint text,authority_state text,
  reserved_worker_run_id uuid,approved_at timestamptz,job_class text,effect_type text,registered_execution_adapter text);
 CREATE TABLE reality_internal.final_loop_resume_events_v1(
- event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,source_receipt_sha256 text,
+ event_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,source_receipt_sha256 text,
  release_continuation_claim_id uuid,governed_wake_nonce uuid,state text,parent_continuation_stage text,
  ledger_return_condition_sha256 text,governed_wake_worker_run_id uuid,governed_wake_request_id bigint,
- governed_wake_queued_at timestamptz,signal_next_action text);
+ governed_wake_queued_at timestamptz,signal_next_action text, signal_kind text,continuity_head_sha256 text,
+ continuity_revision bigint,previous_receipt_sha256 text,event_causality_sha256 text,governed_wake_requested_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,capability_key text,
  provider_alias_observed_at timestamptz,claimed_at timestamptz,runtime_scope jsonb,scheduled_alias text,
- expires_at timestamptz,provider_alias_observed_deployment_id text);
+ expires_at timestamptz,provider_alias_observed_deployment_id text,approval_receipt_sha256 text);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
  shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,status text,
  planned_start_at timestamptz,planned_end_at timestamptz);
@@ -52,7 +53,7 @@ INSERT INTO reality_internal.owner_continuity_qualification_routes_v1
 INSERT INTO reality_internal.final_loop_resume_events_v1
  SELECT effect_fixture_id(3),owner_id,shift_id,original_work_id,source_ref,approval_receipt_sha256,
  effect_fixture_id(10),effect_fixture_id(4),'SHADOW_PENDING',NULL,NULL,effect_fixture_id(5),1,clock_timestamp(),
- 'PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH'
+ 'PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH',NULL,NULL,NULL,NULL,NULL,NULL
  FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=effect_fixture_id(7);
 INSERT INTO reality_internal.governed_worker_release_approvals_v1
  SELECT effect_fixture_id(10),owner_id,shift_id,repeat('b',40),'CLAIMED_ONCE','PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH',
@@ -60,7 +61,7 @@ INSERT INTO reality_internal.governed_worker_release_approvals_v1
  'plan_fingerprint','sha256:'||repeat('a',64),'business_effect_event_id',effect_fixture_id(3),'business_effect_packet_id',packet_id,
  'business_effect_approval_receipt_sha256',approval_receipt_sha256,'original_work_id',original_work_id,
  'source_ref',source_ref,'child_execution_enabled',false,'parent_delivery_enabled',false,'target_deployment_id','fixture-preview'),'isolate',
- clock_timestamp()+interval '5 minutes','fixture-preview'
+ clock_timestamp()+interval '5 minutes','fixture-preview','sha256:'||repeat('d',64)
  FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=effect_fixture_id(7);
 INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES
  (effect_fixture_id(2),effect_fixture_id(1),'sha256:'||repeat('a',64),now(),NULL,'RUNNING',now()-interval '1 minute',now()+interval '1 hour');
@@ -106,3 +107,46 @@ BEGIN
  IF EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE reserved_worker_run_id IS NOT NULL)
  THEN RAISE EXCEPTION 'read reserved an effect'; END IF;
 END $fixture$;
+
+RESET ROLE;
+CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
+RETURNS jsonb LANGUAGE sql AS $guard$
+ SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',effect_fixture_id(1),
+  'shift_id',$1,'continuity_head_sha256','sha256:'||repeat('e',64),'continuity_root_id',effect_fixture_id(9),'revision',1)
+$guard$;
+\i sql/reality-exact-business-effect-wake-stage-v1.sql
+-- Clear the prior consumer's synthetic queued row; test the real staging path
+-- against the same packet, release and independently supplied guard.
+DELETE FROM reality_internal.final_loop_resume_events_v1;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=clock_timestamp()+interval '5 minutes',
+ runtime_scope=runtime_scope||jsonb_build_object('source_epoch_fingerprint','epoch:7','production_changed',false,
+ 'continuity_head_sha256','sha256:'||repeat('e',64),'continuity_revision',1,'continuity_root_id',effect_fixture_id(9));
+DO $wake_fixture$
+DECLARE route jsonb; ev uuid;
+BEGIN
+ IF reality_internal.stage_exact_business_effect_wake_v1(effect_fixture_id(10)) IS NOT NULL
+ THEN RAISE EXCEPTION 'revoked owner warrant staged an effect wake'; END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=
+  runtime_scope||jsonb_build_object('business_effect_packet_id',effect_fixture_id(8));
+ IF reality_internal.stage_exact_business_effect_wake_v1(effect_fixture_id(10)) IS NOT NULL
+ THEN RAISE EXCEPTION 'sibling packet substituted for the approval receipt'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=
+  runtime_scope||jsonb_build_object('business_effect_packet_id',effect_fixture_id(7));
+ route:=reality_internal.read_exact_business_effect_wake_scope_v1(effect_fixture_id(10));
+ IF NOT coalesce(route @> jsonb_build_object('event_id',effect_fixture_id(3),'packet_id',effect_fixture_id(7),
+  'source_receipt_sha256','sha256:'||repeat('7',64),'execution_authorized',false),false)
+ THEN RAISE EXCEPTION 'exact stored approval scope was not recovered'; END IF;
+ ev:=reality_internal.stage_exact_business_effect_wake_v1(effect_fixture_id(10));
+ IF ev IS DISTINCT FROM effect_fixture_id(3) OR
+    reality_internal.stage_exact_business_effect_wake_v1(effect_fixture_id(10)) IS NOT NULL
+ THEN RAISE EXCEPTION 'the exact approval did not stage exactly one event'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=ev
+   AND e.release_continuation_claim_id=effect_fixture_id(10) AND e.governed_wake_requested_at IS NOT NULL
+   AND e.governed_wake_request_id IS NULL AND e.governed_wake_worker_run_id IS NULL)
+ THEN RAISE EXCEPTION 'staging claimed work or lost the approved release'; END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ IF reality_internal.read_exact_business_effect_wake_scope_v1(effect_fixture_id(10)) IS NOT NULL
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=ev)
+ THEN RAISE EXCEPTION 'revocation erased knowledge or retained authority'; END IF;
+END $wake_fixture$;
