@@ -9,7 +9,7 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
  return queue.handleNodeCallback(async(delivery,metadata)=>{
-  if(metadata?.topicName!==EXTERNAL_UNIVERSE_EVIDENCE_TOPIC||delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION')
+  if(metadata?.topicName!==EXTERNAL_UNIVERSE_EVIDENCE_TOPIC||!['EXTERNAL_BUSINESS_OBSERVATION','VERIFIED_VERDICT_CORRECTION'].includes(delivery?.kind))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
   return stimulateStandaloneUniverse({delivery,now,review,selectEvidence,readFreshEvidence,
    claimExact:async scope=>{

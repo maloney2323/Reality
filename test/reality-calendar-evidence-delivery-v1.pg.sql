@@ -753,6 +753,7 @@ BEGIN
  -- existing withdrawal test below or dispatching any model.
  DECLARE recheck_grant uuid:=gen_random_uuid(); correction jsonb; new_proof jsonb; known_before timestamptz;
   indirect_id uuid:=gen_random_uuid(); unrelated_id uuid:=gen_random_uuid(); different_scope uuid:=gen_random_uuid();
+  wake jsonb; wake_row uuid; lease jsonb; saved jsonb; reserved integer;
  BEGIN
   -- Model-free descendants represent decisions that used a stored advisory
   -- rather than the original verifier receipt. A different scope cannot follow it.
@@ -810,6 +811,40 @@ BEGIN
    OR reality_internal.read_ppf_verified_experiences_v1(own,known_before,source_scope,revision,NULL,NULL,'reality-release')
         #>>'{0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
   THEN RAISE EXCEPTION 'correction lost lineage or targeted reconsideration, rewrote history, or leaked superseded evidence'; END IF;
+  SELECT wake_id INTO wake_row FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE decision_event_id=current_id;
+  wake:=jsonb_build_object('event_id',wake_row,'kind','VERIFIED_VERDICT_CORRECTION','owner_id',own,
+    'source_ref',scoped_ref,'evidence_receipt_sha256',correction->>'receipt_sha256');
+  IF reality_internal.external_universe_verdict_wake_v1(own,source_scope,current_receipt,'claim',wake) IS NOT NULL
+   OR reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',
+     wake||jsonb_build_object('evidence_receipt_sha256',current_receipt)) IS NOT NULL
+  THEN RAISE EXCEPTION 'correction wake was admitted outside its scope'; END IF;
+  SELECT daily_reserved INTO reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=own;
+  lease:=reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',wake);
+  IF lease->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED'
+   OR lease->'follow_up_model_reserved' IS DISTINCT FROM 'false'::jsonb
+   OR reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',wake)->>'status'
+       IS DISTINCT FROM 'UNIVERSE_EXTERNAL_INQUIRY_BUSY'
+  THEN RAISE EXCEPTION 'correction wake missing or duplicate model allowance created'; END IF;
+  wake:=wake||jsonb_build_object('claim_id',lease->>'claim_id');
+  packet:=reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'read',wake);
+  IF packet#>>'{observations,0,verdict_correction,disposition}' IS DISTINCT FROM 'DISPROVEN'
+   OR packet#>>'{prior_findings,decision_receipt_sha256}' IS DISTINCT FROM advice->>'decision_receipt_sha256'
+   OR packet->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+  THEN RAISE EXCEPTION 'new evidence did not reach its own readonly wake'; END IF;
+  wake:=wake||jsonb_build_object('basis_sha256',revision,'decision_text',decision_text,
+   'decision_sha256','sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex'),
+   'prior_advisory_receipt_sha256',advice->>'decision_receipt_sha256');
+  UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=recheck_grant;
+  IF reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'record',wake) IS NOT NULL
+  THEN RAISE EXCEPTION 'correction recorded after evidence authority revoked'; END IF;
+  UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=NULL WHERE source_grant_id=recheck_grant;
+  saved:=reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'record',wake);
+  IF saved->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+   OR (saved->>'decision_receipt_sha256') IS NOT DISTINCT FROM advice->>'decision_receipt_sha256'
+   OR saved IS DISTINCT FROM reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',wake)
+   OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=own)<>reserved+1
+   OR (SELECT receipt FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=current_id) IS DISTINCT FROM advice
+  THEN RAISE EXCEPTION 'new wake was not settled once or changed the historical decision'; END IF;
   RAISE EXCEPTION 'synthetic correction rollback';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic correction rollback' THEN RAISE; END IF;

@@ -904,6 +904,125 @@ REVOKE ALL ON FUNCTION reality_internal.external_universe_inquiry_v1(text,jsonb)
  FROM PUBLIC,anon,authenticated,service_role;
 
 
+-- One independent correction, one affected decision, one bounded new inquiry.
+-- A delivery carries an identity only. It cannot request a source read or authorize work.
+ALTER TABLE reality_internal.external_universe_verdict_reconsideration_v1
+ ADD COLUMN IF NOT EXISTS wake_id uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid(),
+ ADD COLUMN IF NOT EXISTS claim_id uuid,
+ ADD COLUMN IF NOT EXISTS claim_until timestamptz,
+ ADD COLUMN IF NOT EXISTS receipt jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS external_universe_verdict_wake_id_v1
+ ON reality_internal.external_universe_verdict_reconsideration_v1(wake_id);
+
+CREATE OR REPLACE FUNCTION reality_internal.external_universe_verdict_wake_v1(
+ p_owner uuid,p_channel uuid,p_revision text,p_phase text,p jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $wake$
+DECLARE pending reality_internal.external_universe_verdict_reconsideration_v1%rowtype;
+ c reality_internal.external_outcome_verdict_correction_v1%rowtype;
+ original reality_internal.external_business_observation_outbox_v1%rowtype;
+ previous reality_internal.external_universe_inquiry_v1%rowtype;
+ w record; target record; delegated record; allowed record; stamp timestamptz;
+ base jsonb; observed jsonb; advisory jsonb; answer jsonb; raw text; claim uuid;
+BEGIN
+ IF coalesce(p_phase,'') NOT IN ('claim','read','record') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
+  OR p->>'kind' IS DISTINCT FROM 'VERIFIED_VERDICT_CORRECTION' OR p->>'owner_id' IS DISTINCT FROM p_owner::text
+  OR coalesce(p->>'event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+ THEN RETURN NULL; END IF;
+ SELECT * INTO pending FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE wake_id=(p->>'event_id')::uuid;
+ IF NOT FOUND OR pending.source_scope_id IS DISTINCT FROM p_channel
+  OR pending.source_scope_revision IS DISTINCT FROM p_revision THEN RETURN NULL; END IF;
+ SELECT * INTO c FROM reality_internal.external_outcome_verdict_correction_v1 WHERE correction_id=pending.correction_id;
+ IF NOT FOUND OR c.owner_id IS DISTINCT FROM p_owner OR c.receipt_sha256 IS DISTINCT FROM p->>'evidence_receipt_sha256' THEN RETURN NULL; END IF;
+ SELECT * INTO original FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=pending.decision_event_id;
+ IF NOT FOUND OR original.owner_id IS DISTINCT FROM p_owner OR original.source_ref IS DISTINCT FROM p->>'source_ref' THEN RETURN NULL; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
+   original.event_id,p_owner,original.evidence_receipt_sha256);
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO target FROM reality_internal.read_external_observation_source_scope_v1(
+   c.target_event_id,p_owner,c.proof->>'target_receipt_sha256');
+ IF NOT FOUND OR w.scope_id IS DISTINCT FROM p_channel OR target.scope_id IS DISTINCT FROM p_channel
+  OR w.scope_revision IS DISTINCT FROM p_revision OR target.scope_revision IS DISTINCT FROM p_revision
+  OR w.grant_activated_at IS DISTINCT FROM pending.grant_activated_at
+  OR target.grant_activated_at IS DISTINCT FROM pending.grant_activated_at THEN RETURN NULL; END IF;
+ SELECT * INTO delegated FROM reality_internal.owner_routine_delegations_v1
+ WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
+  AND activated_at=pending.grant_activated_at AND expires_at>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO allowed FROM reality_internal.external_outcome_source_allowance_v1
+ WHERE source_grant_id=c.source_grant_id AND owner_id=p_owner AND revoked_at IS NULL FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 superseding
+    WHERE superseding.target_event_id=c.target_event_id AND superseding.prior_verifier_receipt_sha256=c.receipt_sha256)
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 root
+    WHERE root.target_event_id=c.target_event_id AND root.verifier_readback->>'standing'='CURRENT_VERIFIED')
+ THEN RETURN NULL; END IF;
+ SELECT * INTO previous FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=original.event_id;
+ IF NOT FOUND OR previous.receipt->>'decision_receipt_sha256' IS DISTINCT FROM pending.decision_receipt_sha256
+  OR previous.receipt->>'owner_id' IS DISTINCT FROM p_owner::text
+  OR previous.receipt->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED' THEN RETURN NULL; END IF;
+ SELECT * INTO pending FROM reality_internal.external_universe_verdict_reconsideration_v1
+ WHERE correction_id=c.correction_id AND decision_event_id=original.event_id FOR UPDATE;
+ stamp:=clock_timestamp();
+ IF least(w.expires_at,target.expires_at,delegated.expires_at,allowed.expires_at)<=stamp THEN RETURN NULL; END IF;
+ base:=jsonb_build_object('event_id',pending.wake_id,'owner_id',p_owner,'kind','VERIFIED_VERDICT_CORRECTION',
+  'source_ref',original.source_ref,'evidence_receipt_sha256',c.receipt_sha256,
+  'read_only',true,'installation_authorized',false,'execution_authorized',false,
+  'external_actions_authorized',false,'production_changed',false);
+ IF p_phase='claim' THEN
+  IF pending.receipt IS NOT NULL THEN RETURN pending.receipt; END IF;
+  IF pending.claim_until>stamp THEN RETURN base||jsonb_build_object('status','UNIVERSE_EXTERNAL_INQUIRY_BUSY'); END IF;
+  -- An interrupted model attempt is not safe to repeat without new authority.
+  IF pending.claim_id IS NOT NULL THEN RETURN NULL; END IF;
+  UPDATE reality_internal.owner_routine_delegations_v1 SET
+   daily_reserved=(CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)+1,
+   daily_date=current_date,last_reserved_at=stamp,updated_at=stamp
+  WHERE owner_id=p_owner AND enabled AND activated_at=delegated.activated_at AND expires_at>stamp
+   AND (CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)<max_daily_inquiries;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  claim:=pg_catalog.gen_random_uuid();
+  UPDATE reality_internal.external_universe_verdict_reconsideration_v1 SET claim_id=claim,claim_until=stamp+interval '2 minutes'
+   WHERE wake_id=pending.wake_id;
+  RETURN base||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_LEASED','claim_id',claim,
+   'scope','EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1','model_inquiry_authorized',true,'follow_up_model_reserved',false);
+ END IF;
+ IF pending.receipt IS NOT NULL OR pending.claim_id IS NULL OR pending.claim_until<=stamp
+  OR p->>'claim_id' IS DISTINCT FROM pending.claim_id::text THEN RETURN NULL; END IF;
+ IF p_phase='read' THEN
+  SELECT jsonb_build_object('owner_id',p_owner,'source_ref',original.source_ref,
+    'observation_receipt_sha256',c.receipt_sha256,'evidence_basis_sha256',c.proof->>'target_claim_sha256',
+    'source_read_authorized',true,'known_at',c.known_at,
+    'verdict_correction',jsonb_build_object('kind','INDEPENDENT_VERDICT_CORRECTION',
+     'correction_receipt_sha256',c.receipt_sha256,'superseded_receipt_sha256',c.prior_verifier_receipt_sha256,
+     'affected_decision_receipt_sha256',pending.decision_receipt_sha256,'known_at',c.known_at,
+     'verified_at',c.proof->>'verified_at','exact_claim',o.observation,
+     'disposition',CASE c.proof->>'outcome_check' WHEN 'MATCH' THEN 'CONFIRMED' ELSE 'DISPROVEN' END))
+  INTO observed FROM reality_internal.external_business_observation_outbox_v1 o WHERE event_id=c.target_event_id;
+  advisory:=jsonb_build_object('owner_id',p_owner,'source_ref',original.source_ref,'read_only',true,
+    'execution_authorized',false,'independently_verified',false,'anchor_receipt_sha256',original.evidence_receipt_sha256,
+    'decision_receipt_sha256',pending.decision_receipt_sha256,'known_at',previous.receipt->>'recorded_at',
+    'findings',previous.receipt#>'{decision,findings}');
+  RETURN base||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT','claim_id',pending.claim_id,
+   'model_inquiry_authorized',true,'observations',jsonb_build_array(observed),'prior_findings',advisory);
+ END IF;
+ raw:=p->>'decision_text';
+ IF p->>'prior_advisory_receipt_sha256' IS DISTINCT FROM pending.decision_receipt_sha256
+  OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$' OR coalesce(octet_length(raw),0) NOT BETWEEN 2 AND 10000
+  OR 'sha256:'||encode(sha256(convert_to(raw,'UTF8')),'hex') IS DISTINCT FROM p->>'decision_sha256' THEN RETURN NULL; END IF;
+ BEGIN answer:=raw::jsonb; EXCEPTION WHEN invalid_text_representation THEN RETURN NULL; END;
+ IF jsonb_typeof(answer) IS DISTINCT FROM 'object' OR coalesce(answer->>'mode','') NOT IN ('suggest','defer')
+  OR jsonb_typeof(answer->'evidence_ids') IS DISTINCT FROM 'array'
+  OR NOT (answer->'evidence_ids' @> '["evidence_1"]') THEN RETURN NULL; END IF;
+ base:=base||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',pending.claim_id,
+  'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
+  'prior_advisory_receipt_sha256',pending.decision_receipt_sha256,'decision',answer,
+  'decision_receipt_sha256','sha256:'||encode(sha256(convert_to(jsonb_build_array(pending.wake_id,
+    c.receipt_sha256,pending.decision_receipt_sha256,p->>'basis_sha256',p->>'decision_sha256')::text,'UTF8')),'hex'));
+ UPDATE reality_internal.external_universe_verdict_reconsideration_v1 SET receipt=base WHERE wake_id=pending.wake_id;
+ RETURN base;
+END $wake$;
+REVOKE ALL ON FUNCTION reality_internal.external_universe_verdict_wake_v1(uuid,uuid,text,text,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Exact installation binding for a hosted isolate. An administrator may
 -- provision this independently of owner consent, but it cannot create or
 -- extend a provider watch or an evidence-only delegation. No OAuth values
@@ -944,6 +1063,9 @@ BEGIN
  IF p_path='universe' AND p_phase IN ('claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit')
   AND p_payload->>'owner_id'=p_owner::text
   AND coalesce(p_payload->>'event_id','') ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' THEN
+  IF p_payload->>'kind'='VERIFIED_VERDICT_CORRECTION' THEN
+   RETURN reality_internal.external_universe_verdict_wake_v1(p_owner,p_channel,scope.channel_revision,p_phase,p_payload);
+  END IF;
   requested_event:=(p_payload->>'event_id')::uuid;
   IF EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1 o
     JOIN reality_internal.calendar_evidence_wake_v1 w ON w.wake_sha256=o.intake_wake_sha256
