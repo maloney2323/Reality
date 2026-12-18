@@ -392,6 +392,21 @@ jobs:
           printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
           test "$failed" -eq 0
 
+  prove-source-bound-historical-release-artifact:
+    # A push on the PPF isolate is not an authorized historical release-proof
+    # lane. Keep running cross-layer tests, but do not emit a release artifact.
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108') }}
+    needs: prove-cross-layer-continuity
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
       - name: Execute genuine historical RED and corrected GREEN for source-bound technical blocker
         env:
           GITHUB_ACTIONS: "true"
