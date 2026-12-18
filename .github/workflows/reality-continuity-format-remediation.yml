@@ -11,6 +11,23 @@ jobs:
   verify:
     name: verify-format-contract
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: isolated-postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,5 +35,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify exact rejection recovery without authority changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          createdb reality_exact_signed_chat_goal
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_acceptance_scoped_v1/,$p' sql/reality-exact-signed-chat-goal-acceptance-v1.sql > "$RUNNER_TEMP/exact-chat-goal-body.sql"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          test -s "$RUNNER_TEMP/exact-chat-goal-body.sql"
+          test -s "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 \
+            -v governed_wake_contract="$RUNNER_TEMP/exact-chat-recovery-wake.sql" \
+            -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" \
+            -f sql/reality-exact-saved-chat-ci-wake-v1.sql -f test/reality-exact-signed-chat-goal-v1.sql
       - name: Verify bounds and unchanged authority
         run: node --test test/reality-shift-investigation-remediation-v1.test.js test/reality-signed-chat-review-incident-observation-v1.test.js test/reality-signed-chat-recovery-syntax-verifier-v1.test.js test/reality-signed-chat-recovery-structural-splice-v1.test.js test/reality-signed-model-complete-module-guided-correction-v1.test.js test/reality-signed-model-rejection-reentry-v1.test.js test/reality-signed-governed-transition-continuity-v1.test.js test/reality-fenced-operation-single-incident-format-20261122.test.js test/reality-signed-fenced-provider-requalification-v1.test.js test/reality-bounded-second-fenced-provider-requalification-v1.test.js test/reality-fenced-provider-pgnet-alias-v1.test.js test/reality-fenced-provider-json-precedence-v1.test.js test/reality-signed-quarantine-broker-fenced-readonly-v1.test.js test/reality-signed-chat-full-goal-adapter-v1.test.js

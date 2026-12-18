@@ -207,8 +207,10 @@ test('SQL original admission cannot be used from browser, model, unscoped issue,
   sql.indexOf('create or replace function public.reality_record_verified_shift_commit_triage_v1('));
  assert.doesNotMatch(admissionOnly,/min\(s\.shift_id::text\)::uuid/);
  assert.doesNotMatch(sql,/grant execute on function public\.reality_admit_verified_shift_commit_triage_v1[\s\S]{0,120}to authenticated/);
- assert.match(worker,/admitVerifiedCurrentShiftCommitTriage/);
- assert.match(worker,/commit_reference_triage_original/);
+ // Current signed workers cannot use the retired broad shift fallback.
+ // Native PostgreSQL qualification exercises the source-specific service boundary.
+ assert.doesNotMatch(worker,/admitVerifiedCurrentShiftCommitTriage/);
+ assert.match(worker,/selectEngineeringDispatchScope/);
  assert.doesNotMatch(worker,/original_job_completed:commitTriageHandoff\.original\.original_job_admitted/);
 });
 

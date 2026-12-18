@@ -234,11 +234,11 @@ export async function invokeExistingParentBroker({db,action,shiftId,workerRunId,
   });x=await r.json();
  }catch{return fail('FINAL_LOOP_PARENT_BROKER_TRANSPORT_UNCERTAIN_NO_REPLAY');}
  if(!r.ok||typeof x?.status!=='string'||!/^FINAL_LOOP_PARENT_[A-Z0-9_]{3,100}$/.test(x.status)||
-  x.production_changed!==false||x.automatic_provider_replay_authorized!==false||
+  x.production_changed!==false||(x.installation_authorized!==undefined&&x.installation_authorized!==false)||x.automatic_provider_replay_authorized!==false||
   x.shift_id!==shiftId||(action==='CONTINUE'&&(x.event_id!==eventId||x.worker_run_id!==workerRunId))||
   (action==='PREFLIGHT'&&(x.owner_id!==ownerId||x.delivery_id!==deliveryId||x.original_job_completed!==false)))
   return fail('FINAL_LOOP_PARENT_BROKER_RESPONSE_UNVERIFIED_NO_REPLAY');
- return x;
+ return {...x,installation_authorized:false};
 }
 
 // Called only by the existing provider broker after service-role RPC

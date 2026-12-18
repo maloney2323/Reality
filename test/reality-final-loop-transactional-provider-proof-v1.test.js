@@ -279,12 +279,15 @@ test('existing signed reviewer selects provider readback from typed claim withou
       publisher_worker_run_id:claim.publisher_worker_run_id,investigation_receipt_sha256:claim.investigation_receipt_sha256,
       provider_key_sha256:claim.provider_key_sha256,provider_scope:claim.provider_scope,
       continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+      ppf_frozen_effect_expectation:{schema:'reality-frozen-provider-effect-expectation-v1',
+       expected_state:'COMMITTED',expected_effect_count:1,condition:'EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+       not_a_model_forecast:true},ppf_reserved_at:'2000-01-01T00:00:00Z',
       provider_observation_evidence_sha256:providerDigest(JSON.stringify(stored)),provider_observation_evidence:stored,
       provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
       original_job_completed:false,production_changed:false};
     }
     if(name==='reality_record_claimed_provider_decision_evidence_v1')return decisionArchiveResponse(p,claim);
-    if(name==='reality_prepare_claimed_provider_transition_v1')return transitionPreparationResponse(p,claim,'COMMITTED');
+    if(name==='reality_prepare_claimed_provider_transition_v1')return transitionPreparationResponse(p,claim,'COMMITTED',true);
     assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');archives++;
     assert.equal(p.p_claim_id,claim.claim_id);stored=p.p_evidence;
     return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
@@ -301,6 +304,10 @@ test('existing signed reviewer selects provider readback from typed claim withou
   assert.equal(result.provider_decision.transition_evidence.settlement_disposition,'SETTLEMENT_PENDING_VERIFICATION');
   assert.equal(result.provider_decision.transition_evidence.settlement_receipt_issued,false);
   assert.equal(result.provider_decision.transition_evidence.verified_learning_eligible,false);
+  assert.equal(result.provider_decision.ppf_effect_comparison.status,'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION');
+  assert.equal(result.provider_decision.ppf_effect_comparison.expectation_ref,claim.provider_scope.reservation_receipt_sha256);
+  assert.equal(result.provider_decision.ppf_effect_comparison.not_a_model_forecast,true);
+  assert.equal(result.provider_decision.ppf_effect_comparison.execution_authorized,false);
   assert.equal(result.provider_decision.final_loop_transition.next_qualified_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
   assert.equal(result.next_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
   assert.equal(result.provider_decision.final_loop_transition.execution_authorized,false);
@@ -428,7 +435,7 @@ function decisionArchiveResponse(p,claim){
   new_attempt_authorized:false,original_job_completed:false,production_changed:false};
 }
 
-function transitionPreparationResponse(p,claim,state){
+function transitionPreparationResponse(p,claim,state,hasExpectation=false){
  const scope=claim.provider_scope,committed=state==='COMMITTED';
  const body={schema:'reality-provider-transition-preparation-v1',decision_evidence_sha256:p.p_decision_sha256,
  owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,source_ref:claim.source_ref,
@@ -439,6 +446,11 @@ function transitionPreparationResponse(p,claim,state){
  provider_signature_reverification_required_before_transition:true,initial_approval_preserved:true,
  original_obligation_remains_open:true,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
  recovery_grant_issued:false,settlement_receipt_issued:false,verified_learning_eligible:false,original_job_completed:false,production_changed:false};
+ if(hasExpectation)body.ppf_effect_comparison={
+  status:committed?'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION':'FROZEN_EFFECT_EXPECTATION_NOT_REALIZED',
+  expectation_ref:scope.reservation_receipt_sha256,decision_evidence_ref:p.p_decision_sha256,
+  expected_state:'COMMITTED',observed_state:state,expected_effect_count:1,observed_effect_count:committed?1:0,
+  not_a_model_forecast:true,causal_influence_verified:false,execution_authorized:false};
  return {status:'PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED',preparation:body,
  preparation_sha256:providerDigest(JSON.stringify(body)),execution_authorized:false,original_job_completed:false};
 }

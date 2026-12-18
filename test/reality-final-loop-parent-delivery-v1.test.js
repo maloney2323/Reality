@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {inspectLargePrSourceForBoundedReview}
  from '../src/reality-pr-large-source-qualification-v1.js';
-import {advanceOneFinalLoopParentDelivery}
+import {advanceOneFinalLoopParentDelivery,advanceBrokerFinalLoopParentDelivery,invokeExistingParentBroker}
  from '../src/reality-final-loop-parent-delivery-worker-v1.js';
 const sha=s=>'sha256:'+s.repeat(64);
 const hash=s=>'sha256:'+createHash('sha256').update(s).digest('hex');
@@ -267,4 +267,64 @@ test('Final Loop parent delivery shares canonical shift and requires real owner 
  assert.match(raw('index.html'),/reality-chat-final-loop-parent-delivery-v1\.js/);
  assert.match(raw('api/reality/governed-employee-shift-worker.js'),
   /advanceOneFinalLoopParentDelivery/);
+});
+
+test('signed broker with no writer credential performs no DB or provider work',async()=>{
+ const calls=[];
+ const out=await advanceBrokerFinalLoopParentDelivery({
+  db,shiftId:shift,workerRunId:publisher,eventId,releaseSha:head,token:'',
+  call:async()=>{calls.push('db');throw Error('UNEXPECTED_DB')},
+  fetchImpl:async()=>{calls.push('provider');throw Error('UNEXPECTED_PROVIDER')}
+ });
+ assert.deepEqual(calls,[]);
+ assert.equal(out.status,'FINAL_LOOP_PARENT_BROKER_CREDENTIAL_OR_SCOPE_UNAVAILABLE_NO_RESERVATION');
+ assert.equal(out.automatic_provider_replay_authorized,false);
+ assert.equal(out.original_job_completed,false);
+});
+test('exact signed VERIFY wake with an uncertain effect only reads the provider',async()=>{
+ const p=await getPlan(),gh=mockGithub({count:0}),calls=[],methods=[];
+ const out=await advanceBrokerFinalLoopParentDelivery({
+  db,shiftId:shift,workerRunId:verifier,eventId,releaseSha:head,token:env.REALITY_GITHUB_TOKEN,
+  fetchImpl:async(url,options)=>{methods.push(options?.method||'GET');return gh.fetchImpl(url,options)},
+  call:async(_db,name)=>{
+   calls.push(name);
+   if(name==='reality_read_final_loop_claimed_parent_continuation_v1')return {
+    status:'EXACT_PARENT_CONTINUATION_VERIFIED',stage:'VERIFY',event_id:eventId,
+    owner_id:owner,shift_id:shift,worker_run_id:verifier,plan_id:deliveryId,packet_id:claimId,
+    release_claim_id:claimId,release_sha:head,original_work_id:parent,source_ref:ref,source_head_sha:head,
+    source_manifest_sha256:p.source_manifest_sha256,continuity_head_sha256:sha('b'),
+    child_receipts_sha256:sha('c'),prior_receipt_sha256:sha('d'),acceptance_contract_sha256:sha('e'),
+    continuity_revision:2,verified_children:2,new_authority_granted:false,original_job_completed:false,
+    production_changed:false
+   };
+   if(name==='reality_read_final_loop_parent_publish_verify_v1')return full(p,'VERIFY');
+   throw Error('UNEXPECTED_WRITE');
+  }
+ });
+ assert.deepEqual(calls,['reality_read_final_loop_claimed_parent_continuation_v1','reality_read_final_loop_parent_publish_verify_v1']);
+ assert.equal(out.status,'FINAL_LOOP_PARENT_PROVIDER_EFFECT_UNCERTAIN_NO_REPOST');
+ assert.equal(out.original_job_completed,false);
+ assert.equal(out.automatic_provider_replay_authorized,false);
+ assert.ok(methods.length>0);
+ assert.ok(methods.every(method=>method==='GET'));
+ assert.equal(gh.writes,0);
+});
+
+test('signed publication broker response cannot confer installation authority or invite replay',async()=>{
+ const requests=[];
+ const out=await invokeExistingParentBroker({
+  db:{...db,url:'https://testisolated.supabase.co',secretKey:'ephemeral-unit-test-key-not-live'},
+  action:'CONTINUE',shiftId:shift,workerRunId:publisher,eventId,releaseSha:head,
+  fetchImpl:async(url,init)=>{
+   requests.push({url,body:JSON.parse(init.body)});
+   return {ok:true,json:async()=>({
+    status:'FINAL_LOOP_PARENT_REPORTED_READY',shift_id:shift,event_id:eventId,worker_run_id:publisher,
+    installation_authorized:true,production_changed:false,automatic_provider_replay_authorized:false
+   })};
+  }
+ });
+ assert.equal(out.status,'FINAL_LOOP_PARENT_BROKER_RESPONSE_UNVERIFIED_NO_REPLAY');
+ assert.equal(out.automatic_provider_replay_authorized,false);
+ assert.deepEqual(requests,[{url:'https://testisolated.supabase.co/functions/v1/reality-governed-pr-review-publisher-v1',
+  body:{version:5,action:'CONTINUE',shift_id:shift,worker_run_id:publisher,event_id:eventId,release_sha:head}}]);
 });

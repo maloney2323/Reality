@@ -16,6 +16,8 @@ const fixture=(kinds=[],coverage='not_connected')=>({
   title:'Existing source record',evidence_refs:[
    'https://github.com/maloney2323/Reality/issues/'+(101+i)],
   category:finding_type==='OPEN_PULL_REQUEST'?'upgrades':'bugs',
+  source_category_ids:[finding_type==='OPEN_PULL_REQUEST'?'upgrades':'bugs'],
+  source_label_ids:['software_engineering'],
   priority_heuristic:80-i,
   authorized_execution:false,customer_job_approved:false,
   verified_current_defect:false,verified_time_saved_minutes:null,
@@ -65,7 +67,7 @@ test('staffing is an observation in the existing owner-authenticated Chat path',
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
  const api=readFileSync(new URL('../api/reality/personal-governed-employee-shift.js',import.meta.url),'utf8');
  const html=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
- assert.match(context,/teamRequested\(message\)/);
+ assert.match(context,/if\(includeTeam===true\)/);
  assert.match(context,/assessRealityWorkdayTeam\(workday\)/);
  assert.match(context,/active_ai_workers:null/);
  assert.match(context,/human_employees_needed_verified:null/);
@@ -116,7 +118,7 @@ test('GitHub source evidence does not invent customer sales or automated competi
 test('company workforce questions use a dedicated non-shift read-only Chat path',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
- assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,db:isolated\s*\}\)/);
+ assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,includeEvidence:domain\('WORKFORCE'\)\|\|domain\('TEAM'\),db:isolated,\s*suggestCategories:\(titles,categories\)=>suggestWorkCategories\(\{titles,categories,model,apiKey:key\}\)\s*\}\)/);
  assert.match(api,/\.\.\.workerWakeObservations,\s*\.\.\.companyWorkforceObservations/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
@@ -127,7 +129,7 @@ test('company workforce questions use a dedicated non-shift read-only Chat path'
  assert.match(functionBody,/actual_company_launch_verified:false/);
  assert.match(functionBody,/work_started:false/);
  assert.match(functionBody,/exact_human_employee_count_required:null/);
- assert.match(context,/if\(teamRequested\(message\)\)/);
+ assert.doesNotMatch(context,/teamRequested|companyRequested|weeklyRequested|rileyWorkRequested/);
  assert.doesNotMatch(api,/companyWorkforceObservations[^\n]*execution_authorized:true/);
 });
 
@@ -165,7 +167,10 @@ test('categories route across employees without manufacturing competitor jobs',(
  const d=fixture(Array(6).fill('OPEN_ISSUE'));
  d.items.forEach((x,i)=>{
   x.category=['bugs','security','integrations','research','customer','research'][i];
-  x.title=i===5?'Competitor capability analysis request':'Existing issue '+i;
+  x.title=i===3?'Competitor capability analysis request':'Existing issue '+i;
+  x.source_category_ids=[x.category];
+  x.source_label_ids=[['software_engineering','quality_security_reliability','infrastructure_operations',
+   'product_strategy','experience_onboarding','marketing_competitive'][i]];
  });
  const routed=routeRealityWorkCategoriesToEmployees(d);
  const expected={
@@ -178,6 +183,7 @@ test('categories route across employees without manufacturing competitor jobs',(
  assert.equal(routed.first_pilot_employee.candidate_count,1);
  assert.equal(routed.assigned_category_candidates,6);
  const marketer=routed.employee_assignments.find(x=>x.employee_function_id==='marketing_competitive');
+ assert.equal(marketer.candidate_jobs[0].finding_id,d.items[5].finding_id);
  assert.equal(marketer.candidate_jobs[0].current_source_proof,
   'PROVIDER_OBSERVATION_REQUIRES_INDEPENDENT_VALIDATION');
  assert.equal(marketer.candidate_jobs[0].nasa_software_fault_reference,null);
@@ -187,6 +193,7 @@ test('duplicate source IDs and unknown categories are never double-dispatched',(
  const d=fixture(['OPEN_ISSUE','OPEN_ISSUE','OPEN_ISSUE']);
  d.items[1].finding_id=d.items[0].finding_id;
  d.items[2].category='unknown-business-type';
+ d.items[2].source_category_ids=['unknown-business-type'];
  const r=routeRealityWorkCategoriesToEmployees(d);
  assert.equal(r.assigned_category_candidates,1);
  assert.equal(r.unassigned_category_candidates.length,1);
@@ -209,4 +216,20 @@ test('existing authenticated shift draft and company Chat reuse the same categor
  assert.match(html,/Category candidates by employee/);
  assert.match(html,/These are source observations awaiting qualification/);
  assert.doesNotMatch(api,/employee_category_assignments[^;]*executeOriginalWork/);
+});
+
+test('same category with different explicit source roles preserves both proposals; missing role does not invent an owner',()=>{
+ const d=fixture(['OPEN_ISSUE','OPEN_ISSUE','OPEN_ISSUE']);
+ d.items[0].title='Duplicate inventory signal';
+ d.items[1].title='Duplicate inventory signal';
+ d.items[1].source_label_ids=['infrastructure_operations'];
+ d.items[2].source_label_ids=[];
+ const result=routeRealityWorkCategoriesToEmployees(d);
+ assert.equal(result.assigned_category_candidates,2);
+ assert.equal(result.first_pilot_employee.candidate_jobs[0].finding_id,d.items[0].finding_id);
+ const other=result.employee_assignments.find(x=>x.employee_function_id==='infrastructure_operations');
+ assert.equal(other.candidate_jobs[0].finding_id,d.items[1].finding_id);
+ assert.equal(other.candidate_jobs[0].authorized_execution,false);
+ assert.equal(other.candidate_jobs[0].proposed_employee_basis,'EXPLICIT_SOURCE_ROLE_NEEDS_CAPABILITY_QUALIFICATION');
+ assert.deepEqual(result.unassigned_category_candidates,[{finding_id:d.items[2].finding_id,category:'bugs',reason:'EXACT_SOURCE_ROLE_REQUIRED'}]);
 });

@@ -70,6 +70,13 @@ export function projectPersonalRecoverySource({history=[],workId,activeGoalId}={
   prior_reservation_id:p.reservation_id,
   improvement_proposal_receipt_id:proposal?.event_id||null,
   source_evidence_refs:Object.freeze([...source.payload.evidence_refs]),
+  existing_work_keys:Object.freeze([...new Set(ordered.filter(e=>
+   e.entity_type==='personal_discovered_work_handoff'&&e.event_kind==='OBSERVATION'&&
+   e.continuity_root_id===source.continuity_root_id&&e.worldline_id===source.worldline_id&&
+   e.payload?.goal_id===activeGoalId&&WORK_ID.test(String(e.payload.work_id||''))&&
+   e.payload?.work_item?.work_item_id===e.payload.work_id&&
+   typeof e.payload?.work_key==='string'&&e.payload.work_key.length<=200)
+   .map(e=>e.payload.work_key))].sort()),
   status:'ORIGINAL_REPAIR_UNFINISHED',
   blocker_classification:'CAPABILITY_GAP_NOT_YET_PROVEN',
   action_already_completed:'create_issue',

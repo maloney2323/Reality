@@ -24,7 +24,8 @@ async function getGithub(fetchImpl,path){
  }catch{return {status:null,data:null}}
 }
 export async function requalifyOneFencedSignedChatProvider({
- db,env=process.env,shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch
+ db,env=process.env,shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch,
+ expectedSignedWake=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -36,8 +37,17 @@ export async function requalifyOneFencedSignedChatProvider({
    env.VERCEL_GIT_COMMIT_REF.startsWith('reality/chat-recovery/')||
    typeof call!=='function'||typeof fetchImpl!=='function')
   return safe('SIGNED_FENCED_PROVIDER_TRUSTED_PREVIEW_SCOPE_REQUIRED');
- const q=await call(db,'reality_read_next_signed_chat_recovery_publish_v1',{},
-  {fetchImpl});
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||
+  !UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.lease_id||'')||
+  !UUID.test(expectedSignedWake.owner_id||'')||expectedSignedWake.shift_id!==shiftId||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return safe('SIGNED_FENCED_PROVIDER_EXACT_ORIGINAL_UNVERIFIED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha,p_base:env.VERCEL_GIT_COMMIT_REF}:null;
+ const q=exact?await call(db,'reality_read_exact_signed_chat_quarantine_v1',exact,{fetchImpl}):
+  await call(db,'reality_read_next_signed_chat_recovery_publish_v1',{}, {fetchImpl});
+ if(exact&&q?.owner_id!==expectedSignedWake.owner_id)return safe('SIGNED_FENCED_PROVIDER_EXACT_ORIGINAL_UNVERIFIED');
  if(q?.status==='NO_SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE')
   return safe(q.status);
  if(q?.status!=='SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE_READ'||
@@ -79,23 +89,22 @@ export async function requalifyOneFencedSignedChatProvider({
   return safe('SIGNED_FENCED_PROVIDER_INDEPENDENT_GITHUB_SOURCE_OR_REF_UNVERIFIED',{
    independent_read_only:true,provider_ref_status:oldRef.status,
    current_preview_ref_status:currentRef.status});
- const result=await call(db,'reality_requalify_fenced_signed_chat_provider_v1',{
-  p_shift_id:shiftId,p_worker_run_id:workerRunId,
-  p_trigger_id:q.trigger_id,
-  p_candidate_sha256:q.candidate.candidate_sha256,
-  p_original_branch:oldBranch,
-  p_old_release_sha:q.release_sha,
-  p_current_release_sha:env.VERCEL_GIT_COMMIT_SHA,
-  p_public_repo_status:repo.status,
-  p_independent_ref_status:oldRef.status,
-  p_current_preview_ref_verified:true
- },{fetchImpl});
+ const proof={p_trigger_id:q.trigger_id,p_candidate_sha256:q.candidate.candidate_sha256,
+  p_original_branch:oldBranch,p_old_release_sha:q.release_sha,
+  p_public_repo_status:repo.status,p_independent_ref_status:oldRef.status,p_current_preview_ref_verified:true};
+ let result;
+ try{
+  result=exact?await call(db,'reality_requalify_exact_fenced_signed_chat_provider_v1',{...exact,...proof},{fetchImpl}):
+   await call(db,'reality_requalify_fenced_signed_chat_provider_v1',{...proof,
+    p_shift_id:shiftId,p_worker_run_id:workerRunId,p_current_release_sha:env.VERCEL_GIT_COMMIT_SHA},{fetchImpl});
+ }catch{return safe('SIGNED_FENCED_PROVIDER_REQUALIFICATION_LEDGER_UNVERIFIED');}
  if(result?.status!=='SIGNED_FENCED_PROVIDER_NEW_RELEASE_SAME_ORIGINAL_SPEC_FROZEN')
   return safe(result?.status||'SIGNED_FENCED_PROVIDER_REQUALIFICATION_LEDGER_UNVERIFIED');
  const newBranch='reality/chat-recovery/'+q.trigger_id+
   (q.feature_epoch>0?'-feature-r'+q.feature_epoch:'')+
   '-syntax-r'+(q.quarantine_epoch+1);
- if(result.trigger_id!==q.trigger_id||
+ if((exact&&(result.wake_event_id!==exact.p_event||result.durable_chat_goal_receipt_reobserved!==true))||
+   result.trigger_id!==q.trigger_id||
   result.original_work_id!==q.original_work_id||
   result.previous_candidate_sha256!==q.candidate.candidate_sha256||
   result.previous_branch!==oldBranch||
@@ -115,6 +124,7 @@ export async function requalifyOneFencedSignedChatProvider({
    result.independent_requalification_receipt_sha256,
   new_spec_sha256:result.new_spec_sha256,
   independent_current_release_verified:true,
+  ...(exact?{wake_event_id:result.wake_event_id,durable_chat_goal_receipt_reobserved:true}:{}),
   old_provider_write_replayed:false
  });
 }

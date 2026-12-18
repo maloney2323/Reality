@@ -80,17 +80,43 @@ test('frozen migration requires same signed run and exact active maintenance war
  assert.doesNotMatch(sql,/\b(insert into|update reality_internal|delete from|cron.schedule|net.http_post)\b/i);
 });
 
-test('existing signed worker reads CI preflight in same wake and does not misstate RED, repair or original job completion',()=>{
- const i=worker.indexOf("workerStage='SIGNED_INTERNAL_MAINTENANCE_INDEPENDENT_FAILURE_BASELINE'");
- const j=worker.indexOf("workerStage='SAME_QUALIFIED_EVIDENCE_SOURCE_REQUALIFICATION'");
- assert.ok(i>=0 && j>i);
- const section=worker.slice(i,j);
- assert.match(section,/reproduceOneSignedMaintenanceFailureBaseline/);
- assert.match(section,/reality_read_signed_maintenance_ci_preflight_v1/);
- assert.match(section,/p_shift_id:wakeReceipt.shift_id/);
- assert.match(section,/p_worker_run_id:actualWorkerRunId/);
- assert.match(section,/executable_frozen_ci_red_verified:false/);
- assert.match(section,/repair_executed:false/);
- assert.match(section,/original_job_completed:false/);
- assert.match(worker,/signed_maintenance_ci_preflight:signedMaintenanceCiPreflight/);
+
+test('signed worker delegates CI admission and Universe cannot run an unapproved frozen test',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {EXACT_PREPARED_CI_ADMISSION_ACTION,projectExactPreparedCaseCiAdmissionHold}=
+  await import('../src/reality-signed-maintenance-case-ci-live-verifier-v1.js');
+ assert.match(worker,/FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED/);
+ assert.match(worker,/await Universe\.runClaimedCaseCiEvidenceReturn\(/);
+ const owner='11111111-1111-4111-8111-111111111111',maintenance='33333333-3333-4333-8333-333333333333';
+ const scope={owner_id:owner,shift_id:shift,original_work_id:'work:'+'a'.repeat(32),
+  source_ref:'https://github.com/maloney2323/Reality/pull/7',
+  continuity_root_id:shift,continuity_head_sha256:hash,continuity_revision:3,source_proof_sha256:hash};
+ const flags={independent_admission_verified:false,ci_provider_dispatch_authorized:false,
+  historical_dispatch_permitted:false,independent_ci_verified:false,execution_authorized:false,
+  replay_authorized:false,external_publication_authorized:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false};
+ const candidate={...scope,...flags,status:'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+  next_qualified_action:EXACT_PREPARED_CI_ADMISSION_ACTION,read_only:true,maintenance_id:maintenance,
+  preparation_event_id:maintenance,preparation_worker_run_id:run,source_head_sha:'a'.repeat(40),
+  preparation_receipt_sha256:hash,frozen_test_source_sha256:hash,target_source_path:'src/fixture.js',
+  target_source_blob_sha:'b'.repeat(40)};
+ assert.ok(projectExactPreparedCaseCiAdmissionHold(candidate,scope));
+ assert.equal(projectExactPreparedCaseCiAdmissionHold(candidate,{...scope,original_work_id:'work:'+'b'.repeat(32)}),null);
+ assert.equal(projectExactPreparedCaseCiAdmissionHold({...candidate,ci_provider_dispatch_authorized:true},scope),null);
+ const held=await Universe.verifyClaimedMaintenanceCaseCi({
+  trigger:{status:'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED',
+   next_action:EXACT_PREPARED_CI_ADMISSION_ACTION,dispatch_permitted:false,execution_authorized_by_trigger:false},
+  fetchImpl:()=>assert.fail('An admission hold must not contact a provider')
+ });
+ assert.equal(held.status,'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED');
+ assert.equal(held.case_specific_frozen_red_attested,false);
+ assert.equal(held.original_job_completed,false);
+ assert.equal(held.installation_authorized,false);
+});
+
+test('the benchmark delegation overlay cannot turn a test packet into a release switch',()=>{
+ const overlay=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
+ assert.match(overlay,/scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY'/);
+ assert.match(overlay,/IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN RETURN false;/);
+ assert.equal((overlay.match(/AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'/g)??[]).length,2);
 });

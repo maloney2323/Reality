@@ -6,7 +6,7 @@ BEGIN;
 CREATE OR REPLACE FUNCTION reality_internal.read_provider_neutral_original_settlement_v1(
  p_owner uuid,p_shift uuid,p_source text
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO '' AS $fn$
-DECLARE r record; b jsonb; e record; prior record; t record; tail record; v_count integer; basis jsonb; iso text; proof jsonb;
+DECLARE r record; b jsonb; e record; prior record; t record; tail record; res record; v_count integer; basis jsonb; iso text; proof jsonb; observed_at timestamptz;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL OR p_source NOT LIKE 'connector:%'
  THEN RETURN NULL;END IF;
@@ -37,6 +37,36 @@ BEGIN
  WHERE run.run_id=r.worker_run_id AND run.status='COMPLETED' AND run.finished_at>=(b->>'recorded_at')::timestamptz
  AND w.owner_id=p_owner AND w.shift_id=p_shift AND w.operating_lane='NORMAL_SIGNED_SHIFT')
  THEN RETURN NULL;END IF;
+ IF b ? 'ppf_effect_comparison' THEN
+  SELECT a.* INTO res FROM reality_internal.owner_business_original_effect_approvals_v1 a
+  WHERE a.owner_id=p_owner AND a.shift_id=p_shift AND a.original_work_id=r.original_work_id
+   AND a.source_ref=p_source AND a.provider_attempt_scope=b->'provider_scope'
+   AND a.reserved_worker_run_id::text=b->>'publisher_worker_run_id'
+   AND a.provider_attempt_scope->>'reservation_receipt_sha256'=
+    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a.provider_reservation_binding::text,'UTF8')),'hex');
+  IF NOT FOUND OR res.provider_reservation_binding->'ppf_effect_expectation' IS DISTINCT FROM pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+    'not_a_model_forecast',true)
+   OR res.reserved_at IS NULL
+   OR pg_catalog.jsonb_array_length(proof->'signed_provider_observations') IS DISTINCT FROM 2
+   OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(proof->'signed_provider_observations') x
+    WHERE NOT coalesce((x#>>'{envelope,receipt,observed_at}')::timestamptz>res.reserved_at,false)
+     OR x#>>'{envelope,receipt,state}' IS DISTINCT FROM 'COMMITTED'
+     OR x#>>'{envelope,receipt,effect_count}' IS DISTINCT FROM '1'
+     OR x#>>'{envelope,receipt,committed_attempt_nonce}' IS DISTINCT FROM res.provider_attempt_scope->>'attempt_nonce')
+   OR b->'ppf_effect_comparison' IS DISTINCT FROM pg_catalog.jsonb_build_object(
+    'status','FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION',
+    'expectation_ref',res.provider_attempt_scope->>'reservation_receipt_sha256','decision_evidence_ref',b->>'decision_evidence_sha256',
+    'expected_state','COMMITTED','observed_state','COMMITTED','expected_effect_count',1,'observed_effect_count',1,
+    'not_a_model_forecast',true,'causal_influence_verified',false,'execution_authorized',false)
+  THEN RETURN NULL;END IF;
+  -- These signed times prove when the state was observed, not the time
+  -- the effect occurred. The source contract does not attest event time.
+  SELECT min((x#>>'{envelope,receipt,observed_at}')::timestamptz) INTO observed_at
+   FROM pg_catalog.jsonb_array_elements(proof->'signed_provider_observations') x;
+ END IF;
  SELECT u.* INTO e FROM public.universe_events u WHERE u.event_id::text=b->>'universe_event_id' AND u.event_kind='OUTCOME'
  AND u.entity_type='reality_provider_neutral_original_outcome_v1' AND u.epistemic_status='VERIFIED'
  AND u.continuity_root_id::text=b->>'continuity_root_id' AND u.payload->>'owner_id'=p_owner::text
@@ -85,6 +115,9 @@ BEGIN
  SELECT 1 FROM chain WHERE event_id=e.event_id) THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object('status','INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK',
  'receipt',b,'receipt_sha256',r.provider_original_settlement_sha256,'verified_experience',e.payload->'verified_experience',
+ 'chronology',pg_catalog.jsonb_build_object(
+  'actual_event_at',NULL,'provider_observed_at',observed_at,
+  'independent_verification_recorded_at',b->>'recorded_at','understanding_asserted_at',e.assertion_time),
  'return_head_sha256','sha256:'||e.lineage_hash,'independent_original_outcome_verified',true,'universe_return_verified',true,
  'original_job_completed',true,'read_only',true,'execution_authorized',false,'production_changed',false);
 END $fn$;

@@ -195,8 +195,28 @@ export async function returnTerminalTechnicalEvidenceToContinuity({
    o.original_work_id===c.original_work_id&&o.source_ref===c.source_ref&&
    o.qualifier_digest_verified===true&&o.independent_original_outcome_verified===false))
   return out('TERMINAL_TECHNICAL_RETURN_INDEPENDENT_READBACK_MISMATCH',exact);
+ let receipt;
+ try{
+  receipt=await call(db,'reality_read_exact_terminal_technical_ci_return_v1',{
+   p_wake_event:eventId,p_worker_run:workerRunId,p_canonical_event:r.event_id,
+   p_checkpoint_receipt:r.checkpoint_receipt_id,p_observation_sha256:r.observation_receipt_sha256
+  },{timeoutMs:6000});
+ }catch{return out('TERMINAL_TECHNICAL_RECEIPT_INDEPENDENT_READBACK_REQUIRED',exact);}
+ if(receipt?.status!=='EXACT_TERMINAL_TECHNICAL_CI_RETURN_INDEPENDENTLY_READ'||
+  receipt.wake_event_id!==eventId||receipt.canonical_event_id!==r.event_id||
+  receipt.checkpoint_receipt_id!==r.checkpoint_receipt_id||receipt.worker_run_id!==workerRunId||
+  receipt.owner_id!==c.owner_id||receipt.shift_id!==c.shift_id||receipt.original_work_id!==c.original_work_id||
+  receipt.source_ref!==c.source_ref||receipt.continuity_root_id!==c.continuity_root_id||
+  receipt.continuity_head_sha256!==r.continuity_head_sha256||receipt.continuity_revision!==r.revision||
+  receipt.observation_receipt_sha256!==r.observation_receipt_sha256||receipt.technical_evidence_only!==true||
+  receipt.previous_attempt_budget_preserved!==true||
+  ['new_attempt_authorized','original_business_red_verified','original_job_completed','execution_authorized',
+   'installation_authorized','replay_authorized','production_changed'].some(k=>receipt[k]!==false)||
+  receipt.next_action!=='INDEPENDENTLY_QUALIFY_BUSINESS_ORIGINAL_AND_CASE_SPECIFIC_RED')
+  return out('TERMINAL_TECHNICAL_RECEIPT_INDEPENDENT_READBACK_MISMATCH_NO_REPLAY',exact);
  return out('TERMINAL_TECHNICAL_EVIDENCE_DURABLY_RECONCILED_ORIGINAL_OPEN',{
   ...exact,technical_observation_recorded:true,observation_receipt_sha256:r.observation_receipt_sha256,
+  exact_technical_return_receipt:receipt,
   continuity_head_sha256:r.continuity_head_sha256,continuity_revision:r.revision,canonical_event_id:r.event_id,
   previous_attempt_budget_preserved:true,new_attempt_authorized:false,replay_authorized:false,
   next_governed_action:'INDEPENDENTLY_QUALIFY_BUSINESS_ORIGINAL_AND_CASE_SPECIFIC_RED'});

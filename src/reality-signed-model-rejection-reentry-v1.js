@@ -71,20 +71,29 @@ async function read(url,token,fetchImpl){
  if(!r?.ok)return null;return r.json().catch(()=>null);
 }
 export async function advanceInvestigatedSignedModelRejection({db,env=process.env,
- shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch}={}){
+ shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch,expectedSignedWake=null}={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   !UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
   !releaseBranch(env.VERCEL_GIT_COMMIT_REF))
   return safe('SIGNED_MODEL_REJECTION_PREVIEW_AND_WORKER_REQUIRED');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||expectedSignedWake.shift_id!==shiftId||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA||!UUID.test(expectedSignedWake.event_id||'')||
+  !UUID.test(expectedSignedWake.lease_id||'')||!UUID.test(expectedSignedWake.owner_id||'')))) 
+  return safe('SIGNED_MODEL_REJECTION_SOURCE_INVESTIGATION_NOT_QUALIFIED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha}:null;
  try{
-  const s=await call(db,'reality_read_signed_chat_model_rejection_reentry_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId,
-   p_release_sha:env.VERCEL_GIT_COMMIT_SHA},{fetchImpl});
+  const s=exact?await call(db,'reality_read_exact_signed_chat_model_rejection_reentry_v1',exact,{fetchImpl}):
+   await call(db,'reality_read_signed_chat_model_rejection_reentry_v1',{
+    p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA},{fetchImpl});
   if(s?.status==='NO_INDEPENDENTLY_INVESTIGATED_SIGNED_MODEL_REJECTION_DUE')
    return safe(s.status);
-  if(!signedRejectionReentryScope(s,env,shiftId,workerRunId))
+  if(!signedRejectionReentryScope(s,env,shiftId,workerRunId)||
+   (exact&&(s.owner_id!==expectedSignedWake.owner_id||s.wake_event_id!==exact.p_event||
+     s.original_work_id!==expectedSignedWake.original_work_id)))
    return safe('SIGNED_MODEL_REJECTION_SOURCE_INVESTIGATION_NOT_QUALIFIED');
   const token=String(env.REALITY_GITHUB_TOKEN||'').trim();
   const [list,head,status]=await Promise.all([
@@ -102,9 +111,10 @@ export async function advanceInvestigatedSignedModelRejection({db,env=process.en
   const jobs=await read('/actions/runs/'+potential[0].id+'/jobs?per_page=100',token,fetchImpl);
   const proof=independentlyVerifiedSignedRejectionCi(s,env,list.workflow_runs,jobs?.jobs,head,status);
   if(!proof)return safe('SIGNED_MODEL_REJECTION_INDEPENDENT_CI_OR_PREVIEW_NOT_VERIFIED');
-  const saved=await call(db,'reality_reenter_signed_chat_model_rejection_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId,
-   p_trigger_id:s.trigger_id,p_release_sha:s.release_sha,p_ci_proof:proof},{fetchImpl});
+  const saved=exact?await call(db,'reality_reenter_exact_signed_chat_model_rejection_v1',{...exact,
+   p_trigger_id:s.trigger_id,p_ci_proof:proof},{fetchImpl}):
+   await call(db,'reality_reenter_signed_chat_model_rejection_v1',{p_shift_id:shiftId,p_worker_run_id:workerRunId,
+    p_trigger_id:s.trigger_id,p_release_sha:s.release_sha,p_ci_proof:proof},{fetchImpl});
   if(saved?.status!=='SIGNED_MODEL_REJECTION_INDEPENDENTLY_QUALIFIED_SAME_ORIGINAL_REENTERED'||
    saved.original_work_id!==s.original_work_id||saved.trigger_id!==s.trigger_id||
    saved.shift_id!==shiftId||saved.incident_id!==s.incident_id||
@@ -116,7 +126,11 @@ export async function advanceInvestigatedSignedModelRejection({db,env=process.en
    saved.installation_authorized!==false||saved.original_job_completed!==false||
    saved.production_changed!==false)
    return safe('SIGNED_MODEL_REJECTION_DURABLE_REENTRY_RECEIPT_UNVERIFIED');
-  return safe(saved.status,{original_work_id:s.original_work_id,
+  if(exact&&(saved.wake_event_id!==exact.p_event||saved.durable_chat_goal_receipt_reobserved!==true||
+   saved.execution_authorized!==false||saved.replay_authorized!==false))
+   return safe('SIGNED_MODEL_REJECTION_DURABLE_REENTRY_RECEIPT_UNVERIFIED');
+  return safe(saved.status,{...(exact?{wake_event_id:saved.wake_event_id,durable_chat_goal_receipt_reobserved:true}:{}),
+   original_work_id:s.original_work_id,
    incident_id:s.incident_id,trigger_id:s.trigger_id,
    rejection_receipt_sha256:saved.rejection_receipt_sha256,
    investigation_receipt_sha256:saved.investigation_receipt_sha256,

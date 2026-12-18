@@ -135,7 +135,10 @@ BEGIN
  frozen_binding:=jsonb_build_object('schema','reality-canonical-provider-reservation-v1',
  'provider_key_sha256',s->>'provider_key_sha256','publisher_worker_run_id',s->>'publisher_worker_run_id',
  'release_sha',s->>'release_sha','attempt_nonce',scope->>'attempt_nonce','effect_id',scope->>'effect_id',
- 'payload_sha256',scope->>'payload_sha256','continuity_root_id',public.fid(66));
+ 'payload_sha256',scope->>'payload_sha256','continuity_root_id',public.fid(66),
+ 'ppf_effect_expectation',pg_catalog.jsonb_build_object(
+  'schema','reality-frozen-provider-effect-expectation-v1','expected_state','COMMITTED',
+  'expected_effect_count',1,'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD','not_a_model_forecast',true));
  scope:=jsonb_set(scope,'{reservation_receipt_sha256}',to_jsonb('sha256:'||encode(sha256(convert_to(frozen_binding::text,'UTF8')),'hex')));
  s:=s||jsonb_build_object('provider_scope',scope,'continuity_head_sha256',public.fhash('f'),'investigation_worker_run_id',public.fid(12));
  -- Disposable test reset only: never delete live review history.
@@ -156,7 +159,7 @@ BEGIN
  INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(public.fid(2),public.fid(1),'WAKE_RECEIVED',clock_timestamp());
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
  VALUES(public.fid(1),public.fid(2),scope->>'original_work_id','connector:isolated-transactional:'||public.fid(3),
- 'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(5),scope->>'payload_sha256',public.fhash('a'),clock_timestamp(),
+ 'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(5),scope->>'payload_sha256',public.fhash('a'),clock_timestamp()-interval '2 seconds',
  'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope,frozen_binding);
  INSERT INTO reality_internal.business_original_executor_contracts_v1 VALUES
  ('reality_transactional_v1','isolated-transactional','benchmark',true,'["INTERNAL_DRAFT"]',clock_timestamp(),public.fhash('a'),public.fhash('d'));
@@ -191,15 +194,16 @@ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
 SET ROLE service_role;
 DO $$
 DECLARE r record; scope jsonb; observations jsonb; evidence jsonb; receipt jsonb; got jsonb; fresh jsonb; decision jsonb; digests jsonb;
+ stamp text:=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 BEGIN
  SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
  scope:=r.provider_review_scope->'provider_scope';
  IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id) IS NOT NULL
  THEN RAISE EXCEPTION 'MISSING_ARCHIVE_ACCEPTED_FOR_DECISION';END IF;
- SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',stamp,
   'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
   'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
-  'observed_at','2026-01-01T00:00:00Z'),'signature',repeat('A',86)||'==')) ORDER BY n)
+  'observed_at',stamp),'signature',repeat('A',86)||'==')) ORDER BY n)
  INTO observations FROM generate_series(20,21) n;
  evidence:=jsonb_build_object('schema','reality-archived-provider-review-evidence-v1','provider_scope',scope,
  'publisher_worker_run_id',r.provider_review_scope->>'publisher_worker_run_id','review_worker_run_id',r.worker_run_id,
@@ -216,10 +220,10 @@ BEGIN
  IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,public.fid(99),r.worker_run_id,r.review_event_id) IS NOT NULL
  OR public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,public.fid(5),r.review_event_id) IS NOT NULL
  THEN RAISE EXCEPTION 'CROSS_CLAIM_DECISION_EVIDENCE_ACCEPTED';END IF;
- SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',stamp,
   'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
   'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
-  'observed_at','2026-01-01T00:00:00Z'),'signature',repeat('A',86)||'==')) ORDER BY n)
+  'observed_at',stamp),'signature',repeat('A',86)||'==')) ORDER BY n)
  INTO fresh FROM generate_series(30,31) n;
  digests:=jsonb_build_array(public.fhash('c'),public.fhash('d'));
  BEGIN
@@ -248,6 +252,9 @@ BEGIN
   decision->>'provider_decision_evidence_sha256');
  IF got->>'status' IS DISTINCT FROM 'PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'
  OR got#>>'{preparation,required_transition}' IS DISTINCT FROM 'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY'
+ OR got#>>'{preparation,ppf_effect_comparison,status}' IS DISTINCT FROM 'FROZEN_EFFECT_EXPECTATION_NOT_REALIZED'
+ OR got#>>'{preparation,ppf_effect_comparison,observed_state}' IS DISTINCT FROM 'FENCED_UNCOMMITTED'
+ OR got#>>'{preparation,ppf_effect_comparison,execution_authorized}' IS DISTINCT FROM 'false'
  OR got#>>'{preparation,additional_exact_recovery_authority_required}' IS DISTINCT FROM 'true'
  OR got#>>'{preparation,recovery_grant_issued}' IS DISTINCT FROM 'false'
  OR got#>>'{preparation,settlement_receipt_issued}' IS DISTINCT FROM 'false'
@@ -445,7 +452,12 @@ BEGIN
  'payload_sha256','sha256:'||encode(sha256(convert_to('one frozen committed draft','UTF8')),'hex'));
  binding:=jsonb_build_object('schema','reality-canonical-provider-reservation-v1','provider_key_sha256',public.fhash('d'),
  'publisher_worker_run_id',public.fid(105),'release_sha',repeat('a',40),'attempt_nonce',scope->>'attempt_nonce',
- 'effect_id',scope->>'effect_id','payload_sha256',scope->>'payload_sha256','continuity_root_id',public.fid(166));
+ 'effect_id',scope->>'effect_id','payload_sha256',scope->>'payload_sha256','continuity_root_id',public.fid(166),
+ 'ppf_effect_expectation',pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+    'not_a_model_forecast',true));
  scope:=scope||jsonb_build_object('reservation_receipt_sha256','sha256:'||encode(sha256(convert_to(binding::text,'UTF8')),'hex'));
  s:=jsonb_build_object('schema','reality-canonical-provider-review-scope-v1','provider_scope',scope,'publisher_worker_run_id',public.fid(105),
  'provider_key_sha256',public.fhash('d'),'continuity_revision',7,'release_sha',repeat('a',40),
@@ -458,7 +470,7 @@ BEGIN
  reserved_worker_run_id,payload_sha256,approval_receipt_sha256,reserved_at,registered_execution_adapter,job_class,effect_type,
  provider_attempt_scope,provider_reservation_binding,packet_id,approval_request_id,effect_payload,source_epoch_fingerprint,target_ref,approved_at)
  VALUES(public.fid(101),public.fid(102),work,source,'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(105),
- scope->>'payload_sha256',public.fhash('a'),stamp,'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope,binding,
+ scope->>'payload_sha256',public.fhash('a'),stamp-interval '2 seconds','reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope,binding,
  public.fid(156),public.fid(157),'one frozen committed draft',repeat('a',64),'isolated-target',stamp);
  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(incident_id,owner_id,shift_id,phase,investigation_receipt_sha256,source_evidence)
  VALUES(public.fid(106),public.fid(101),public.fid(102),'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',public.fhash('e'),jsonb_build_object('provider_review_scope',s));
@@ -507,6 +519,8 @@ BEGIN
  archive->>'provider_observation_evidence_sha256',fresh,jsonb_build_array(public.fhash('c'),public.fhash('d')));
  prep:=public.reality_prepare_claimed_provider_transition_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),
  decision->>'provider_decision_evidence_sha256');
+ IF prep#>>'{preparation,ppf_effect_comparison,status}' IS DISTINCT FROM 'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'
+ THEN RAISE EXCEPTION 'SIGNATURE_REVIEW_DID_NOT_COMPARE_PRIOR_EXPECTATION';END IF;
  -- Wrong canonical return revision must roll back every write, not just
  -- mark the worker failed after an outcome or receipt already committed.
  BEGIN
@@ -528,6 +542,9 @@ BEGIN
  readback:=reality_internal.read_provider_neutral_original_settlement_v1(public.fid(101),public.fid(102),source);
  IF readback->>'status' IS DISTINCT FROM 'INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'
  OR readback->>'receipt_sha256' IS DISTINCT FROM result->>'settlement_sha256'
+ OR readback#>>'{receipt,ppf_effect_comparison,status}' IS DISTINCT FROM 'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'
+ OR readback#>>'{receipt,ppf_effect_comparison,expectation_ref}' IS DISTINCT FROM scope->>'reservation_receipt_sha256'
+ OR readback#>>'{receipt,ppf_effect_comparison,not_a_model_forecast}' IS DISTINCT FROM 'true'
  OR readback#>>'{receipt,universe_event_id}' IS DISTINCT FROM result->>'universe_event_id'
  OR readback#>>'{verified_experience,source_outcome_event_id}' IS DISTINCT FROM result->>'universe_event_id'
  OR NOT EXISTS(SELECT 1 FROM public.universe_events u WHERE u.event_id::text=result->>'universe_event_id'

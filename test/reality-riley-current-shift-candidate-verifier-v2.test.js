@@ -177,8 +177,21 @@ test('active candidate does not reuse historical proof, and browser cannot attes
 test('worker uses current-shift candidate verifier, not expired hardcoded work receipt',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261108_current_riley_candidate_attestation_v2.sql',import.meta.url),'utf8');
- assert.match(worker,/attestCurrentRileyCandidate263/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf('async function readExactVerifiedMaintenanceArtifactReturn');
+ const lane=universe.slice(start,universe.indexOf('\nasync function ',start+1));
+ assert.match(worker,/Universe\.runClaimedCaseCiEvidenceReturn/);
  assert.doesNotMatch(worker,/attestExactRileyCandidate263/);
+ for(const fence of [
+  'caseCi.original_work_id!==trigger.original_work_id',
+  'caseCi.shift_id!==trigger.shift_id',
+  'c.independent_resume_receipt_sha256!==caseCi?.case_specific_ci_receipt_sha256',
+  'a.github_run_id!==caseCi.github_run_id',
+  'a.candidate_source_blob_sha',
+  'matches.length!==1'
+ ])assert.ok(lane.includes(fence),fence);
+ const release=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(release,/check node --test test\/reality-signed-maintenance-verified-artifact-handoff-v1\.test\.js/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/t\.proof_sha256=j\.shift_source_proof_sha256/);
  assert.match(sql,/sh\.planned_end_at='infinity'/);

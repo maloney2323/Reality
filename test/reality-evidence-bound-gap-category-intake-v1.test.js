@@ -68,8 +68,36 @@ test('full homepage and category handler parse without changing existing governo
  assert.match(inline,/wcCurrent='upgrades';wcRender\(\)/);
  assert.match(inline,/wcGapEvidenceCards\(\)/);
  assert.match(inline,/wcLoadGapFeed\(\)/);
- assert.match(inline,/setInterval\(\(\)=>\{if\(homeOwnerSignedIn\(\)\)void wcLoadGapFeed\(\);\},60000\)/);
+ assert.doesNotMatch(inline,/setInterval\([^\n]*wcLoadGapFeed/);
  assert.match(inline,/wcInvestigateMarket\(\{restore:true\}\);void wcLoadGapFeed\(\)/);
+});
+test('returning to visible, signed-in Work refreshes the read-only feed; other routes and hidden tabs do not',()=>{
+ const routeReader=inline.slice(inline.indexOf('const visibleRoute='),inline.indexOf('let lastChatWorkRead='));
+ const events={};
+ const addEventListener=(event,handler)=>{events[event]=handler;};
+ let signedIn=true,reads=0,polls=0;
+ const document={hidden:false,body:{dataset:{realityRoute:'work'}},addEventListener};
+ const context={document,window:{addEventListener},homeOwnerSignedIn:()=>signedIn,
+  wcLoadGapFeed:()=>{reads++;},setInterval:()=>{polls++;}};
+ const handlersStart=inline.indexOf('// This read-only feed refreshes on return to Work');
+ const handlersEnd=inline.indexOf('function showSignedIn',handlersStart);
+ assert.ok(handlersStart>0&&handlersEnd>handlersStart);
+ vm.runInNewContext(routeReader+inline.slice(handlersStart,handlersEnd),context);
+ assert.equal(reads,0);
+ const initialPolls=polls;
+ assert.equal(typeof events.visibilitychange,'function');
+ assert.equal(typeof events.pageshow,'function');
+ events.pageshow({persisted:false});
+ assert.equal(reads,0,'initial sign-in already loads the feed');
+ events.visibilitychange();
+ events.pageshow({persisted:true});
+ assert.equal(reads,2);
+ for(const [hidden,signed,route] of [[true,true,'work'],[false,false,'work'],[false,true,'chat']]){
+  document.hidden=hidden;signedIn=signed;document.body.dataset.realityRoute=route;
+  events.visibilitychange();events.pageshow({persisted:true});
+ }
+ assert.equal(reads,2);
+ assert.equal(polls,initialPolls);
 });
 test('active category displays only current evidence and keeps settled history out of its cards',async()=>{
  const x=mount();
@@ -145,3 +173,4 @@ test('database categorizes real evidence and excludes settled from active',()=>{
   assert.ok(migration.includes(name),'missing '+name);
  }
 });
+

@@ -17,7 +17,7 @@ const safe=(status,extra={})=>Object.freeze({
  production_changed:false,next_governed_action:null,...extra
 });
 export function routeExistingSignedCaseCiForRecovery({
- contractProposal,maintenanceLedger,resumeTrigger
+ contractProposal,maintenanceLedger,resumeTrigger,terminalHistory
 }={}){
  // Reuse the existing independent maintenance ledger for a terminal
  // evidence-only action. Never invent a new recovery contract or budget.
@@ -67,7 +67,14 @@ export function routeExistingSignedCaseCiForRecovery({
   maintenanceLedger.active_maintenance_warrant.source_scope.length>4)
   return safe('RECOVERY_EXISTING_MAINTENANCE_WARRANT_READBACK_REQUIRED',{
    contract_id:c.contract_id,obligation_id:c.obligation_id});
- const items=maintenanceLedger.items.filter(x=>x?.source_ref===c.source_ref);
+ // Signed return supplies the exact ledger incident and independent receipt.
+ // Sharing a PR is not evidence that two maintenance obligations are identical.
+ if(terminalHistory!==undefined&&(!terminal||!UUID.test(terminalHistory?.maintenance_id||'')||
+    !HASH.test(terminalHistory?.independent_diagnostic_receipt_sha256||'')))
+  return safe('RECOVERY_TERMINAL_SIGNED_DIAGNOSTIC_IDENTITY_REQUIRED');
+ const items=maintenanceLedger.items.filter(x=>x?.source_ref===c.source_ref&&
+  (x.original_customer_work_id==null||x.original_customer_work_id===c.obligation_id)&&
+  (terminalHistory===undefined||x.origin_incident_id===terminalHistory.maintenance_id));
  if(items.length!==1)
   return safe('RECOVERY_CASE_CI_SOURCE_AMBIGUOUS_OR_UNREGISTERED',{
    contract_id:c.contract_id,obligation_id:c.obligation_id});
@@ -103,7 +110,9 @@ export function routeExistingSignedCaseCiForRecovery({
    HASH.test(item.independent_frozen_test_receipt_sha256||'')?
     item.independent_frozen_test_receipt_sha256:null};
  if(terminal){
-  if(item.signed_executor_state!=='COMPLETED'||item.signed_executor_action!==CAP||
+  if((terminalHistory!==undefined&&
+      item.ci_independent_diagnostic_receipt_sha256!==terminalHistory.independent_diagnostic_receipt_sha256)||
+     item.signed_executor_state!=='COMPLETED'||item.signed_executor_action!==CAP||
      !HASH.test(item.ci_dispatch_receipt_sha256||'')||
      !HASH.test(item.ci_independent_diagnostic_receipt_sha256||'')||
      item.frozen_reproduction_verified!==false||item.independent_frozen_test_receipt_sha256!=null)

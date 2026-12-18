@@ -62,7 +62,7 @@ const response=(id,output)=>({ok:true,json:async()=>({
 const txt='Source inspected using governed Reality tool. No settlement yet.';
 function fixture({missing=false,approved=false,scopeReader=null,
  checkpointReader=null,taskReader=null,claimStatus='EXACT_TOOL_CALL_FENCED_CLAIMED',
- providerResponder=null}={}){
+ providerResponder=null,onToolClaim=null}={}){
  const failure={...failBase,blocker_class:missing?'MISSING_INSTRUMENT':
   'ENVIRONMENT_CONTEXT_DEFICIT'};
  const envelope=sealGovernedRecoveryHandoff({
@@ -109,6 +109,7 @@ function fixture({missing=false,approved=false,scopeReader=null,
    result:{kind:'GITHUB_SOURCE_REVIEW',line_count:12}}),
   acquireFencedClaim:async x=>{
    claims.push(x);
+   if(onToolClaim)onToolClaim();
    return {status:claimStatus,original_work_id:x.original_work_id,
     execution_identity_sha256:x.execution_identity_sha256,
     claim_sha256:'f'.repeat(64),provider_effect_may_have_occurred:false,
@@ -154,6 +155,8 @@ test('Reality signed Continuity and capability enter same OpenAI session; actual
  assert.equal(result.status,'VERIFIED_TOOL_RESULT_RETURNED_TO_SAME_MODEL_CONVERSATION');
  assert.equal(result.gateway_version,'reality-governed-openai-gateway-read-only-v1');
  assert.equal(result.governed_original_job_scope,true);
+ assert.equal(result.installation_authorized,false);
+ assert.equal(result.model_granted_authority,false);
  assert.equal(result.original_work_id,WORK);
  assert.equal(result.original_job_completed,false);
  assert.equal(result.awaiting_original_job_independent_settlement,true);
@@ -228,4 +231,24 @@ test('independently settled task is blocked before any OpenAI inference',async()
  await assert.rejects(t.gateway.originalJobCapabilitySession(t.args),
  /REALITY_OPENAI_GATEWAY_ORIGINAL_CONTINUITY_SCOPE_OR_TASK_DRIFT/);
  assert.equal(t.providerCalls.length,0);
+});
+
+test('a new valid checkpoint in-flight discards model output; no tool is claimed or run',async()=>{
+ let changed=false;
+ const t=fixture({checkpointReader:async()=>changed?{...checkpoint,checkpoint_sha256:'c'.repeat(64)}:checkpoint,
+  providerResponder:()=>{changed=true;return response('resp_verified_123',[search]);}});
+ await assert.rejects(t.gateway.originalJobCapabilitySession(t.args),/ORIGINAL_TOOL_CONTINUATION_CHECKPOINT_CHANGED_NO_REPLAY/);
+ assert.equal(t.providerCalls.length,1);
+ assert.equal(t.claims.length,0);
+ assert.equal(t.sandboxCalls.length,0);
+ assert.equal(t.receipts.length,0);
+});
+test('authority withdrawn while tool claim is being fenced prevents the sandbox and tool receipt',async()=>{
+ let authorized=true;
+ const t=fixture({scopeReader:async()=>authorized?scope:{...scope,original_job_authorized:false},
+  onToolClaim:()=>{authorized=false;}});
+ await assert.rejects(t.gateway.originalJobCapabilitySession(t.args),/AUTHORITY|AUTHORIZATION/);
+ assert.equal(t.claims.length,1);
+ assert.equal(t.sandboxCalls.length,0);
+ assert.equal(t.receipts.length,0);
 });

@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isProportionalReadOnlyChat}
- from '../src/reality-chat-proportional-readonly-v1.js';
-import {CHAT_WORK_CAPABILITIES,isExplicitSignedShiftContinuation,
+import {createHash} from 'node:crypto';
+import {CHAT_WORK_CAPABILITIES,
  continueSignedExistingEmployeeShift,readSignedExistingShiftWakeStatus,
  processSignedSavedChatWork,recoverSignedExistingShiftIntent}
  from '../src/reality-saved-chat-work-adapter-v1.js';
@@ -22,6 +21,12 @@ const db={strictSecrets:true,project:env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_
 const message='Reality, continue the existing authorized shift.';
 const args={session,conversationId,requestId,
  messages:[{request_id:requestId,role:'user',source_ref:sourceRef,text:message}]};
+const classifiedIntent={
+ status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',intent_kind:'WORK_REQUEST',
+ capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED',explicit_request:true,action_eligible:true,
+ request_id:requestId,source_ref:sourceRef,source_quote:message,
+ installation_authorized:false,production_changed:false
+};
 const verifiedReceipt=(status='CHAT_EXISTING_SHIFT_WAKE_ENQUEUED')=>({
  status,owner_id:owner,shift_id:shiftId,request_id:requestId,
  source_ref:sourceRef,network_request_id:19625,
@@ -34,27 +39,20 @@ test('signed existing-shift Chat continuation is a registered adapter and requir
  assert.ok(CHAT_WORK_CAPABILITIES.some(x=>
   x.id==='governed-existing-shift-continuation'&&
   x.authorizes_installation===false));
- assert.equal(isExplicitSignedShiftContinuation(message),true);
- assert.equal(isExplicitSignedShiftContinuation('Please resume the original work'),true);
- assert.equal(isExplicitSignedShiftContinuation('Continue the shift'),true);
- for(const unsafe of [
-  'I am curious how the shift works',
-  'Okay, I approve the installation',
-  'Continue the shift and install the production package',
-  'Do we need an adapter?',
-  'Install the exact tested package now',
-  'Please start a brand new shift'
- ])assert.equal(isExplicitSignedShiftContinuation(unsafe),false,unsafe);
+
 });
-test('real authenticated saved turn selects the existing service-only wake without model or new shift',async()=>{
+test('qualified signed turn selects the existing service-only route without new shift',async()=>{
  const calls=[];
- const result=await continueSignedExistingEmployeeShift({...args,env,
+ const result=await continueSignedExistingEmployeeShift({...args,classifiedIntent,env,
   dbFactory:()=>db,
   callRpc:async(_db,rpc,payload)=>{calls.push({rpc,payload});return verifiedReceipt();}
  });
  assert.deepEqual(calls,[{
   rpc:'reality_dispatch_existing_chat_maintenance_shift_v1',
-  payload:{p_owner_id:owner,p_conversation_id:conversationId,p_request_id:requestId}
+  payload:{p_owner_id:owner,p_conversation_id:conversationId,p_request_id:requestId,
+   p_intent:{kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
+    explicit_request:true,source_quote:message,source_ref:sourceRef,request_id:requestId,
+    continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED',source_sha256:createHash('sha256').update(message).digest('hex')}}
  }]);
  assert.equal(result.status,'CHAT_EXISTING_SHIFT_WAKE_ENQUEUED');
  assert.equal(result.shift_id,shiftId);
@@ -68,19 +66,23 @@ test('real authenticated saved turn selects the existing service-only wake witho
  assert.equal(result.new_shift_started,false);
 });
 test('repeat saved Chat delivery returns same network receipt instead of a second wake',async()=>{
- const result=await continueSignedExistingEmployeeShift({...args,env,
+ const result=await continueSignedExistingEmployeeShift({...args,classifiedIntent,env,
   dbFactory:()=>db,callRpc:async()=>verifiedReceipt(
    'CHAT_EXISTING_SHIFT_WAKE_ALREADY_QUEUED')});
  assert.equal(result.status,'CHAT_EXISTING_SHIFT_WAKE_ALREADY_QUEUED');
  assert.equal(result.network_request_id,19625);
  assert.equal(result.wake_enqueued,true);
 });
-test('direct saved-work route does not consult the model or admit new development for exact shift continuation',async()=>{
+test('direct saved-work route checks intent without admitting new development for exact shift continuation',async()=>{
  let calls=0;
  const result=await processSignedSavedChatWork({...args,
-  inspect:async()=>{throw Error('MODEL_OR_NEW_DEV_MUST_NOT_RUN');},
+  inspect:async()=>({status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+   intent_kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED',
+   request_id:requestId,source_ref:sourceRef,source_quote:message.slice(0,150),
+   explicit_request:true,action_eligible:true,installation_authorized:false,production_changed:false}),
+  admitNew:async()=>assert.fail('existing shift cannot enter new development'),
   continueExistingShift:async(input)=>{
-   calls++;assert.equal(input.requestId,requestId);
+   calls++;assert.equal(input.requestId,requestId);assert.equal(input.classifiedIntent.source_ref,sourceRef);
    return verifiedReceipt();
   }
  });
@@ -88,21 +90,21 @@ test('direct saved-work route does not consult the model or admit new developmen
  assert.equal(calls,1);
 });
 test('signed owner, project, preview and immutable source are required',async()=>{
- await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,
   env:{...env,VERCEL_ENV:'production'},dbFactory:()=>db,
   callRpc:async()=>verifiedReceipt()}),/CHAT_WORK_EXISTING_SHIFT_PREVIEW_ONLY/);
- await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,
   messages:[{...args.messages[0],source_ref:'invalid'}],
   env,dbFactory:()=>db,callRpc:async()=>verifiedReceipt()}),
   /CHAT_WORK_SIGNED_USER_TURN_REQUIRED/);
- await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,
   env,dbFactory:()=>({...db,project:'wrong'}),
   callRpc:async()=>verifiedReceipt()}),/CHAT_WORK_EXISTING_SHIFT_OWNER_DATABASE_REQUIRED/);
- await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,
   env,dbFactory:()=>db,callRpc:async()=>({
    ...verifiedReceipt(),installation_authorized:true})}),
   /CHAT_WORK_EXISTING_SHIFT_WAKE_RECEIPT_UNVERIFIED/);
- await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,
   env,dbFactory:()=>db,callRpc:async()=>({
    ...verifiedReceipt(),network_request_id:null})}),
   /CHAT_WORK_EXISTING_SHIFT_WAKE_RECEIPT_UNVERIFIED/);
@@ -135,18 +137,18 @@ test('transport is an idempotent signed service-only adaptation, never an instal
  assert.match(rpc,/dispatch_existing_chat_maintenance_shift_v1/);
 });
 
-test('Chat composer and cognition both classify explicit same-shift continuation as governed work',()=>{
- assert.equal(isProportionalReadOnlyChat({message}),false);
- assert.equal(isProportionalReadOnlyChat({message:'Please resume the existing shift'}),false);
- assert.equal(isProportionalReadOnlyChat({message:'Can we discuss the shift?'}),true);
+test('Chat composer uses the governed evidence route for same-shift continuation',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.match(html,/work_status_requested:/);
- assert.match(html,/\(\?:continue\|resume\|finish\)/);
+ assert.doesNotMatch(html,/work_status_requested:/);
  assert.match(html,/reality:chat-intake-saved/);
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(api,/activity\('GOVERNED_WORK_CANDIDATE',\{source_ref:recordedUser\.source_ref/);
+ assert.ok(api.indexOf('const ledger=requireWorkDatabase();')<
+   api.indexOf("activity('GOVERNED_WORK_CANDIDATE'"));
  const adapter=readFileSync(new URL(
   '../src/reality-saved-chat-work-adapter-v1.js',import.meta.url),'utf8');
- assert.match(adapter,/if\(isExplicitSignedShiftContinuation\(signed\.text\)\)/);
- assert.match(adapter,/return await continueExistingShift\(args\)/);
+ assert.doesNotMatch(adapter,/return await continueExistingShift\(args\)/);
+ assert.match(adapter,/return await continueExistingShift\(\{\.\.\.args,classifiedIntent:eligible\}\)/);
 });
 
 test('saved Chat shift wake can be independently read back after reload, with no replay',async()=>{
@@ -188,8 +190,8 @@ test('reload timeline renders persisted signed shift receipt, not a second work 
   import.meta.url),'utf8');
  assert.match(js,/READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS/);
  assert.match(js,/CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED/);
- assert.match(js,/const signedShiftCommand=text=>/);
- assert.match(js,/signedShiftCommand\(m\.text\)/);
+ assert.doesNotMatch(js,/signedShiftCommand|possibleShiftIntent/);
+ assert.match(js,/readSavedWorkReceipt\(ref\)/);
  const api=readFileSync(new URL('../api/reality/personal-chat-work.js',
   import.meta.url),'utf8');
  assert.match(api,/await readSignedExistingShiftWakeStatus\(args\)/);
@@ -205,12 +207,12 @@ test('reload timeline renders persisted signed shift receipt, not a second work 
 test('saved continuation intent is not mislabeled as a worker wake or an execution receipt',async()=>{
  const receipt={...verifiedReceipt('CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'),
   network_request_id:undefined,intent_recorded:true,wake_enqueued:false,execution_authorized:false};
- const result=await continueSignedExistingEmployeeShift({...args,env,dbFactory:()=>db,callRpc:async()=>receipt});
+ const result=await continueSignedExistingEmployeeShift({...args,classifiedIntent,env,dbFactory:()=>db,callRpc:async()=>receipt});
  assert.equal(result.intent_recorded,true);assert.equal(result.wake_enqueued,false);
  assert.equal(result.execution_started,false);assert.equal(result.execution_authorized,false);
  assert.equal(result.shift_id,shiftId);assert.equal(result.original_job_completed,false);
  for(const bad of [{owner_id:messageId},{request_id:messageId},{source_ref:'foreign'},{wake_enqueued:true},{execution_authorized:true}]){
-  await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,env,dbFactory:()=>db,callRpc:async()=>({...receipt,...bad})}),/CHAT_WORK_EXISTING_SHIFT_INTENT_RECEIPT_UNVERIFIED/);
+  await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,classifiedIntent,env,dbFactory:()=>db,callRpc:async()=>({...receipt,...bad})}),/CHAT_WORK_EXISTING_SHIFT_INTENT_RECEIPT_UNVERIFIED/);
  }
 });
 
@@ -219,7 +221,7 @@ test('natural authenticated operational objective selects the existing intent ad
  const text='Your objective is to restore continuous autonomous operation. Begin using your existing authorized shift and capabilities.';
  const input={...args,messages:[{...args.messages[0],text}]};
  const eligible={status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',intent_kind:'WORK_REQUEST',
-  capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,
+  capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED',explicit_request:true,action_eligible:true,
   request_id:requestId,source_ref:sourceRef,source_quote:'Begin using your existing authorized shift and capabilities.',
   installation_authorized:false,production_changed:false};
  const result=await processSignedSavedChatWork({...input,inspect:async()=>eligible,
@@ -232,7 +234,8 @@ test('natural authenticated operational objective selects the existing intent ad
     return {...verifiedReceipt('CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'),intent_recorded:true,wake_enqueued:false,execution_authorized:false};
    }})});
  assert.equal(result.intent_recorded,true);assert.equal(result.wake_enqueued,false);assert.equal(result.execution_authorized,false);
- for(const bad of [{source_quote:'invented'},{source_ref:'foreign'},{explicit_request:false},{installation_authorized:true}]){
+ for(const bad of [{source_quote:'invented'},{source_ref:'foreign'},{explicit_request:false},{installation_authorized:true},
+  {continuation_scope:undefined},{continuation_scope:'MIXED_OR_UNCLEAR'}]){
   await assert.rejects(()=>continueSignedExistingEmployeeShift({...input,env,dbFactory:()=>db,classifiedIntent:{...eligible,...bad},
    callRpc:async()=>{throw Error('MUST_NOT_DISPATCH')}}),/CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED/);
  }
@@ -256,7 +259,7 @@ test('natural-language signed intent is recoverable by exact read-only source wi
 
 test('existing Chat timeline can restore the durable intent without reporting worker execution',()=>{
  const js=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
- assert.match(js,/possibleShiftIntent\(m\.text\)/);
+ assert.match(js,/readSavedWorkReceipt\(ref\)/);
  assert.match(js,/CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED/);
  assert.match(js,/Durable continuation intent recorded \(not execution\)/);
  assert.match(js,/Awaiting governed qualification and independent worker delivery/);
@@ -272,7 +275,7 @@ test('recovering exact pending saved instruction is restricted to existing-shift
  let dispatches=0;
  const inputs={...natural,readStatus:async()=>previous,readHandoff:async()=>pending,
  classify:async({registeredCapabilities})=>{assert.deepEqual(registeredCapabilities.map(x=>x.id),['governed-existing-shift-continuation']);
- return {kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,source_quote:'existing authorized shift'}},
+ return {kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED',explicit_request:true,action_eligible:true,source_quote:'existing authorized shift'}},
  continueExistingShift:async({classifiedIntent})=>{dispatches++;assert.equal(classifiedIntent.request_id,requestId);return {...previous,status:'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'}}};
  assert.equal((await recoverSignedExistingShiftIntent(inputs)).status,'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED');
  assert.equal(dispatches,1);
@@ -281,4 +284,10 @@ test('recovering exact pending saved instruction is restricted to existing-shift
  const rejected=await recoverSignedExistingShiftIntent({...inputs,classify:async()=>({kind:'WORK_REQUEST',capability_id:'governed-chat-new-development',explicit_request:true,action_eligible:true,source_quote:'existing authorized shift'})});
  assert.equal(rejected.status,'CHAT_EXISTING_SHIFT_RECOVERY_INTENT_NOT_QUALIFIED');
  assert.equal(dispatches,1);
+});
+
+test('familiar owner wording alone cannot call the shift service',async()=>{
+ await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,env,dbFactory:()=>db,
+  callRpc:async()=>assert.fail('No phrase can dispatch without source-bound interpretation')}),
+ /CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED/);
 });

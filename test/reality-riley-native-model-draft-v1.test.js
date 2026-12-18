@@ -176,9 +176,18 @@ test('service-only database claim is an exact current original; it cannot grant 
  assert.match(sql,/no_installation_authorized boolean not null default true/);
  assert.match(sql,/revoke all on function public\.reality_claim_current_riley_native_model_draft_v1/);
  assert.doesNotMatch(sql,/grant execute[^;]*to authenticated/);
- assert.match(worker,/draftCurrentRileyNativeRepair/);
- assert.match(worker,/riley_model_draft:rileyModelDraft/);
- assert.match(worker,/RILEY_MODEL_DRAFT_RECORDED_PENDING_FROZEN_TEST/);
+ // The current release calls the exact signed model lane and independently
+ // reads its receipt, rather than scanning the shift for a native draft.
+ assert.match(worker,/Universe\.runClaimedMaintenanceCandidateWake\(exact\)/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf('async function runClaimedMaintenanceCandidateWake');
+ const path=universe.slice(start,universe.indexOf('\nasync function ',start+1));
+ assert.match(path,/env\.VERCEL_GIT_COMMIT_SHA!==scope\.release_sha/);
+ assert.match(path,/guard\.original_job_completed!==false/);
+ assert.match(path,/read_exact_signed_maintenance_candidate_return_v1/);
+ assert.match(path,/claim\.execution_authorized!==false/);
+ const workflow=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(workflow,/check node --test test\/reality-signed-maintenance-repair-model-candidate-v1\.test\.js/);
 });
 test('source-admitted #185 uses exactly the same service-only singleflight draft lease, not the settled #263 original',async()=>{
  const currentWork='work:45206a326ddf406b1c083a819da24aaa';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 import {automaticallyQualifyVerifiedRepairOpportunity,
- canAutomaticallyQualifyResearchRepairOnSignedWake}
+ canAutomaticallyQualifyResearchRepairOnSignedWake,qualifyExactSignedRepairOpportunity}
  from '../src/reality-governed-automatic-repair-qualification-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const shift='ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce';
@@ -174,10 +174,10 @@ test('owner scope, forged evidence and unauthorized install assertion fail befor
 test('the signed worker automatically runs qualified opportunity review without minting authority',()=>{
  const source=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(source,/await automaticallyQualifyVerifiedRepairOpportunity\(/);
- assert.match(source,/automatic_repair_work_order_qualification:/);
- assert.match(source,/WEEKLY_AND_HOMEPAGE_INTAKE_PROVIDER_READ_UNAVAILABLE/);
- assert.match(source,/AUTOMATIC_OWNER_REPAIR_SOURCE_AND_SCOPE_QUALIFICATION/);
+ assert.match(source,/await Universe\.stageClaimedOriginalLineage/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(universe,/await qualifyExactSignedRepairOpportunity\(/);
+ assert.match(universe,/automatic_repair_work_order_qualification:/);
 });
 
 test('a genuine signed owner/warrant continues repair qualification even when weekly intake failed',()=>{
@@ -197,13 +197,12 @@ test('a genuine signed owner/warrant continues repair qualification even when we
  assert.equal(canAutomaticallyQualifyResearchRepairOnSignedWake(good),true);
  const workerSource=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const start=workerSource.indexOf('let automaticRepairOpportunityQualification=');
- const end=workerSource.indexOf('let weeklyEmployeeInvestigations=',start);
- assert.ok(start>0&&end>start);
- const section=workerSource.slice(start,end);
- assert.match(section,/canAutomaticallyQualifyResearchRepairOnSignedWake\(/);
- assert.doesNotMatch(section,/integratedWorkIntake\?\.status/);
- assert.match(section,/await automaticallyQualifyVerifiedRepairOpportunity\(/);
+ assert.match(workerSource,/graph,wakeReceipt,responseDeadline,runId:actualWorkerRunId/);
+ const signed=readFileSync(new URL('../src/reality-governed-automatic-repair-qualification-v1.js',import.meta.url),'utf8');
+ const section=signed.slice(signed.indexOf('export async function qualifyExactSignedRepairOpportunity'));
+ assert.match(section,/canAutomaticallyQualifyResearchRepairOnSignedWake\(input\)/);
+ assert.doesNotMatch(section,/integratedWorkIntake|weeklyEmployeeInvestigations/);
+ assert.match(section,/await automaticallyQualifyVerifiedRepairOpportunity\(input\)/);
  for(const invalid of [
   {...good,wakeReceipt:{...good.wakeReceipt,status:'MISSING_SIGNED_WAKE'}},
   {...good,graph:{...graph,owner_id:'11111111-1111-1111-1111-111111111111'}},
@@ -250,15 +249,26 @@ test('signed worker read-only repair evidence RPC is allowed exactly; no broad R
  assert.equal(invoked,1);
 });
 
-test('worker exposes only bounded source-proof failure categories, not raw provider text',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const start=worker.indexOf('let automaticRepairOpportunityQualification=');
- const end=worker.indexOf('let weeklyEmployeeInvestigations=',start);
- assert.ok(start>=0&&end>start);
- const segment=worker.slice(start,end);
- assert.match(segment,/failure_code:failureCode/);
- assert.match(segment,/SHIFT_RPC_NOT_ALLOWLISTED/);
- assert.match(segment,/REPAIR_SOURCE_OR_PROVIDER_UNVERIFIED/);
- assert.doesNotMatch(segment,/error\.stack|console\.log\(error/);
+test('the signed original qualification exposes bounded failures and does not inspect another original',async()=>{
+ const x=setup({repairSource:'baseline',existing:true});
+ const auth={db,env,graph:x.actualGraph,originalGate:x.originalGate,shiftId:shift,workerRunId:worker,
+  expectedSourceRef:url,wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift}};
+ const nothing=()=>assert.fail('out-of-scope evidence fetch');
+ const wrong=await qualifyExactSignedRepairOpportunity({...auth,expectedSourceRef:url+'0',call:nothing,fetchImpl:nothing});
+ assert.equal(wrong.status,'NO_EXACT_SIGNED_REPAIR_OPPORTUNITY_FOR_ORIGINAL');
+ const feed=await x.call(db,'reality_read_owner_market_repair_proofs_v1',{p_owner_id:owner});
+ const match=await qualifyExactSignedRepairOpportunity({...auth,integratedWorkIntake:null,
+  integratedWorkIntakeStatus:'NO_VERIFIED_EXISTING_WORK_INTAKE',call:async()=>({...feed,items:[...feed.items,
+   {...proof,key:'research:'+'e'.repeat(64),finding_fingerprint:'e'.repeat(64),pull_request_number:212}]}),fetchImpl:x.fetchImpl});
+ assert.equal(match.reviewed_candidate_count,1);
+ assert.equal(match.work_orders[0].source_ref,url);
+ assert.equal(match.installation_authorized,false);
+ assert.equal(x.urls.length,6);
+ for(const [error,failure] of [['SHIFT_RPC_NOT_ALLOWLISTED','SHIFT_RPC_NOT_ALLOWLISTED'],
+  ['private provider payload','REPAIR_SOURCE_OR_PROVIDER_UNVERIFIED']]){
+  const blocked=await qualifyExactSignedRepairOpportunity({...auth,call:async()=>{throw Error(error);},fetchImpl:nothing});
+  assert.equal(blocked.failure_code,failure);
+  assert.equal(blocked.installation_authorized,false);
+  assert.equal(JSON.stringify(blocked).includes('private provider payload'),false);
+ }
 });

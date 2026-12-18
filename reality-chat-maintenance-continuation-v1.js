@@ -45,6 +45,17 @@
   'Reading the existing signed work, not authorizing or installing anything.');
  feedback.id='realityChatMaintenanceFeedback';
  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+ const internalActionLabels={
+  INVESTIGATE:'investigate',BUILD_PRIVATE_CANDIDATE:'build a private candidate',
+  STAGE_PRIVATE_CANDIDATE:'stage it privately',VERIFY_INDEPENDENTLY:'verify independently',
+  REFINE_PRIVATE_CANDIDATE:'refine it',
+  RUN_FROZEN_TEST_IN_ISOLATION:'run the exact frozen test in isolation',RETEST_IN_ISOLATION:'retest in isolation'
+ };
+ const internalConsentText=scope=>'Start Job allows Reality to '+scope.actions
+  .map(x=>internalActionLabels[x]).join(', ')+
+  ' for the listed work only. Each action needs its own governed claim. This does not approve installation or public publication.'+
+  (scope.frozen_test_window_anchor==='SCHEDULED_START_OR_AUTHORIZATION'&&scope.frozen_test_window_hours===4?
+   ' Frozen-test consent lasts up to four hours from the later of authorization or scheduled start, and ends when the shift ends.':'');
  const limits=make('p','reality-chat-maintenance-limits',
   'Continuing a shift is NOT approval to install code. Each independently tested installation requires its own exact authorization.');
  // One actual exact approval is now visible in Chat. The historical inbox
@@ -115,6 +126,33 @@
  hint.append(verifiedLabel,hintLabel,decisionHeadline,installDetails,
   dialogueActions,chatStatus,detailDisclosure);
  thread.append(hint);
+ const publicationNotice=make('article','bubble reality-chat-maintenance-dialogue');
+ publicationNotice.id='realityChatCorrectivePublicationRequest';
+ publicationNotice.hidden=true;
+ publicationNotice.setAttribute('role','status');
+ thread.append(publicationNotice);
+ let publicationEpoch=0;
+ async function refreshPublicationRequest(){
+  const epoch=++publicationEpoch;
+  publicationNotice.hidden=true;
+  publicationNotice.replaceChildren();
+  try{
+   const response=await fetch('/api/reality/signed-maintenance-exact-install-approval?proof=corrective-publication',
+    {method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(16000)});
+   const r=await response.json().catch(()=>null);
+   if(epoch!==publicationEpoch||!signedIn()||!response.ok||r?.ok!==true||
+    r.status!=='EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK'||r.destination_visibility!=='PUBLIC'||
+    r.publication_authorized!==false||r.installation_authorized!==false)return;
+   publicationNotice.replaceChildren(
+    make('strong','label','Verified correction publication request'),
+    make('p','reality-chat-maintenance-dialogue-proof',
+     r.source_path+' · '+r.corrected_source_sha256+' · Public destination: '+r.destination_repository),
+    make('p','reality-chat-maintenance-dialogue-proof',
+     'Not authorized or published. No approval action is available on this notice.'));
+   publicationNotice.hidden=false;
+   if(!thread.contains(publicationNotice))thread.append(publicationNotice);
+  }catch{/* An unavailable read cannot imply a request or permission. */}
+ }
  // The saved Chat history uses replaceChildren(). Re-attach this owner-ledger
  // projection once after each transcript reload. No new AI message or shift.
  const threadObserver=new MutationObserver(()=>{
@@ -122,6 +160,7 @@
     approvedScope?.exactInstallCard||approvedScope?.exactInstallDecision)&&
      !thread.contains(hint))
    thread.append(hint);
+  if(signedIn()&&!publicationNotice.hidden&&!thread.contains(publicationNotice))thread.append(publicationNotice);
  });
  threadObserver.observe(thread,{childList:true});
  let loading=false,authorizing=false,uncertain=false,installAuthorizing=false,installUncertain=false;
@@ -376,11 +415,17 @@
    signedIds:c.signed_maintenance_incident_ids,
    warrantVerified:c.signed_warrant_scope_verified,
    fingerprint:valid?draft.expected_fingerprint:null,
+   internalScope:valid&&SHA.test(draft.internal_start_scope?.scope_sha256||'')&&
+    Array.isArray(draft.internal_start_scope.actions)&&draft.internal_start_scope.actions.length===Object.keys(internalActionLabels).length&&
+    draft.internal_start_scope.actions.join(',')===Object.keys(internalActionLabels).join(',')&&
+    draft.internal_start_scope.private_only===true&&draft.internal_start_scope.installation_authorized===false?
+     draft.internal_start_scope:null,
    sourceKey:key(c.items),valid
   });
  }
  function render(scope){
   approvedScope=scope;
+  if(scope.internalScope)limits.textContent=internalConsentText(scope.internalScope);
   decisionHeadline.hidden=!scope.exactInstallCard&&!scope.exactInstallDecision;
   decisionHeadline.textContent=scope.exactInstallCard?
    'Approval needed · Repair ready':
@@ -470,6 +515,8 @@
     'Reality found '+scope.count+' unfinished employee repairs. One exact decision can continue the existing work.':
     'Reality found unfinished work, but its authorization is not yet verified.';
   dialogueJobs.replaceChildren();
+  if(scope.internalScope)dialogueJobs.append(make('p','',
+   internalConsentText(scope.internalScope)));
   for(const item of scope.jobs){
    dialogueJobs.append(make('p','',
     item.assignee+': '+roleLabels[item.kind]+
@@ -657,6 +704,7 @@
  async function refresh(){
   if(!signedIn()||loading||authorizing||installAuthorizing)return;
   loading=true;reload.disabled=true;
+  void refreshPublicationRequest();
   try{
    const scope=await read();
    // A previous uncertain POST is never silently retried. This button is
@@ -950,7 +998,8 @@
    const fresh=await read();
    if(!fresh.valid||fresh.activeId||fresh.count!==previously.count||
       fresh.fingerprint!==previously.fingerprint||
-      fresh.sourceKey!==previously.sourceKey)
+      fresh.sourceKey!==previously.sourceKey||
+      fresh.internalScope?.scope_sha256!==previously.internalScope?.scope_sha256)
     fail('SOURCE_CHANGED_REVIEW_AGAIN');
    feedback.textContent='Recording one exact owner-signed continuation; no code installation or customer work is authorized…';
    const response=await fetch(URL,{
@@ -959,6 +1008,7 @@
     body:JSON.stringify({
      action:'AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION',
      expected_fingerprint:fresh.fingerprint,
+     ...(fresh.internalScope?{expected_internal_scope_sha256:fresh.internalScope.scope_sha256}:{}),
      planned_start_at:new Date(Date.now()+12000).toISOString(),
      requested_hours:8,completion_bound:true
     }),
@@ -967,6 +1017,7 @@
    const receipt=await response.json().catch(()=>null);
    if(!response.ok||receipt?.ok!==true||
       receipt.status!=='SHIFT_DURABLY_AUTHORIZED'||
+      (fresh.internalScope&&receipt.internal_scope_sha256!==fresh.internalScope.scope_sha256)||
       !UUID.test(receipt.shift_id||'')||
       receipt.owner_scope_verified!==true||
       receipt.initial_authorization_recorded!==true||
@@ -1026,6 +1077,7 @@
   if(signedIn()&&!initialized){initialized=true;void refresh()}
   if(!signedIn()){
    initialized=false;approvedScope=null;watching=false;
+   ++publicationEpoch;publicationNotice.hidden=true;publicationNotice.replaceChildren();
    root.hidden=true;hint.hidden=true;timeline.hidden=true;
    authorize.disabled=true;inlineContinue.disabled=true;watch.disabled=true;
    installApprove.hidden=true;installApprove.disabled=true;

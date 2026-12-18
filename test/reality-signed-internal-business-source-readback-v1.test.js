@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {probeOneSignedInternalBusinessProviderSource} from
+import {probeOneSignedInternalBusinessProviderSource,observeQualifiedInternalBusinessSource} from
  '../src/reality-signed-internal-business-source-readback-v1.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const sql=read('../supabase/migrations/20261121234000_signed_internal_repo_business_source_probe_v1.sql');
 const worker=read('../api/reality/governed-employee-shift-worker.js');
+const universe=read('../src/reality-universe-interface-v1.js');
 const ui=read('../reality-chat-continuous-qualification-v1.js');
 const api=read('../api/reality/personal-internal-business-provider-proof.js');
 const boundary=read('../src/reality-governed-shift-boundary-v1.js');
@@ -159,9 +160,12 @@ test('live source and permission must originate from same signed worker and owne
  assert.doesNotMatch(sql,/INSERT INTO public\.universe_events/i);
 });
 test('single signed worker calls installed source reader, Reality Chat displays verified internal provider not a customer connection',()=>{
- assert.match(worker,/probeOneSignedInternalBusinessProviderSource/);
- assert.match(worker,/continuityQualificationRoutes\.status==='CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'/);
- assert.match(worker,/customer_source_connection_verified:false/);
+ assert.match(worker,/Universe\.stageClaimedOriginalLineage\(\{/);
+ const lineage=universe.slice(universe.indexOf('async function stageClaimedOriginalLineage('),universe.indexOf('async function stageClaimedOriginalLineage(')+5000);
+ assert.match(lineage,/observeQualifiedInternalBusinessSource\(\{db,gate,lineage,workerRunId:runId/);
+ assert.doesNotMatch(worker,/runClaimedInternalBusinessSourceObservation|observeQualifiedInternalBusinessSource/);
+ assert.match(broker,/b\.expected_owner_id&&scope\.owner_id!==b\.expected_owner_id/);
+ assert.match(sql,/r\.last_checked_at>v_now-interval '15 minutes'/);
  for(const name of ['read_next_signed_internal_repo_business_source_v1',
   'record_signed_internal_repo_provider_proof_v1',
   'read_owner_internal_repo_provider_proofs_v1'])assert.ok(boundary.includes(name),name);
@@ -194,4 +198,58 @@ test('existing isolated provider broker never returns secret or expands business
  assert.match(broker,/first\.provider_proof_sha256!==second\.provider_proof_sha256/);
  assert.doesNotMatch(broker,/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[0-9]+/);
  assert.doesNotMatch(broker,/method:'PATCH'|method:'PUT'|method:'DELETE'/);
+});
+
+test('the exact source-lineage lane alone can observe its owner and source',async()=>{
+ const gate={status:'EXISTING_ORIGINAL_AUTHORIZED_INTERNAL_MAINTENANCE',read_only:true,owner_id:ownerId,
+  source_ref:ref,original_work_id:'work:'+'a'.repeat(32),continuity_root_id:workerRun,
+  execution_authorized:false,installation_authorized:false,original_job_completed:false};
+ const lineage={source_reconciled:true,source_ref:ref,original_work_id:gate.original_work_id,continuity_root_id:workerRun,
+  original_claim_admitted:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const configuration={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI'};
+ let calls=0;
+ const args={db,gate,lineage,workerRunId:workerRun,env:configuration,probe:async input=>{
+  calls++;assert.equal(input.expectedOwnerId,ownerId);assert.equal(input.expectedSourceRef,ref);
+  assert.equal(input.workerRunId,workerRun);
+  return {status:'NO_DUE_SIGNED_INTERNAL_PROVIDER_BUSINESS_SOURCE'};
+ }};
+ for(const delta of [{gate:{...gate,read_only:false}},{lineage:{...lineage,source_ref:ref+'2'}},
+  {lineage:{...lineage,source_reconciled:false}},{env:{...configuration,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'}}]){
+  assert.equal((await observeQualifiedInternalBusinessSource({...args,...delta})).status,'SIGNED_INTERNAL_SOURCE_OBSERVATION_SCOPE_UNVERIFIED');
+ }
+ assert.equal(calls,0);
+ assert.equal((await observeQualifiedInternalBusinessSource(args)).status,'NO_DUE_SIGNED_INTERNAL_PROVIDER_BUSINESS_SOURCE');
+ assert.equal(calls,1);
+});
+test('another source for the same owner does not reach the provider',async()=>{
+ let reads=0;
+ await assert.rejects(probeOneSignedInternalBusinessProviderSource({db,env,workerRunId:workerRun,
+  expectedOwnerId:ownerId,expectedSourceRef:ref,call:async()=>({...input(),source_ref:ref+'2'}),
+  readSource:async()=>{reads++;return evidence();}}),/SIGNED_INTERNAL_SOURCE_SCOPE_UNVERIFIED/);
+ assert.equal(reads,0);
+});
+test('a different owner from the database never reaches the provider in the scoped worker path',async()=>{
+ let reads=0,calls=0;
+ await assert.rejects(probeOneSignedInternalBusinessProviderSource({db,env,workerRunId:workerRun,expectedOwnerId:ownerId,
+  call:async()=>{calls++;return {...input(),owner_id:'96233310-2fbf-4bcd-bc44-ae9450142809'}},
+  readSource:async()=>{reads++;return evidence();}}),/SIGNED_INTERNAL_SOURCE_SCOPE_UNVERIFIED/);
+ assert.equal(calls,1);assert.equal(reads,0);
+});
+
+test('scoped broker receives the signed owner and is not allowed to substitute another receipt',async()=>{
+ const signedDb={...db,url:'https://isolated-example.supabase.co',secretKey:'inert-fixture-only-service-key'};
+ let requests=0;
+ const result=await probeOneSignedInternalBusinessProviderSource({db:signedDb,env:{...env,REALITY_GITHUB_TOKEN:''},
+  workerRunId:workerRun,expectedOwnerId:ownerId,fetchImpl:async(_url,opt)=>{
+   requests++;
+   assert.deepEqual(JSON.parse(opt.body),{mode:'source_reobserve',repository_full_name:'example-company/existing-repo',
+    worker_run_id:workerRun,expected_owner_id:ownerId});
+   return new Response(JSON.stringify({...recorded(),owner_id:'96233310-2fbf-4bcd-bc44-ae9450142809',
+    customer_source_connection_verified:false,business_original_admitted:false,original_customer_job_completed:false}));
+  }});
+ assert.equal(requests,1);
+ assert.equal(result.status,'SIGNED_INTERNAL_SOURCE_EXISTING_BROKER_RECEIPT_UNVERIFIED');
+ assert.equal(result.customer_source_connection_verified,false);
+ assert.equal(result.original_job_admitted,false);
 });

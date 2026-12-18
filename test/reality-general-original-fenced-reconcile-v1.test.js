@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {parseExactGeneralOriginalDeliveryBody} from '../supabase/functions/_shared/reality-exact-original-delivery-v1.mjs';
 
 const installer=readFileSync(new URL(
  '../supabase/functions/reality-governed-general-original-installer-v1/index.ts',
@@ -103,4 +104,41 @@ test('matching parent produces durable read-only diagnosis and no GitHub ref ret
  assert.equal(r.production_changed,false);
  assert.equal(h.calls.filter(x=>x[0]==='rpc').length,1);
  assert.equal(h.calls.filter(x=>x[0]==='github'&&x[2]!=='GET').length,0);
+});
+
+test('real signed installer re-observes exact durable installation without contacting the provider',async()=>{
+ let handler;
+ const key='fixture-service-boundary-credential',url='https://abcdefghijklmnopqrst.supabase.co';
+ const event='11111111-1111-4111-8111-111111111111',run='11111111-1111-4111-8111-111111111112',lease='11111111-1111-4111-8111-111111111113';
+ const debt=scope('SOURCE_INSTALLED');debt.installed_commit_sha='6'.repeat(40);
+ let responseScope=debt;
+ const calls=[];
+ const deno={env:{get:name=>name==='SUPABASE_URL'?url:undefined},serve(fn){handler=fn;}};
+ const quiet={info(){},warn(){}};
+ Function('Deno','fetch','console','parseExactGeneralOriginalDeliveryBody','installApprovedMaintenance',
+  installer.replace(/^import .*;$/gm,''))(deno,async(address,request)=>{
+   calls.push([address,JSON.parse(request.body)]);
+   assert.equal(address,url+'/rest/v1/rpc/reality_read_general_original_install_scope_v1');
+   return new Response(JSON.stringify(responseScope));
+  },quiet,parseExactGeneralOriginalDeliveryBody,()=>{throw Error('WRONG_INSTALLATION_PATH');});
+ const request=()=>new Request(url+'/functions/v1/reality-governed-general-original-installer-v1',{
+  method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},
+  body:JSON.stringify({version:2,action:'execute_exact_signed_owner_approved_original_install',
+   wake:{p_event_id:event,p_worker_run_id:run,p_lease_id:lease}})
+ });
+ const good=await (await handler(request())).json();
+ assert.deepEqual(calls,[[url+'/rest/v1/rpc/reality_read_general_original_install_scope_v1',
+  {p_event_id:event,p_worker_run_id:run,p_lease_id:lease}]]);
+ assert.equal(good.status,'GENERAL_INSTALL_SOURCE_ALREADY_INSTALLED_POSTINSTALL_MONITORING');
+ assert.equal(good.installed_commit_sha,debt.installed_commit_sha);
+ assert.equal(good.durable_installation_reobserved,true);
+ assert.equal(good.provider_write_attempted,false);
+ assert.equal(good.replay_authorized,false);
+ assert.equal(good.installation_authorized,false);
+ assert.equal(good.original_job_completed,false);
+ responseScope={...debt,installed_commit_sha:null};
+ const missing=await (await handler(request())).json();
+ assert.notEqual(missing.durable_installation_reobserved,true);
+ assert.equal(missing.original_job_completed,false);
+ assert.equal(calls.length,2);
 });

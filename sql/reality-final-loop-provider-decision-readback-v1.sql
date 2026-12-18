@@ -71,6 +71,7 @@ BEGIN
  'investigation_receipt_sha256',r.investigation_receipt_sha256,'publisher_worker_run_id',p.reserved_worker_run_id,
  'continuity_head_sha256',r.continuity_head_sha256,'continuity_revision',(s->>'continuity_revision')::bigint,
  'provider_observation_evidence_sha256',v_hash,'provider_observation_evidence',a,
+ 'ppf_frozen_effect_expectation',b->'ppf_effect_expectation','ppf_reserved_at',p.reserved_at,
  'read_only',true,'provider_outcome_verified',false,'execution_authorized',false,'replay_authorized',false,
  'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false);
 END $$;
@@ -254,6 +255,25 @@ BEGIN
  'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,
  'recovery_grant_issued',false,'settlement_receipt_issued',false,'verified_learning_eligible',false,
  'original_job_completed',false,'production_changed',false);
+ -- The comparison is part of the existing archived signed-review receipt,
+ -- not a transition authorization or a retrospective model forecast.
+ IF v->'ppf_frozen_effect_expectation'=pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD','not_a_model_forecast',true)
+ AND v->>'ppf_reserved_at' IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(b->'signed_provider_observations') x
+  WHERE NOT coalesce((x#>>'{envelope,receipt,observed_at}')::timestamptz>(v->>'ppf_reserved_at')::timestamptz,false)
+   OR x#>>'{envelope,receipt,effect_count}' IS DISTINCT FROM CASE WHEN state='COMMITTED' THEN '1' ELSE '0' END)
+ THEN
+  body:=body||pg_catalog.jsonb_build_object('ppf_effect_comparison',pg_catalog.jsonb_build_object(
+   'status',CASE WHEN state='COMMITTED' THEN 'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'
+    ELSE 'FROZEN_EFFECT_EXPECTATION_NOT_REALIZED' END,
+   'expectation_ref',s->>'reservation_receipt_sha256','decision_evidence_ref',p_decision_sha256,
+   'expected_state','COMMITTED','observed_state',state,'expected_effect_count',1,
+   'observed_effect_count',CASE WHEN state='COMMITTED' THEN 1 ELSE 0 END,
+   'not_a_model_forecast',true,'causal_influence_verified',false,'execution_authorized',false));
+ END IF;
  digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body::text,'UTF8')),'hex');
  IF r.provider_transition_preparation IS NOT NULL THEN
   IF r.provider_transition_preparation IS DISTINCT FROM body OR r.provider_transition_preparation_sha256 IS DISTINCT FROM digest

@@ -422,6 +422,15 @@ export function boundedRegisteredCapabilityCheckpoint(action,result){
 // These are installed capability types, not a hard-coded sequence of jobs.
 // An ordinary claim selects none; conflicting evidence modes fail closed.
 const evidenceModes=Object.freeze({
+ source_check_only:Object.freeze({
+  key:'VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',
+  releaseStage:'CURRENT_SOURCE_CHECK_RELEASE_ATTESTATION',
+  publicationStage:'CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',
+  errorPrefix:'CURRENT_SOURCE_VERIFICATION',
+  fenceError:'CURRENT_SOURCE_VERIFICATION_RUNTIME_FENCE_REJECTED',
+  witnessError:'CURRENT_SOURCE_VERIFICATION_RELEASE_WITNESS_UNVERIFIED',
+  attestationError:'CURRENT_SOURCE_VERIFICATION_ATTESTATION_UNVERIFIED'
+ }),
  builder_failure_triage_only:Object.freeze({
   key:'TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',
   releaseStage:'BUILDER_FAILURE_TRIAGE_RELEASE_ATTESTATION',
@@ -501,7 +510,36 @@ const verifiedEvidenceOutcomeByCapability=Object.freeze({
   'PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK']),
  INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY:Object.freeze(['SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'])
 });
-export function hasVerifiedEvidenceCapabilityOutcome(capability,status){
+export function hasVerifiedEvidenceCapabilityOutcome(capability,status,{claimedReceipt,review,sourceReceipt}={}){
+ if(capability==='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'){
+  const d=claimedReceipt?.source_check_scope;
+  return d?.source_check_only===true&&status==='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'&&
+   sourceReceipt?.status===status&&sourceReceipt.receipt_independently_reread===true&&sourceReceipt.canonical_source_receipt_recorded===true&&
+   sourceReceipt.event_id===d.event_id&&sourceReceipt.worker_run_id===d.worker_run_id&&sourceReceipt.shift_id===d.shift_id&&
+   sourceReceipt.owner_id===d.owner_id&&sourceReceipt.original_work_id===d.original_work_id&&sourceReceipt.source_ref===d.source_ref&&
+   sourceReceipt.historical_review_receipt_sha256===d.historical_review_receipt_sha256&&SHA.test(sourceReceipt.receipt_sha256||'')&&
+   ['execution_authorized','replay_authorized','installation_authorized','original_job_completed','production_changed',
+    'current_execution_target_qualified','investigation_authorized'].every(k=>sourceReceipt[k]===false);
+ }
+ const pinned=claimedReceipt?.pinned_builder_review_only===true;
+ if(pinned||status==='PINNED_HISTORICAL_SOURCE_REOBSERVED'){
+  return pinned&&capability==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
+   status==='PINNED_HISTORICAL_SOURCE_REOBSERVED'&&
+   claimedReceipt.status==='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'&&
+   claimedReceipt.independent_review_only===true&&claimedReceipt.maintenance_diagnostic_review===true&&
+   claimedReceipt.execution_authorized===false&&claimedReceipt.production_changed===false&&
+   review?.status===status&&review.independent_review_receipt_recorded===true&&
+   review.historical_source_verified===true&&review.current_execution_target_qualified===false&&
+   UUID.test(claimedReceipt.event_id||'')&&UUID.test(claimedReceipt.worker_run_id||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(claimedReceipt.investigation_receipt_sha256||'')&&
+   review.review_event_id===claimedReceipt.event_id&&review.review_worker_run_id===claimedReceipt.worker_run_id&&
+   review.owner_id===claimedReceipt.owner_id&&review.shift_id===claimedReceipt.shift_id&&
+   review.original_work_id===claimedReceipt.original_work_id&&review.source_ref===claimedReceipt.source_ref&&
+   review.investigation_receipt_sha256===claimedReceipt.investigation_receipt_sha256&&
+   /^sha256:[a-f0-9]{64}$/.test(review.independent_review_receipt_sha256||'')&&
+   ['execution_authorized','replay_authorized','installation_authorized','original_job_completed','production_changed']
+    .every(k=>review[k]===false);
+ }
  return typeof capability==='string'&&typeof status==='string'&&
   Object.hasOwn(verifiedEvidenceOutcomeByCapability,capability)&&
   verifiedEvidenceOutcomeByCapability[capability].includes(status);
@@ -521,7 +559,14 @@ export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={
   return null;
  }
  const mode=evidenceModes[modes[0]];
- if(modes[0]==='builder_failure_triage_only'){
+ if(modes[0]==='source_check_only'){
+  const d=receipt.source_check_scope;
+  if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
+   d?.source_check_only!==true||d.event_id!==delivery.event_id||d.shift_id!==delivery.shift_id||
+   d.owner_id!==delivery.owner_id||d.worker_run_id!==workerRunId||
+   d.investigation_authorized!==false||d.execution_authorized!==false||d.replay_authorized!==false)
+   throw Error(mode.fenceError);
+ }else if(modes[0]==='builder_failure_triage_only'){
   const d=receipt.builder_failure_triage_scope;
   if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
    d?.schema!=='reality-saved-signed-builder-failure-for-triage-v1'||d.owner_id!==delivery.owner_id||

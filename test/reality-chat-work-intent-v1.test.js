@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateChatWorkIntent,classifyChatWorkIntent} from '../src/reality-chat-work-intent-v1.js';
+import {validateChatWorkIntent,classifyChatWorkIntent,classifyChatWorkWithCurrentModel} from '../src/reality-chat-work-intent-v1.js';
 
 const capabilities=[
  {id:'governed-original-discovery',description:'Existing development work'},
@@ -52,4 +52,80 @@ test('model transport failure cannot authorize action',async()=>{
   message:'Please fix the site',registeredCapabilities:capabilities,
   provider:async()=>{throw Error('CONNECTION_LOST');}
  }),/CONNECTION_LOST/);
+});
+
+test('whole-turn semantic scope is required and cannot conflict with routing or hide an unread tail',()=>{
+ const shift='governed-existing-shift-continuation';
+ const installed=[...capabilities,{id:shift},{id:'governed-chat-new-development'}];
+ const message='Use our approved maintenance coverage to pick up the open obligation.';
+ const intent={kind:'WORK_REQUEST',capability_id:shift,explicit_request:true,
+  quote:message,objective:'Resume existing work',continuation_scope:'EXISTING_SHIFT_ONLY'};
+ assert.equal(validateChatWorkIntent({message,registeredCapabilities:installed,interpretation:intent}).action_eligible,true);
+ for(const [text,x] of [
+  [message,{...intent,continuation_scope:undefined}],
+  [message,{...intent,continuation_scope:'MIXED_OR_UNCLEAR'}],
+  [message,{...intent,capability_id:'governed-chat-new-development'}],
+  [message+' '.repeat(6000)+'Separate operational effect.',intent],
+ ]){
+  const r=validateChatWorkIntent({message:text,registeredCapabilities:installed,interpretation:x});
+  assert.equal(r.status,'INTENT_CONTINUATION_SCOPE_UNVERIFIED');
+  assert.equal(r.action_eligible,false);
+ }
+});
+
+test('a separate whole-turn review vetoes a plausible continuation mislabel without changing permissions',async()=>{
+ const shift='governed-existing-shift-continuation';
+ const installed=[{id:shift},{id:'governed-chat-new-development'}];
+ const resume='Pick up the existing shift.';
+ const release='Also put the repaired version in front of all our live customers.';
+ const mixed=resume+' '+release;
+ const provider=async()=>({kind:'WORK_REQUEST',capability_id:shift,explicit_request:true,
+  quote:'Pick up the existing shift',objective:'Resume and release to customers',
+  continuation_scope:'EXISTING_SHIFT_ONLY'});
+ const review=effects=>({coverage:'COMPLETE',requested_effects:effects});
+ const shiftEffect={effect:'RESUME_AUTHORIZED_SHIFT',quote:resume};
+ const positive=await classifyChatWorkIntent({message:resume,registeredCapabilities:installed,
+  provider,reviewScope:async input=>{
+   assert.deepEqual(input,{message:resume,priorTurns:[]});
+   return review([shiftEffect]);
+  }});
+ assert.equal(positive.continuation_scope_review,'FULL_TURN_AGREED');
+ assert.equal(positive.action_eligible,true);
+ const r=await classifyChatWorkIntent({message:mixed,registeredCapabilities:installed,
+  provider,reviewScope:async ({message})=>{
+   assert.equal(message,mixed);
+   return review([shiftEffect,{effect:'REQUEST_SEPARATE_EFFECT',quote:release}]);
+  }});
+ assert.equal(r.action_eligible,false);
+ assert.equal(r.status,'INTENT_CONTINUATION_REVIEW_UNVERIFIED');
+ for(const reviewScope of [async()=>review([{...shiftEffect,quote:'invented'}]),async()=>null]){
+  assert.equal((await classifyChatWorkIntent({message:resume,registeredCapabilities:installed,provider,reviewScope})).action_eligible,false);
+ }
+});
+
+test('provider route schema binds shift scope to the registered continuation capability',async()=>{
+ const shift='governed-existing-shift-continuation';
+ const engineering='governed-original-engineering';
+ const installed=[{id:shift},{id:engineering}];
+ const message='Prepare the change for the already tracked task.';
+ const payload={kind:'WORK_REQUEST',explicit_request:true,quote:message,objective:'Prepare change',
+  work_target:'EXISTING',prior_source_ref:''};
+ const invoke=route=>classifyChatWorkWithCurrentModel({message,registeredCapabilities:installed,
+  env:{OPENAI_API_KEY:'synthetic-test-key'},fetchImpl:async (_url,req)=>{
+   const schema=JSON.parse(req.body).text.format.schema;
+   assert.ok(schema.required.includes('route'));
+   assert.equal(schema.properties.capability_id,undefined);
+   assert.deepEqual(Object.fromEntries(schema.properties.route.anyOf.map(v=>[
+    v.properties.continuation_scope.enum[0],v.properties.capability_id.enum
+   ])),{EXISTING_SHIFT_ONLY:[shift],NO_SHIFT_CONTINUATION:['',engineering],MIXED_OR_UNCLEAR:['']});
+   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({...payload,route})})};
+  }});
+ const good=await invoke({capability_id:engineering,continuation_scope:'NO_SHIFT_CONTINUATION'});
+ assert.deepEqual(good,{...payload,capability_id:engineering,continuation_scope:'NO_SHIFT_CONTINUATION'});
+ const validate=interpretation=>validateChatWorkIntent({message,registeredCapabilities:installed,interpretation});
+ assert.equal(validate(good).action_eligible,true);
+ for(const route of [undefined,{capability_id:engineering,continuation_scope:'EXISTING_SHIFT_ONLY'},
+  {capability_id:'',continuation_scope:'MIXED_OR_UNCLEAR'}]){
+  assert.equal(validate(await invoke(route)).action_eligible,false);
+ }
 });

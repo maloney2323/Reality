@@ -18,24 +18,18 @@ const PROVIDER_MAX_PAGES=5;
 const CATALOG_MAX_VISIBLE_FINDINGS=1200;
 const safeString=(v,max=220)=>String(v||'').slice(0,max);
 const id=(type,v)=>'catalog:'+crypto.createHash('sha256').update(type+':'+v).digest('hex').slice(0,32);
-const category=(label,defaultCategory)=>{
- const s=safeString(label,400).toLowerCase();
- // A capability gap found during a real job is an improvement opportunity,
- // even if its issue/PR title also contains "repair" or "failure". This is
- // classification only; finding titles and CI links never prove business gain.
- if(/\b(?:self[-\s]?repair|self[-\s]?improvement|capability gap|missing capability|capability upgrade|capability improvement|operational weakness)\b/.test(s))
-  return 'upgrades';
- if(/customer|client|support|feedback/.test(s))return 'customer';
- if(/security|vulnerab|permission|authority|governance|guard|access|auth/.test(s))return 'security';
- if(/\bfix\b|bug|repair|broken|defect|correct/.test(s))return 'bugs';
- if(/regression|benchmark|reliab|drift|hallucin|stability|failure|preflight|outage/.test(s))return 'reliability';
- if(/integrat|vercel|deploy|connector|supabase|login|ci\/cd/.test(s))return 'integrations';
- if(/upgrade|improv|refactor|enhanc|hardening|optimiz/.test(s))return 'upgrades';
- if(/\bfeat\b|new feature|capability|add |implement/.test(s))return 'features';
- if(/automation|autonomous|time saved|shift|recurring/.test(s))return 'automation';
- if(/research|explore|investigat|study|benchmark analysis/.test(s))return 'research';
- return defaultCategory;
-};
+import {employeeCategoryIds as catalogCategories,isEmployeeRoleId} from './reality-workday-team-assessment-v1.js';
+// Titles are untrusted observations. Only provider taxonomy IDs classify work.
+function catalogMetadata(record){
+ const ids=[...new Set((Array.isArray(record.labels)?record.labels:[])
+  .map(label=>typeof label==='string'?label:label?.name)
+  .filter(id=>typeof id==='string'&&/^[a-z_]{1,64}$/.test(id)))];
+ const categories=ids.filter(id=>catalogCategories.includes(id));
+ return {
+  category:categories.length===1?categories[0]:'unclassified',
+  source_category_ids:categories,source_label_ids:ids.filter(isEmployeeRoleId)
+ };
+}
 function ghURL(value,kind){
  const url=String(value||'');
  const patterns={
@@ -130,7 +124,7 @@ export async function buildRealityWorkCatalog({
     finding_id:id('steward',w.work_key),kind:'SYSTEM_MAINTENANCE',
     work_id:w.work_id,work_key:w.work_key,
     title:safeString(w.objective||w.work_key),
-    category:category(w.objective,'reliability'),
+    category:'reliability',
     state:'DISCOVERED_REQUIRES_REVIEW',finding_type:'RECURRING_FAILURE',
     reason:'Evidence of repeated workflow failures. Do not assume the root cause is still unresolved or that previous attempts can be retried.',
     source:'github_actions',evidence_refs:urls.slice(0,12),
@@ -163,7 +157,7 @@ export async function buildRealityWorkCatalog({
    if(!url||!Number.isSafeInteger(issue.number))continue;
    findings.push({
     finding_id:id('issue',issue.number),title:'Review open issue #'+issue.number+': '+safeString(issue.title),
-    category:category(issue.title,'operations'),
+    ...catalogMetadata(issue),
     finding_type:'OPEN_ISSUE',state:'TRACKED_NEEDS_REVIEW',
     reason:'GitHub issue is open. Its completion, priority and business impact have not been independently established.',
     source:'github_issues',evidence_refs:[url],
@@ -182,7 +176,7 @@ export async function buildRealityWorkCatalog({
    findings.push({
     finding_id:id('pr',pr.number),
     title:'Review '+(pr.draft?'draft ':'')+'PR #'+pr.number+': '+safeString(pr.title),
-    category:category(pr.title,'upgrades'),
+    ...catalogMetadata(pr),
     finding_type:'OPEN_PULL_REQUEST',state:pr.draft?'DRAFT_AWAITING_REVIEW':'OPEN_AWAITING_REVIEW',
     reason:'GitHub pull request is open. Code review, testing and merge authority remain separate. This is tracked work, not evidence of a deployed improvement.',
     source:'github_pull_requests',evidence_refs:[url],execution_work_item:null,
@@ -198,11 +192,10 @@ export async function buildRealityWorkCatalog({
    const url=ghURL(commit.html_url,'commit');
    const message=safeString(commit.commit?.message?.split('\n')[0],180);
    if(!url||!message||!/[a-f0-9]{40}/.test(String(commit.sha||'')))continue;
-   const group=category(message,'upgrades');
    findings.push({
     finding_id:id('commit',commit.sha),
     title:'Review recent change: '+message,
-    category:group,
+    category:'unclassified',
     finding_type:'RECENT_CHANGE_TO_VERIFY',state:'OBSERVED_NOT_AN_OPEN_DEFECT',
     reason:'A repository commit exists. It is evidence of a change, NOT evidence of an outstanding bug or unfinished task. Review tests, release state and effect before promoting into actionable work.',
     source:'github_commits',evidence_refs:[url],
@@ -213,10 +206,7 @@ export async function buildRealityWorkCatalog({
  const ranked=prioritizeEvidenceBackedFindings(findings);
  if(ranked.length>CATALOG_MAX_VISIBLE_FINDINGS)
   failures.push('Work Center display bound reached; more provider records exist');
- const groups=Object.fromEntries([
-  'customer','bugs','upgrades','features','reliability','integrations',
-  'security','operations','research','automation',
- ].map(k=>[k,ranked.filter(w=>w.category===k).length]));
+ const groups=Object.fromEntries([...catalogCategories,'unclassified'].map(k=>[k,ranked.filter(w=>w.category===k).length]));
  return Object.freeze({
   version:'reality-work-catalog-v0.1',
   status:failures.length?'PARTIAL':'OBSERVED',

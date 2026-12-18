@@ -47,7 +47,7 @@ const valid={
  current_job_execution_claimed:false,original_job_completed:false,
  installation_replay_authorized:false,production_changed:false,
 };
-function runMock(proof){
+function runMock(proof,ref='refs/heads/reality/chat-direct-work-handoff-20261115'){
  const dir=mkdtempSync(join(tmpdir(),'reality-no-target-'));
  const outputPath=join(dir,'output');
  const preload=join(dir,'mock.mjs');
@@ -64,7 +64,7 @@ function runMock(proof){
  const env={...process.env,
   GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'push',
   GITHUB_REPOSITORY:'maloney2323/Reality',
-  GITHUB_REF:'refs/heads/feature/reality-general-capability-engine-20261101',
+  GITHUB_REF:ref,
   GITHUB_SHA:'d'.repeat(40),GH_TOKEN:'secret-'.repeat(5),
   ACTIONS_ID_TOKEN_REQUEST_URL:'https://oidc.example/token',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN:'mock-oidc-token',GITHUB_OUTPUT:outputPath};
@@ -97,4 +97,11 @@ test('forged historical witness cannot claim no-effect completion',()=>{
   assert.match(p.stderr,/HISTORICAL_NO_TARGET_WITNESS_INVALID/);
   assert.equal(output,'');
  }
+});
+
+test('historical witness cannot bypass the signed preview branch boundary',()=>{
+ const {p,output}=runMock(valid,'refs/heads/feature/reality-general-capability-engine-20261101');
+ assert.notEqual(p.status,0);
+ assert.match(p.stderr,/ISOLATED_SIGNED_WORKFLOW_ONLY/);
+ assert.equal(output,'');
 });

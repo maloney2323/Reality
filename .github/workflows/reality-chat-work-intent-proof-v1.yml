@@ -25,6 +25,7 @@ on:
       - 'src/reality-signed-chat-to-work-v1.js'
       - 'supabase/migrations/20261121043000_signed_maintenance_chat_investigation_scope_v1.sql'
       - 'test/reality-chat-to-governed-work-handoff-v1.test.js'
+      - 'test/reality-signed-chat-full-goal-adapter-v1.test.js'
       - 'supabase/migrations/20261116131852_reality_chat_signed_source_claim_v3.sql'
       - 'src/reality-chat-new-development-publisher-v1.js'
       - 'supabase/functions/reality-chat-new-development-broker-v1/index.ts'
@@ -64,35 +65,43 @@ jobs:
           node-version: '24'
       - name: Verify saved-intent isolation, capability matching and authorization boundary
         run: |
-          node --test test/reality-chat-work-intent-v1.test.js
-          node --test test/reality-chat-proportional-readonly-v1.test.js
-          node --test test/reality-saved-chat-work-adapter-v1.test.js
-          node --test test/reality-chat-to-governed-work-handoff-v1.test.js
-          node --test test/reality-chat-existing-shift-adapter-v1.test.js
-          node --test test/reality-chat-existing-shift-visibility-v1.test.js
-          node --test test/reality-chat-scoped-engineering-continuation-v1.test.js
-          node --test test/reality-chat-new-development-v1.test.js
-          node --test test/reality-chat-direct-work-handoff-v1.test.js
-          node --test test/reality-owner-original-work-chat-readback-v1.test.js
-          node --test test/reality-personal-chat-durable-intake-v1.test.js
-          node --test test/reality-chat-optional-evidence-v1.test.js
-          node --test test/reality-chat-recover-unanswered-v1.test.js
-          node --test test/reality-chat-exact-reply-readback-v1.test.js
-          node --test test/reality-continuity-universe-projection-v1.test.js
-      - name: Check authenticated Chat route and live status syntax
-        run: |
-          node --check api/reality/personal-chat-work.js
-          node --check src/reality-chat-proportional-readonly-v1.js
-          node --check src/reality-saved-chat-work-adapter-v1.js
-          node --check reality-chat-request-status-v1.js
-          node --check reality-chat-direct-work-handoff-v1.js
-          node --check reality-chat-existing-shift-status-v1.js
-          node --check api/reality/personal-chat-existing-shift-status.js
-          node --check src/reality-chat-new-development-adapter-v1.js
-          node --check src/reality-chat-new-development-worker-v1.js
-          node --check src/reality-governed-shift-boundary-v1.js
-          node --check src/reality-signed-chat-to-work-v1.js
-          node --check src/reality-chat-new-development-publisher-v1.js
-          node --check supabase/functions/reality-chat-new-development-broker-v1/index.ts
-          node --check test/ci/reality-chat-new-development-syntax-proof-v1.mjs
-          node --check api/reality/governed-employee-shift-worker.js
+          checked=0
+          failed=0
+          check() {
+            checked=$((checked + 1))
+            if "$@"; then :; else failed=$((failed + 1)); fi
+          }
+          check node --test test/reality-chat-work-intent-v1.test.js
+          check node --test test/reality-chat-proportional-readonly-v1.test.js
+          check node --test test/reality-saved-chat-work-adapter-v1.test.js
+          check node --test test/reality-chat-to-governed-work-handoff-v1.test.js
+          check node --test test/reality-signed-chat-full-goal-adapter-v1.test.js
+          check node --test test/reality-chat-existing-shift-adapter-v1.test.js
+          check node --test test/reality-chat-existing-shift-visibility-v1.test.js
+          check node --test test/reality-chat-scoped-engineering-continuation-v1.test.js
+          check node --test test/reality-chat-new-development-v1.test.js
+          check node --test test/reality-chat-direct-work-handoff-v1.test.js
+          check node --test test/reality-owner-original-work-chat-readback-v1.test.js
+          check node --test test/reality-personal-chat-durable-intake-v1.test.js
+          check node --test test/reality-chat-optional-evidence-v1.test.js
+          check node --test test/reality-chat-recover-unanswered-v1.test.js
+          check node --test test/reality-chat-exact-reply-readback-v1.test.js
+          check node --test test/reality-continuity-universe-projection-v1.test.js
+          # Check authenticated Chat route and live status syntax.
+          check node --check api/reality/personal-chat-work.js
+          check node --check src/reality-chat-proportional-readonly-v1.js
+          check node --check src/reality-saved-chat-work-adapter-v1.js
+          check node --check reality-chat-request-status-v1.js
+          check node --check reality-chat-direct-work-handoff-v1.js
+          check node --check reality-chat-existing-shift-status-v1.js
+          check node --check api/reality/personal-chat-existing-shift-status.js
+          check node --check src/reality-chat-new-development-adapter-v1.js
+          check node --check src/reality-chat-new-development-worker-v1.js
+          check node --check src/reality-governed-shift-boundary-v1.js
+          check node --check src/reality-signed-chat-to-work-v1.js
+          check node --check src/reality-chat-new-development-publisher-v1.js
+          check node --check supabase/functions/reality-chat-new-development-broker-v1/index.ts
+          check node --check test/ci/reality-chat-new-development-syntax-proof-v1.mjs
+          check node --check api/reality/governed-employee-shift-worker.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0

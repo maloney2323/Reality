@@ -20,7 +20,7 @@ function response(){
   end(){return this},
  };
 }
-async function runApi({failAfterFirstPage=false}={}){
+async function runApi({failAfterFirstPage=false,message='What should we do about the materials inventory?'}={}){
  const prior={
   fetch:globalThis.fetch,
   hmac:process.env.REALITY_CHAT_RECEIPT_HMAC_KEY,
@@ -70,7 +70,7 @@ async function runApi({failAfterFirstPage=false}={}){
  try{
   await handler({method:'POST',
    headers:{authorization:'Bearer fixture-token'},
-   body:{message:'What should we do about the materials inventory?',
+   body:{message,
     thought_id:'thought-abc',conversation_id:'conversation-abc'},
   },res);
   return {result:res.state,calls,modelInputs};
@@ -95,8 +95,12 @@ test('actual Vercel Reality API pages 175 stored messages and passes old conditi
  const system=JSON.parse(got.modelInputs[0].input[1].content[0].text).system_context;
  const continuity=system.conversation_continuity;
  assert.equal(continuity.source_message_count,175);
- assert.ok(continuity.older_user_conditions.some(x=>
-   x.source_ref==='base44:PersonalMessage:api-test-0'));
+ assert.deepEqual(continuity.older_user_conditions,[]);
+ const originalPassage=continuity.older_user_source_passages.find(x=>
+   x.source_ref==='base44:PersonalMessage:api-test-0');
+ assert.equal(originalPassage?.exact_user_text,stored[0].text);
+ assert.equal(originalPassage?.kind,'PENDING_SEMANTIC_REVIEW');
+ assert.equal(originalPassage?.execution_authorized,false);
  assert.equal(system.authenticated_conversation_turns,undefined);
  assert.equal(system.verified_conversation_context,undefined);
  assert.equal(continuity.current_user_message,'What should we do about the materials inventory?');
@@ -108,4 +112,15 @@ test('real API reports authenticated provider lookup failure instead of inventin
  assert.equal(got.result.body.ok,false);
  assert.match(got.result.body.error,/BASE44_CONTEXT_HTTP_503/);
  assert.equal(got.modelInputs.length,0);
+});
+
+test('authenticated legacy advice about a build or repair never becomes execution',async()=>{
+ for(const message of ['Build an inventory report.','Prepara un informe de inventario.']){
+  const got=await runApi({message});
+  assert.equal(got.result.statusCode,200,JSON.stringify(got.result.body));
+  assert.equal(got.result.body.result.authority.execution_authorized,false);
+  assert.equal(got.result.body.result.execution.status,'NOT_EXECUTED');
+  assert.ok(got.modelInputs.length>0);
+  assert.equal(got.calls.some(x=>new URL(x).hostname==='api.github.com'),false);
+ }
 });

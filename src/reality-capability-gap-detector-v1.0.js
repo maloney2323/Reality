@@ -47,12 +47,20 @@ export function discoverAutonomousWork({
  existingWork=[],
  minimumRecurrences=2,
  minRevenue=0,
+ conditionalConsequences=[],
 }= {}){
+ const consequences=new Map(conditionalConsequences.map(e=>[e.work_key,e]));
+ const priority=w=>Date.parse(w.conditional_priority?.priority_window_at||'')||Infinity;
  const work=discoverWork({observations,existingWork,minimumRecurrences});
  return work
   .map(w=>qualifyWorkCandidate(w,{minRevenue}))
   .map(w=>rankWorkForMoney(w))
-  .sort((a,b)=>(b.money_priority_score||0)-(a.money_priority_score||0));
+  .map(w=>consequences.has(w.work_key)&&w.state==='QUALIFIED'?
+    Object.freeze({...w,conditional_priority:consequences.get(w.work_key)}):w)
+  // Preserve existing economic/operating rank. Conditional timing breaks
+  // ties only; it never makes a candidate eligible or bypasses qualification.
+  .sort((a,b)=>(b.money_priority_score||0)-(a.money_priority_score||0)||
+    (priority(a)<priority(b)?-1:priority(a)>priority(b)?1:0));
 }
 
 export function createResearchProblemFromGap({gap,objective,constraints=[]}={}){

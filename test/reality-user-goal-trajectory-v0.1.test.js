@@ -38,8 +38,8 @@ async function evaluate({message,prior=history,answer,trajectoryFactory}){
    output_text:JSON.stringify({
     addresses_current_request:true,issues:[],claims:[],actions:[],
     provenance_checks:(captured.conversation_evidence?.candidates||[]).map(x=>({
-     source_ref:x.source_ref,clause_id:x.clause_id,relation:'NOT_MENTIONED',
-     answer_quote:'',verified_source_ref:'',reason:'Not referred to in response.',
+     source_ref:x.source_ref,clause_id:x.clause_id,source_claim_posture:'NO_EVENT_REPORT_OR_ASSERTION',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',
+     answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'Not referred to in response.',
     })),
     goal_trajectory_review:{
       return_intent:'NOT_RETURN_REQUEST',return_request_quote:'',...goal,
@@ -150,3 +150,4 @@ test('unsupported semantic verdict cannot become a false zero drift measurement'
  assert.equal(t.semantic_goal_alignment_not_yet_adjudicated,true);
  assert.equal(t.historical_user_goals_may_be_completed_or_superseded,true);
 });
+

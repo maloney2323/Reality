@@ -10,6 +10,7 @@ on:
       - '.github/workflows/reality-chat-workspace-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'reality-chat-workspace-v1.js'
       - 'reality-chat-workspace-v1.css'

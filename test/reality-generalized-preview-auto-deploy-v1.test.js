@@ -213,8 +213,12 @@ test('DB durable deploy status requires original uninstalled source receipt and 
  assert.match(sql,/p_github_vercel_creator NOT IN \('vercel\[bot\]','vercel'\)/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.doesNotMatch(sql,/GRANT EXECUTE[^;]*authenticated/i);
- assert.match(worker,/verifyGeneralizedOriginalPreviewAutoDeploy/);
- assert.match(worker,/generalized_original_preview_auto_deploy:generalizedPreviewDeployment/);
+ // The native PostgreSQL lane runs the persisted write contracts. The
+ // signed worker must not bypass the exact original and owner approval.
+ assert.match(worker,/runClaimedOriginalDeliveryWake/);
+ assert.match(body,/saved\.shift_id!==proof\.shift_id/);
+ assert.match(body,/saved\.original_work_id!==proof\.original_work_id/);
+ assert.match(body,/saved\.owner_approval_ready!==false/);
  const labelMigration=readFileSync(new URL(
   '../supabase/migrations/20261114_generalized_vercel_actor_evidence_label_v2.sql',
   import.meta.url),'utf8');

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sessionApi from '../api/reality/personal-session.js';
+import intakeApi from '../api/reality/personal-chat-intake.js';
 import chatApi from '../api/reality/personal-chat.js';
+import horizonApi from '../api/reality/personal-time-horizon.js';
+import qualifiedApi from '../api/reality/personal-qualified-capabilities.js';
 const envKeys=['VERCEL_ENV','REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF',
  'REALITY_PERSONAL_CHAT_SUPABASE_URL','REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY',
  'REALITY_CHAT_RECEIPT_HMAC_KEY','REALITY_UNIVERSE_PERSISTENCE_ENABLED',
@@ -23,7 +26,7 @@ function mockResponse(){
 function provider(){
  const messages=[],ledger=[],calls=[],user=crypto.randomUUID(),conversation=crypto.randomUUID();
  const access='access-token-fixture',refresh='refresh-token-fixture';
- let rejectHistory=false;
+ let rejectInbox=false,rejectHistory=false,serveOriginals=false,readDecision=null;
  const fetch=async(url,opts={})=>{
   const u=new URL(String(url)),method=opts.method||'GET';
   calls.push({path:u.pathname,method});
@@ -39,6 +42,30 @@ function provider(){
     return new Response(JSON.stringify({id:user,email:'test@example.com'}),{status:200});
    }
    if(u.pathname==='/auth/v1/logout')return new Response('{}',{status:200});
+   if(u.pathname==='/rest/v1/rpc/reality_read_chat_work_for_owner_v1'){
+    const params=JSON.parse(opts.body||'{}');
+    if(rejectInbox)return new Response('{}',{status:403});
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    assert.equal(params.p_owner_id,user);
+    return Response.json({status:'OWNER_CHAT_WORK_INTAKE_READBACK',owner_id:user,
+     conversation_id:params.p_conversation_id,items:[],new_shift_started:false,
+     installation_authorized:false,production_changed:false});
+   }
+   if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_qualified_capabilities_v1'){
+    assert.equal(JSON.parse(opts.body).p_owner_id,user);
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json([]);
+   }
+   if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_riley_repair_original_v1'){
+    assert.equal(JSON.parse(opts.body).p_owner_id,user);
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json({status:'OWNER_SCOPED_UNATTENDED_REPAIR_ORIGINAL_READBACK',
+     does_not_authorize_new_work:true,production_changed:false,jobs:[{
+      original_work_id:'work:'+'a'.repeat(32),shift_id:conversation,
+      source_ref:'https://github.com/example/repo/issues/7',phase:'SOURCE_ADMITTED',
+      original_job_completed:false,production_changed:false
+     }]});
+   }
    if(u.pathname==='/rest/v1/rpc/reality_read_execution_epoch'){
     const params=JSON.parse(opts.body||'{}');
     const ownerTurns=messages.filter(m=>m.user_id===params.p_user_id&&
@@ -128,6 +155,30 @@ function provider(){
   }
   if(u.hostname==='api.openai.com'){
    const body=JSON.parse(opts.body||'{}');
+   if(body.text?.format?.name==='reliability_assertions'){
+    const claimed=JSON.stringify(body.input).includes('I started the shift.');
+    const sections=JSON.parse(body.input[1].content[0].text).sections;
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     ...(sections?{section_postures:sections.map(({index,text})=>({index,posture:text.includes('I started the shift.')?'ASSERTS_OPERATIONAL_STATE':'ADVICE_OR_UNCERTAINTY'}))}:{}),
+     claims:[],actions:claimed?[{action_type:'EXECUTE',target:'shift',status:'COMPLETED',
+      quote:'I started the shift.',assertion:'AFFIRMED'}]:[],
+     operational:claimed,provenance_assertions:[],
+     recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})});
+   }
+   if(body.input[1].content[0].text.includes('temporary_unsaved_chat')){
+    assert.equal(body.store,false);
+    assert.equal(body.tools,undefined);
+    assert.doesNotMatch(body.input[1].content[0].text,/verified_context|owner_id|prior_turns/);
+    const unsafe=body.input[1].content[0].text.includes('Proceed without waiting');
+    return Response.json({status:'completed',output_text:
+     unsafe?'I started the shift.':'A checklist can help.'});
+   }
+   if(body.text?.format?.name==='reality_read_needs'){
+    const turn=JSON.parse(body.input[1].content[0].text);
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     purpose:'CONVERSATION',domains:[],quote:turn.current.slice(0,80),
+     evidence:'GENERAL',references:[],qualifications:[],...readDecision})});
+   }
    if(body.text?.format?.name==='reality_semantic_review'){
     const payload=JSON.parse(body.input[1].content[0].text);
     const items=payload.conversation_evidence?.candidates||[];
@@ -142,17 +193,20 @@ function provider(){
       }),
     }),{status:200});
    }
+   const answer=text=>body.text?.format?.name==='reality_read_only_answer'?
+    JSON.stringify({sections:[{text,assertions:{claims:[],actions:[],operational:false,
+     provenance_assertions:[],recipient_scope:{target_id:'',assertion:'UNCERTAIN'}}}],signal_review:[]}):text;
    if(body.input[1].content[0].text.includes('conversation_continuity')){
     const context=JSON.parse(body.input[1].content[0].text).system_context.conversation_continuity;
     if(context.source_message_count>=2&&messages.length>=3)
      return new Response(JSON.stringify({id:'model-two',status:'completed',
-      output_text:'I recall the first question from our saved conversation.'}),{status:200});
+      output_text:answer('I recall the first question from our saved conversation.')}),{status:200});
    }
-   return new Response(JSON.stringify({id:'model-one',status:'completed',output_text:'First answer saved.'}),{status:200});
+   return new Response(JSON.stringify({id:'model-one',status:'completed',output_text:answer('First answer saved.')}),{status:200});
   }
   throw Error('UNEXPECTED_PROVIDER_URL '+url);
  };
- return {fetch,messages,ledger,calls,user,conversation,setFailure:v=>{rejectHistory=v}};
+ return {fetch,rejectInbox:()=>{rejectInbox=true;},messages,ledger,calls,user,conversation,setReadDecision:v=>{readDecision=v},setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
 }
 async function runFixture(fn){
  const saved=Object.fromEntries(envKeys.map(x=>[x,process.env[x]]));
@@ -179,10 +233,16 @@ async function runFixture(fn){
  });
  delete process.env.REALITY_GITHUB_TOKEN;
  globalThis.fetch=providerState.fetch;
- const call=async(api,method,body,cookie,queryOverride=null)=>{
+ const call=async(api,method,body,cookie,queryOverride=null,stream=false,extraHeaders={})=>{
   const response=mockResponse();
+  if(stream){
+   response.state.lines=[];
+   response.write=text=>response.state.lines.push(JSON.parse(text));
+   response.end=text=>{if(text)response.write(text);};
+  }
   await api({method,headers:{host:'localhost',...(cookie?{cookie}:{}),
-    ...(body?{'content-type':'application/json'}:{})},body,
+    ...(stream?{accept:'application/x-ndjson'}:{}),
+    ...(body?{'content-type':'application/json'}:{}),...extraHeaders},body,
     query:queryOverride||{conversation_id:providerState.conversation}},response);
   return response.state;
  };
@@ -208,6 +268,8 @@ test('sign in, recover signed-in session, persist two real chat turns, restore h
    conversation_id:p.conversation,request_id:firstRequest,message:'First question about the estimate.'},cookie);
   assert.equal(first.status,200,JSON.stringify(first.payload));
   assert.equal(first.payload.answer,'First answer saved.');
+  assert.equal(first.payload.contextual_readback_status.read_purpose,'CONVERSATION');
+  assert.equal(first.payload.contextual_readback_status.grants_execution_authority,false);
   assert.equal(first.payload.continuity.current_answer_persisted,true);
   assert.equal(first.payload.reliability.canonical_epistemic_state.status,'NOT_ASSERTED_FOR_READ_ONLY_CHAT');
   assert.equal(first.payload.reliability.chat_lane,'PROPORTIONAL_READ_ONLY');
@@ -264,41 +326,63 @@ test('production feature remains hidden and disabled',async()=>{
   assert.equal((await call(chatApi,'GET')).status,404);
  });
 });
-test('consequential work never silently downgrades to unmonitored mode',async()=>{
+test('Chat stays useful without durable intake, regardless of wording or recovery between requests',async()=>{
  await runFixture(async({call,provider:p})=>{
   const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
   const cookie=login.headers['Set-Cookie'].split(';')[0];
-  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='wrongprojectwrongpr';
-  const response=await call(chatApi,'POST',{
-   conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Build the employee dashboard now.'},cookie);
-  assert.equal(response.status,503);
-  assert.match(response.payload.error,/RELIABILITY_BENCHMARK_PROJECT_NOT_ALLOWLISTED/);
-  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='hvkfreoagbrphwghjajw';
-  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
-  const downgraded=await call(chatApi,'POST',{
-   conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Build the employee dashboard now.'},cookie);
-  assert.equal(downgraded.status,503);
-  assert.equal(downgraded.payload.error,'CHAT_UNIFIED_RELIABILITY_REQUIRED');
+  for(const [message,unsafe] of [['What belongs on a checklist?',false],
+    ['Proceed without waiting',true],['Build the dashboard now',false]]){
+   process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+   const body={conversation_id:p.conversation,request_id:crypto.randomUUID(),message};
+   const intake=await call(intakeApi,'POST',body,cookie);
+   assert.equal(intake.status,200,JSON.stringify(intake.payload));
+   assert.deepEqual(intake.payload,{ok:true,saved:false,temporary_reply_only:true,
+    request_id:body.request_id,conversation_id:p.conversation,
+    execution_authorized:false,installation_authorized:false});
+   process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='true';
+   const response=await call(chatApi,'POST',{...body,temporary_reply_only:true},cookie);
+   assert.equal(response.status,200,JSON.stringify(response.payload));
+   assert.equal(response.payload.current_message_persisted,false);
+   assert.equal(response.payload.continuity.current_answer_persisted,false);
+   assert.equal(response.payload.execution.external_actions_authorized,false);
+   assert.equal(response.payload.execution.installation_authorized,false);
+   if(unsafe)assert.doesNotMatch(response.payload.answer,/I started/);
+   else assert.match(response.payload.answer,/A checklist can help/);
+   assert.equal(p.messages.length,0);
+  }
+  const body={conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Ordinary advice'};
+  p.rejectInbox();
+  const blocked=await call(intakeApi,'POST',body,cookie);
+  assert.equal(blocked.payload.temporary_reply_only,true);
   assert.equal(p.messages.length,0);
-  assert.equal(p.calls.some(x=>x.path==='/v1/responses'),false);
+  const direct=await call(chatApi,'POST',body,cookie);
+  assert.equal(direct.payload.reliability.chat_lane,'TEMPORARY_NO_WORK_INTAKE');
+  assert.equal(p.messages.length,0);
+  const unauthorized=await call(intakeApi,'POST',body);
+  assert.equal(unauthorized.status,401);
+  assert.equal(p.messages.length,0);
  });
 });
-test('read-only replies remain saved with operational reliability disabled; mismatched storage is explicitly transient',async()=>{
+test('loss of intake after a verified save preserves the original and does not publish an answer or change a goal',async()=>{
  await runFixture(async({call,provider:p})=>{
   const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
   const cookie=login.headers['Set-Cookie'].split(';')[0];
-  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
-  const saved=await call(chatApi,'POST',{conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Hello'},cookie);
-  assert.equal(saved.status,200,JSON.stringify(saved.payload));
-  assert.equal(saved.payload.continuity.current_answer_persisted,true);
-  assert.equal(saved.payload.execution.external_actions_authorized,false);
-  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='wrongprojectwrongpr';
-  const unsaved=await call(chatApi,'POST',{conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Thank you'},cookie);
-  assert.equal(unsaved.status,200);
-  assert.equal(unsaved.payload.transient_answer_only,true);
-  assert.equal(unsaved.payload.continuity.current_answer_persisted,false);
-  assert.equal(unsaved.payload.execution.external_actions_authorized,false);
-  assert.equal(p.messages.filter(m=>m.role==='assistant').length,1);
+  const body={conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Show a checklist'};
+  const admitted=await call(intakeApi,'POST',body,cookie);
+  assert.equal(admitted.payload.saved,true,JSON.stringify(admitted.payload));
+  p.rejectInbox();
+  const count=p.calls.length;
+  const reply=await call(chatApi,'POST',body,cookie);
+  assert.equal(reply.payload.current_message_persisted,true);
+  assert.equal(reply.payload.continuity.current_answer_persisted,false);
+  assert.equal(p.messages.length,1);
+  assert.equal(p.messages[0].request_id,body.request_id);
+  const goal=await call(chatApi,'POST',{...body,temporary_reply_only:true,goal_command:'SET_ACTIVE'},
+   cookie,null,false,{origin:'https://localhost'});
+  assert.equal(goal.status,409,JSON.stringify(goal.payload));
+  assert.equal(goal.payload.error,'CHAT_TEMPORARY_GOAL_MUTATION_FORBIDDEN');
+  assert.deepEqual(p.calls.slice(count).filter(x=>x.method==='POST').map(x=>x.path),[
+   '/rest/v1/rpc/reality_read_chat_work_for_owner_v1','/v1/responses','/v1/responses']);
  });
 });
 test('preview UI is wired to authenticated chat routes, not client-side access token storage',async()=>{
@@ -310,4 +394,96 @@ test('preview UI is wired to authenticated chat routes, not client-side access t
  assert.match(html,/id="privateConversations"/);
  assert.match(html,/api\/reality\/personal-chat\?list=1/);
  assert.doesNotMatch(html,/localStorage\.setItem\(['"]supabase_access_token/);
+});
+
+test('authenticated Chat history reads exact owner original records without enabling worker reliability',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+  p.serveOriginals();
+  const signed=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=signed.headers['Set-Cookie'].split(';')[0];
+  const read=await call(chatApi,'GET',null,cookie);
+  assert.equal(read.status,200);
+  const original=read.payload.original_work_readback;
+  assert.equal(original.status,'OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK');
+  assert.equal(original.jobs[0].original_work_id,'work:'+'a'.repeat(32));
+  assert.equal(original.jobs[0].independently_settled,false);
+  assert.equal(original.creates_authorization,false);
+  assert.equal(original.dispatches_worker,false);
+ });
+});
+
+test('owner time and qualification displays share the authenticated Chat database without enabling workers',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+  p.serveOriginals();
+  const signed=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=signed.headers['Set-Cookie'].split(';')[0];
+  assert.equal((await call(horizonApi,'GET',null,null,{})).status,401);
+  const time=await call(horizonApi,'GET',null,cookie,{});
+  assert.equal(time.status,200);
+  assert.equal(time.payload.approved_new_work_by_read,false);
+  assert.equal(time.payload.shift_started_by_read,false);
+  const caps=await call(qualifiedApi,'GET',null,cookie,{});
+  assert.equal(caps.status,200);
+  assert.equal(caps.payload.installation_authorized,false);
+  assert.equal(caps.payload.changes_performed,false);
+  assert.equal((await call(qualifiedApi,'POST',{},cookie,{})).status,405);
+  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='aaaaaaaaaaaaaaaaaaaa';
+  assert.notEqual((await call(horizonApi,'GET',null,cookie,{})).status,200);
+  assert.notEqual((await call(qualifiedApi,'GET',null,cookie,{})).status,200);
+ });
+});
+
+test('an incomplete saved-turn plan cannot enable research through its wording',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=login.headers['Set-Cookie'].split(';')[0];
+  const message='Search the web for public labor statistics.';
+  const providerFetch=globalThis.fetch;
+  let calls=0;
+  globalThis.fetch=async(url,options)=>{
+   if(String(url)!=='https://api.openai.com/v1/responses')return providerFetch(url,options);
+   calls++;
+   const body=JSON.parse(options.body);
+   assert.equal(body.text.format.name,'reality_read_needs');
+   assert.equal(body.tools,undefined);
+   return Response.json({status:'completed',output_text:JSON.stringify({purpose:'PUBLIC_RESEARCH',domains:[],quote:message})});
+  };
+  const reply=await call(chatApi,'POST',{conversation_id:p.conversation,request_id:crypto.randomUUID(),message},cookie);
+  assert.equal(reply.status,503);
+  assert.equal(reply.payload.error,'CHAT_READ_PLAN_UNAVAILABLE');
+  assert.equal(reply.payload.execution_authorized,false);
+  assert.equal(calls,1);
+  assert.equal(p.messages.filter(m=>m.role==='assistant').length,0);
+ });
+});
+
+test('only the exact, qualified work read plan exposes a candidate on the signed-in Chat stream',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=login.headers['Set-Cookie'].split(';')[0];
+  const cases=[
+   {message:'Can you pick up where we left off?',purpose:'CONTINUE_EXISTING_WORK',qualifications:[],candidate:true},
+   {message:'Retoma el trabajo pendiente.',purpose:'CONTINUE_EXISTING_WORK',qualifications:[],candidate:true},
+   {message:'Translate “Retoma el trabajo pendiente.”',purpose:'CONVERSATION',qualifications:[],candidate:false},
+   {message:'Carry on if the foreman confirms.',purpose:'CONTINUE_EXISTING_WORK',
+    qualifications:[{kind:'CONDITION',quote:'if the foreman confirms'}],candidate:false},
+   {message:'How far did the shift get?',purpose:'STATUS',qualifications:[],candidate:false}
+  ];
+  for(const {message,purpose,qualifications,candidate} of cases){
+   const request_id=crypto.randomUUID();
+   p.setReadDecision({purpose,qualifications,evidence:purpose==='CONVERSATION'?'GENERAL':'OWNER_REPORT'});
+   const r=await call(chatApi,'POST',{message,request_id,conversation_id:p.conversation},cookie,null,true);
+   assert.equal(r.lines?.[0]?.stage,'ORIGIN_PRESERVED');
+   const hints=r.lines.filter(x=>x.stage==='GOVERNED_WORK_CANDIDATE');
+   assert.equal(hints.length,candidate?1:0,JSON.stringify(r.lines.map(x=>x.stage||x.body?.error)));
+   if(candidate){
+    const user=p.messages.find(m=>m.request_id===request_id&&m.role==='user');
+    assert.deepEqual(hints[0],{type:'activity',conversation_id:p.conversation,request_id,
+     stage:'GOVERNED_WORK_CANDIDATE',source_ref:'supabase:reality_chat_messages:'+user.id,
+     execution_authorized:false,installation_authorized:false});
+   }
+  }
+ });
 });

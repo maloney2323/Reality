@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
@@ -34,6 +35,33 @@ const claim={...proposal,status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capabilit
 const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_claim_id:claimId,release_sha:'a'.repeat(40),original_job_completed:false,release_activated:false};
 const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw'};
 const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:db.project,VERCEL_GIT_COMMIT_SHA:release.release_sha};
+test('a signed source event keeps its exact lineage when another source is eligible',async()=>{
+ const other=id(77),otherSource='https://github.com/maloney2323/Reality/pull/998';
+ const g={...graph,jobs:[...graph.jobs,{...graph.jobs[0],source_ref:otherSource}]};
+ const s={...staged,plans:[{...staged.plans[0],plan_id:other,source_ref:otherSource},...staged.plans]};
+ const c={...guard,handoffs:[...guard.handoffs,{...guard.handoffs[0],source_ref:otherSource}]};
+ const delivery={kind:'SOURCE_ADMISSION',event_id:plan,owner_id:owner,shift_id:shift,
+  plan_fingerprint:graph.plan_fingerprint,release_sha:release.release_sha};
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ function qualify(sourceAdmissionClaim,readback=s){
+  const trigger=route({graph:g,staged:readback,guard:c,sourceAdmissionClaim});
+  return Universe.planOriginalAdmission({registeredActionKeys:[key],signedSourceAdmission:{
+   trigger,delivery,wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+   graph:g,release,workerRunId:run,env,sourceAdmissionClaim}});
+ }
+ assert.equal(route({graph:g,staged:s,guard:c}).status,'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED');
+ const decision=qualify(claim).decisions;
+ assert.equal(decision.length,1);assert.equal(decision[0].source_event_id,plan);
+ assert.equal(decision[0].execution_authorized,false);
+ for(const mismatch of [{event_id:other,source_plan_id:other},{source_ref:otherSource},
+  {continuity_root_id:id(80)},{continuity_head_sha256:hash('9')},{continuity_revision:2},
+  {owner_id:id(99)},{shift_id:id(98)},{source_proof_sha256:hash('0')},
+  {execution_authorized:true},{release_claim_id:id(88)}])
+  assert.deepEqual(qualify({...claim,...mismatch}).decisions,[]);
+ assert.deepEqual(qualify(claim,{...s,plans:[s.plans[0]]}).decisions,[]);
+ assert.deepEqual(qualify(claim,{...s,plans:[...s.plans,s.plans.at(-1)]}).decisions,[]);
+});
+
 const fresh={status:'FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING',source_manifest_complete:true,source_manifest_sha256:proposal.source_manifest_sha256,live_head_sha:proposal.source_head_sha,source_ref:source,owner_id:owner,shift_id:shift,frozen_source_proof_sha256:proposal.source_proof_sha256,original_work_id:null,native_phase:'NOT_ADMITTED',read_only:true,model_invoked:false,github_write_performed:false,owner_approval_granted:false};
 test('registered admission adapter rejects unclaimed or stale events before provider/DB and calls existing atomic transaction once on exact claim',async()=>{
  let reads=0,writes=0;
@@ -136,11 +164,32 @@ test('admitted original uses the existing packet adapter and independently reads
  case 'reality_read_final_loop_child_approval_preflight_v1':return prepared?pending:preflight;
  case 'reality_prepare_final_loop_child_approval_v1':assert.equal(args.p_plan_id,plan);assert.equal(args.p_worker_run_id,run);prepared++;return {status:'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED',packet_id:packetId,owner_id:owner,shift_id:shift,parent_original_work_id:work,source_ref:source,source_manifest_sha256:proposal.source_manifest_sha256,acceptance_contract_sha256:acceptance,proposal_fingerprint:hash('9'),effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',owner_approval_granted:false,execution_authorized:false,original_job_completed:false};
  default:throw Error('unexpected RPC '+name);}};
- const opts={db,workerRunId:run,readback,readGraph:async()=>current,readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift}),registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
- const result=await returnOriginal(opts);
+ const opts={db,workerRunId:run,readback,claim,release,readGraph:async()=>current,
+  operatingLane:{operating_lane:'NORMAL_SIGNED_SHIFT',status:'FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY'},
+  readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:guard}),
+  registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
+ const result=await Universe.returnAdmittedOriginalToExistingQualifier(opts);
  assert.equal(result.status,'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED');
  assert.equal(result.packet_id,packetId);assert.equal(result.execution_authorized,false);assert.equal(result.owner_approval_granted,false);
- const second=await returnOriginal(opts);assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');assert.equal(prepared,1);
+ const second=await Universe.returnAdmittedOriginalToExistingQualifier(opts);
+ assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');
+ for(const untrusted of [
+  {claim:{...claim,capability_key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'}},
+  {claim:{...claim,source_plan_id:id(22)}},
+  {release:{...release,release_claim_id:id(22)}},
+  {release:{...release,worker_run_id:id(22)}}
+ ]){
+  assert.equal(await Universe.returnAdmittedOriginalToExistingQualifier({...opts,...untrusted}),null);
+ }
+ let reads=0;
+ const drift=await returnOriginal({...opts,call:async(...args)=>{
+  if(args[1]==='reality_read_final_loop_child_approval_preflight_v1')return preflight;
+  return call(...args);
+ },readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:
+  {...guard,continuity_head_sha256:++reads===1?guard.continuity_head_sha256:hash('0')}})});
+ assert.equal(drift.status,'SOURCE_ADMISSION_OWNER_PACKET_SCOPE_DRIFT_NO_REPLAY');
+ assert.equal(drift.execution_authorized,false);
+ assert.equal(prepared,1);
  assert.equal(names.filter(n=>n==='reality_prepare_final_loop_child_approval_v1').length,1);
 });
 

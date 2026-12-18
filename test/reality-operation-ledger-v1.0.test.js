@@ -92,6 +92,12 @@ test('rejects replay and duplicate execution IDs', () => {
     execution_id: 'execution:2',
     priorEvents: [{ payload: { execution_id: 'execution:2', operation_id: 'operation:other' } }],
   }).reason, 'EXECUTION_ID_BOUND_TO_DIFFERENT_OPERATION');
+
+  assert.deepEqual(validateExecutionReplay({
+    operation_id: baseOperation.operation_id,
+    execution_id: 'execution:3',
+    priorEvents: [{ payload: { execution_id: 'execution:3' } }],
+  }), { valid: false, reason: 'EXECUTION_REPLAY_OR_DUPLICATE' });
 });
 
 test('contradictory or unobservable outcomes cannot become verified learning', () => {

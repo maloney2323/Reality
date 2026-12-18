@@ -56,9 +56,18 @@ test('fail closed on forged owner-original, install, settlement and unsourced ev
 test('the running signed worker uses this guard and the existing read-only original gate remains owner-scoped',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/isSignedMaintenanceOriginalLineageMissing\(sameOriginalPostmaintenanceGate\)/);
- assert.match(worker,/SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED/);
- assert.match(worker,/reality_read_same_original_postmaintenance_gate_v1/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf('async function stageClaimedOriginalLineage');
+ const scope=universe.slice(start,universe.indexOf('\nasync function ',start+1));
+ assert.match(worker,/Universe\.stageClaimedOriginalLineage\(/);
+ assert.match(worker,/evidence\.original_work_id!==direction\.original_work_id/);
+ assert.match(worker,/evidence\.original_claim_admitted!==false/);
+ assert.match(scope,/reality_read_exact_signed_original_lineage_scope_v1/);
+ assert.match(scope,/delivery\.owner_id!==direction\.owner_id/);
+ assert.match(scope,/guard\.continuity_head_sha256!==direction\.continuity_head_sha256/);
+ assert.match(scope,/gate\[k\]===direction\[k\]/);
+ const release=readFileSync(new URL('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml',import.meta.url),'utf8');
+ assert.match(release,/-f test\/reality-exact-signed-original-lineage-evidence-v1\.sql/);
  const sql=readFileSync(new URL(
   '../supabase/migrations/20261120184500_existing_original_business_linkage_gate_v1.sql',
   import.meta.url),'utf8');
@@ -78,16 +87,16 @@ test('the running signed worker uses this guard and the existing read-only origi
 test('worker prioritizes missing exact owner-business original over routed maintenance classification',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const start=worker.indexOf('const outcomeCode=');
- assert.ok(start>=0);
- const outcome=worker.slice(start,start+2100);
- const original=outcome.indexOf(
-  "'SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED'");
- const generic=outcome.indexOf(
-  "'SIGNED_MAINTENANCE_REPAIR_AND_ORIGINAL_LINEAGE_SEPARATELY_ROUTED'");
- assert.ok(original>=0&&generic>original,
-  'the authenticated owner must see the missing exact original before generic routing');
- assert.match(outcome,/signedMaintenanceCanonicalBusinessLineageMissing/);
- assert.match(outcome,/signedMaintenanceOriginalReturnDispatch\?\.status/);
- assert.match(outcome,/GENERAL_ORIGINAL_JOB_SETTLED_FINAL_RECEIPT_VERIFIED/);
+ const start=worker.indexOf('const originalWorkBlocker=evidence.missing_evidence');
+ const end=worker.indexOf("if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY')",start);
+ assert.ok(start>=0&&end>start);
+ const outcome=worker.slice(start,end);
+ assert.match(outcome,/CANONICAL_CUSTOMER_BUSINESS_ORIGINAL_AND_ACCEPTANCE/);
+ assert.match(outcome,/p_safe_result:originalWorkBlocker\?\?evidence.status/);
+ assert.match(outcome,/original_work_blocker:originalWorkBlocker/);
+ const ui=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
+ const missing=ui.indexOf("currentBlocker==='SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED'");
+ const generic=ui.indexOf("showRileyNextAction('WORK IN PROGRESS",missing);
+ assert.ok(missing>=0&&generic>missing);
+ assert.match(ui.slice(missing,generic),/maintenance repair does not settle that job/);
 });

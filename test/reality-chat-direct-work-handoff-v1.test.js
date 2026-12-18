@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {inspectSavedChatWork,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus,isExplicitSignedShiftContinuation}
+import {inspectSavedChatWork,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus}
  from '../src/reality-saved-chat-work-adapter-v1.js';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 
@@ -166,8 +166,12 @@ test('preview only: saved intake feeds direct work and never mistakes Chat text 
  assert.match(ui,/READ_SIGNED_NEW_DEVELOPMENT_STATUS/);
  assert.match(endpoint,/processSignedSavedChatWork/);
  assert.match(adapter,/readOwnerNewDevelopment/);
- assert.match(worker,/generateNextSignedChatDevelopmentDraft/);
- assert.match(worker,/continueChatNewDevelopmentCandidate/);
+ // The thin worker must not invoke the unscoped shift-wide adapters.
+ assert.match(worker,/claim:canonicalWakeClaim,delivery:governedWakeScope/);
+ assert.match(worker,/release:witness\.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId/);
+ assert.match(worker,/runExactSavedChatDevelopmentWake\(chatAction\)/);
+ assert.match(worker,/runExactSavedChatCandidatePublishWake\(chatAction\)/);
+ assert.doesNotMatch(worker,/\b(?:generateNextSignedChatDevelopmentDraft|continueChatNewDevelopmentCandidate)\(/);
  assert.doesNotMatch(ui,/APPROVE_EXACT_INSTALL|installation_authorized:true/);
 });
 
@@ -237,8 +241,28 @@ test('Chat work UI binds existing authenticated composer and dispatches one sign
  assert.ok(received.has('reality:chat-request-started'));
  assert.ok(received.has('reality:chat-intake-saved'));
  const detail={conversation_id:conversationId,request_id:requestId,source_ref};
- received.get('reality:chat-request-started')({detail:{...detail,work_status_requested:true}});
- received.get('reality:chat-intake-saved')({detail:{...detail,duplicate_content:false}});
+ const candidate={...detail,stage:'GOVERNED_WORK_CANDIDATE',
+  execution_authorized:false,installation_authorized:false};
+ const start=()=>received.get('reality:chat-request-started')({detail});
+ const save=(duplicate_content,replayed=false)=>received.get('reality:chat-intake-saved')({detail:{...detail,duplicate_content,replayed}});
+ const observe=state=>received.get('reality:chat-activity')({detail:state});
+ start();
+ observe(candidate); // No durable source yet.
+ save(true);
+ observe(candidate); // A recovered request must not auto-replay.
+ start();
+ save(false,true);
+ observe(candidate); // Exact request-ID replay is also read-only.
+ assert.equal(outbound.length,0);
+ start();
+ save(false);
+ assert.equal(outbound.length,0); // Saving is not a dispatch decision.
+ observe({...candidate,source_ref:'supabase:reality_chat_messages:99999999-9999-4999-8999-999999999999'});
+ observe({...candidate,execution_authorized:true});
+ observe({...candidate,stage:'SCOPED_UNIVERSE_READ'});
+ assert.equal(outbound.length,0);
+ observe(candidate);
+ observe(candidate); // Repeated activity does not send another handoff.
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(outbound.length,2);
  assert.equal(outbound[0].url,'/api/reality/personal-chat-work');
@@ -294,6 +318,7 @@ test('saved build buttons work after login without history event and distinguish
     'CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED':
     requests.at(-1).body.action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?
     'CHAT_WORK_NEW_DEVELOPMENT_DRAFT_BLOCKED':
+    requests.at(-1).body.action==='INSPECT_VERIFIED_WORK'?'CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE':
     'CHAT_WORK_NEW_DEVELOPMENT_ADMITTED_AND_READ_BACK',
    worker_status:requests.at(-1).body.action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?
     'CHAT_NEW_DEVELOPMENT_MODEL_CREDENTIAL_UNAVAILABLE':undefined,
@@ -303,28 +328,24 @@ test('saved build buttons work after login without history event and distinguish
  const panel=container.children[0];
  assert.equal(panel.hidden,false,'saved work control is visible without a history event');
  const finder=panel.children[2].children[0];
- assert.match(finder.textContent,/Find my saved build request/);
+ assert.match(finder.textContent,/Find saved work/);
  assert.equal(requests.length,0,'mounting the control never starts or reads work');
  await finder.onclick();
- assert.equal(requests.length,2);
  assert.equal(requests[0].method,'GET');
  assert.match(requests[0].url,/\/api\/reality\/personal-chat\?conversation_id=/);
- assert.equal(requests[1].body.action,'READ_SIGNED_NEW_DEVELOPMENT_STATUS');
- assert.match(panel.children[1].textContent,/no admitted development record/);
- const buttons=panel.children[3].children;
- assert.equal(buttons.length,2);
- assert.match(buttons[0].textContent,/Inspect saved work/);
- assert.match(buttons[1].textContent,/Continue this exact saved build/);
- assert.equal(requests.length,2,'saved-work lookup makes no write');
- await buttons[1].onclick();
- assert.equal(requests.length,4);
- assert.equal(requests[2].method,'POST');
- assert.equal(requests[2].url,'/api/reality/personal-chat-work');
- assert.equal(requests[2].body.action,'PROCESS_SIGNED_WORK_REQUEST');
- assert.equal(requests[3].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
- assert.equal(requests[2].body.request_id,requestId);
- assert.equal(requests[3].body.request_id,requestId);
- assert.equal(requests[2].body.conversation_id,conversationId);
+ assert.ok(requests.slice(1).every(x=>x.body.action.startsWith('READ_SIGNED_')));
+ const pick=panel.children[3].children.find(x=>x.textContent.includes('source-code repair'));
+ assert.ok(pick);
+ await pick.onclick();
+ assert.equal(requests.at(-1).body.action,'INSPECT_VERIFIED_WORK');
+ assert.equal(requests.at(-1).body.request_id,requestId);
+ assert.match(panel.children[1].textContent,/no durable admission/);
+ const advance=panel.children[3].children.find(x=>/Continue this exact saved build/.test(x.textContent));
+ assert.ok(advance);
+ assert.ok(!requests.some(x=>x.body?.action==='PROCESS_SIGNED_WORK_REQUEST'));
+ await advance.onclick();
+ assert.deepEqual(requests.slice(-2).map(x=>x.body.action),['PROCESS_SIGNED_WORK_REQUEST','ADVANCE_SIGNED_NEW_DEVELOPMENT']);
+ assert.ok(requests.slice(-2).every(x=>x.body.request_id===requestId&&x.body.conversation_id===conversationId));
  assert.match(panel.children[1].textContent,/REAL BUILD BLOCKER/);
 });
 
@@ -350,7 +371,7 @@ test('saved work lookup shows an actionable authenticated readback error, never 
 });
 
 
-test('signed Chat build with no exact existing issue routes to NEW isolated development even when model chooses old engineering',async()=>{
+test('conflicting target and engineering capability never silently route to new development',async()=>{
  let existingReads=0,newReads=0;
  const instruction='Reality, build an isolated code repair so Chat recognizes my already-authorized employee shift. Use the existing Chat infrastructure and produce a GitHub code candidate; do not create a duplicate shift or install production.';
  const x=await inspectSavedChatWork({...args,
@@ -358,17 +379,17 @@ test('signed Chat build with no exact existing issue routes to NEW isolated deve
   classify:async()=>({kind:'WORK_REQUEST',explicit_request:true,
    source_quote:'build an isolated code repair',
    objective:'Build isolated Chat-to-work repair',
-   capability_id:'governed-original-engineering',action_eligible:true}),
+   capability_id:'governed-original-engineering',work_target:'NEW',action_eligible:true}),
   readNew:async()=>{newReads++;return {status:'OWNER_CHAT_NEW_DEVELOPMENT_READBACK',
    owner_id:owner,conversation_id:conversationId,items:[]}},
   readWork:async()=>{existingReads++;throw Error('INCORRECT_OLD_ORIGINAL')},
   readBuild:async()=>{existingReads++;throw Error('INCORRECT_OLD_ORIGINAL')}
  });
- assert.equal(x.status,'CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE');
- assert.equal(x.capability_id,'governed-chat-new-development');
- assert.equal(x.action_eligible,true);
+ assert.equal(x.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION');
+ assert.equal(x.capability_id,'governed-original-engineering');
+ assert.equal(x.action_eligible,false);
  assert.equal(x.source_ref,source_ref);
- assert.equal(newReads,1);
+ assert.equal(newReads,0);
  assert.equal(existingReads,0);
  assert.equal(x.installation_authorized,false);
 });
@@ -380,7 +401,7 @@ test('named issue #185 is not quietly converted into new work and a mismatched s
   messages:[{...messages[0],text:message}],
   classify:async()=>({kind:'WORK_REQUEST',explicit_request:true,
    source_quote:'build a corrective patch',objective:'Patch original issue #185',
-   capability_id:'governed-chat-new-development',action_eligible:true}),
+   capability_id:'governed-chat-new-development',work_target:'NEW',action_eligible:true}),
   readWork:async()=>{oldReads++;return {status:'OWNER_CHAT_WORK_INTAKE_READBACK',
    owner_id:owner,conversation_id:conversationId,
    installation_authorized:false,production_changed:false,
@@ -392,8 +413,8 @@ test('named issue #185 is not quietly converted into new work and a mismatched s
       current_evidence_stage:'CORRECTIVE_MODEL_DRAFT_AWAITING_INDEPENDENT_CI'}]}]}},
   readNew:async()=>{newReads++;throw Error('NEVER_ADMIT_AS_NEW')}
  });
- assert.equal(actual.status,'CHAT_WORK_ENGINEERING_SOURCE_NOT_EXPLICIT');
- assert.equal(oldReads,1);
+ assert.equal(actual.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION');
+ assert.equal(oldReads,0);
  assert.equal(newReads,0);
  assert.equal(actual.installation_authorized,false);
 });
@@ -598,8 +619,8 @@ test('saved PR on mobile displays independent CI next step and records actual ve
  },AbortSignal,Date,encodeURIComponent});
  const panel=container.children[0];
  await panel.children[2].children[0].onclick();
- assert.equal(requests.length,2,'authenticated history GET and one read-only status POST');
- assert.equal(requests[1].body.action,'READ_SIGNED_NEW_DEVELOPMENT_STATUS');
+ assert.equal(requests.length,3,'authenticated history GET and two bounded receipt reads');
+ assert.deepEqual(requests.slice(1).map(x=>x.body.action),['READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS','READ_SIGNED_NEW_DEVELOPMENT_STATUS']);
  assert.match(panel.children[1].textContent,/CANDIDATE_STAGED/);
  const buttons=panel.children[3].children;
  assert.equal(buttons.length,3,'read-only Inspect, link, governed CI reconciliation');
@@ -609,11 +630,11 @@ test('saved PR on mobile displays independent CI next step and records actual ve
  assert.match(panel.children[4].textContent,/GitHub draft PR contains code/);
  assert.match(panel.children[4].textContent,/○ Independent CI/);
  await buttons[2].onclick();
- assert.equal(requests.length,4,'one exact CI write plus one read-only final receipt check');
- assert.equal(requests[2].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
- assert.equal(requests[3].method,'GET');
- assert.match(requests[3].url,/personal-genuine-loop-status/);
- assert.equal(requests[2].body.request_id,requestId);
+ assert.equal(requests.length,5,'one exact CI write plus one read-only final receipt check');
+ assert.equal(requests[3].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
+ assert.equal(requests[4].method,'GET');
+ assert.match(requests[4].url,/personal-genuine-loop-status/);
+ assert.equal(requests[3].body.request_id,requestId);
  assert.match(panel.children[1].textContent,/INDEPENDENT SOURCE\/SYNTAX CI VERIFIED/);
  assert.match(panel.children[4].textContent,/✓ Independent CI recorded/);
 });
@@ -716,7 +737,7 @@ test('existing signed shift notice has a real X; dismissal persists across saved
   getItem:key=>storage.get(key)||null,
   setItem:(key,value)=>{storage.set(key,value)}
  };
- const makeFixture=()=>{
+ const makeFixture=({receipt=true}={})=>{
   const events=new Map(),dom={};
   function element(tag='section'){
    return {tagName:tag.toUpperCase(),textContent:'',hidden:false,style:{},children:[],
@@ -749,7 +770,12 @@ test('existing signed shift notice has a real X; dismissal persists across saved
    getElementById:id=>dom[id]||null,
    createElement:element
   },AbortSignal,fetch:async(url,opt)=>{
-   fetches.push({url,method:opt.method,action:JSON.parse(opt.body).action});
+   const action=JSON.parse(opt.body).action;
+   fetches.push({url,method:opt.method,action});
+   if(!receipt)return {ok:true,status:200,json:async()=>({
+    ok:true,status:action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'?'CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT':'CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED',
+    request_id:requestId,source_ref,installation_authorized:false,production_changed:false
+   })};
    return {ok:true,status:200,json:async()=>({
     ok:true,status:'CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
     capability_id:'governed-existing-shift-continuation',
@@ -764,7 +790,7 @@ test('existing signed shift notice has a real X; dismissal persists across saved
    events.get('reality:saved-chat-readback')({detail:{
     conversation_id:conversationId,
     messages:[{role:'user',request_id:requestId,source_ref,
-     text:'Reality, continue the existing authorized shift.',
+     text:'Retoma lo pendiente del turno que ya autoricé.',
      created_at:'2026-11-20T23:00:00Z'}]
    }});
    for(let i=0;i<7;i++)await new Promise(resolve=>setImmediate(resolve));
@@ -797,6 +823,14 @@ test('existing signed shift notice has a real X; dismissal persists across saved
  assert.equal(receipts(reloaded.work).length,0,'dismissed notice stays gone after browser reload');
  assert.equal(reloaded.transcript.children.length,0);
  assert.ok(fetches.every(x=>x.action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'));
+ storage.clear();
+ const empty=makeFixture({receipt:false});
+ const start=fetches.length;
+ await empty.rehydrate();
+ assert.equal(receipts(empty.work).length,0,'absence of a receipt cannot imply pending work');
+ assert.deepEqual(fetches.slice(start).map(x=>x.action),[
+  'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS','READ_SIGNED_NEW_DEVELOPMENT_STATUS']);
+
 });
 
 test('explicit existing-shift continuation retains safety PROHIBITIONS without authorizing installation',async()=>{
@@ -809,11 +843,12 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
   'If it does not, identify the exact missing owner authorization or source evidence.\n\n'+
   'Do not invent customer work, restart the shift, repeat completed CI diagnostics, install code without exact authorization, or claim completion without independent verification.\n\n'+
   'Report the actual admission result, execution result, and next governed action in this Chat.';
- assert.equal(isExplicitSignedShiftContinuation(signed),true);
  let continued=0,classified=0,admissions=0;
  const r=await processSignedSavedChatWork({...args,
   messages:[{...messages[0],text:signed}],
-  inspect:async()=>{classified++;throw Error('MUST_NOT_RECLASSIFY')},
+  inspect:async()=>{classified++;return {...eligible('CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+   'governed-existing-shift-continuation'),intent_kind:'WORK_REQUEST',explicit_request:true,
+   source_quote:'continue existing authorized shift',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED'}},
   admitNew:async()=>{admissions++;throw Error('MUST_NOT_CREATE_NEW_SHIFT')},
   continueExistingShift:async()=>{
    continued++;
@@ -825,31 +860,23 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
  });
  assert.equal(r.status,'CHAT_EXISTING_SHIFT_WAKE_ENQUEUED');
  assert.equal(continued,1);
- assert.equal(classified,0);
+ assert.equal(classified,1);
  assert.equal(admissions,0);
  assert.equal(r.installation_authorized,false);
  assert.equal(r.original_job_completed,false);
 });
-test('affirmative high-consequence actions never pass as existing-shift-only work',()=>{
- const prefix='Reality, continue the existing authorized shift. ';
- for(const unsafe of [
-  'Install the candidate repair now.',
-  'Deploy to production.',
-  'Please approve the patch.',
-  'Do not install, but deploy to production.',
-  'Do not install. Then approve the repair.',
-  'Do not install unless I say so.',
-  'Do not install; go ahead and deploy.',
-  'Do not install, however approve it now.',
-  'Do not install, instead deploy.',
-  'Do not install; please approve the release.'
- ])assert.equal(isExplicitSignedShiftContinuation(prefix+unsafe),false,unsafe);
- for(const safe of [
-  'Do not install without exact authorization.',
-  'Never deploy to production.',
-  'Do not approve any additional installation.',
-  'Do not invent customer work, restart the shift, repeat diagnostics, install code without exact authorization, or claim completion.'
- ])assert.equal(isExplicitSignedShiftContinuation(prefix+safe),true,safe);
+test('a continuation scope cannot be rerouted to new work or hide another requested effect',async()=>{
+ const noWrite=()=>assert.fail('No method may advance a conflicting scope');
+ for(const [capability,status,scope] of [
+  ['governed-chat-new-development','CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE','EXISTING_SHIFT_ONLY'],
+  ['governed-existing-shift-continuation','CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE','MIXED_OR_UNCLEAR'],
+  ['governed-existing-shift-continuation','CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',undefined]
+ ]){
+  await assert.rejects(()=>processSignedSavedChatWork({...args,
+   inspect:async()=>({...eligible(status,capability),continuation_scope:scope}),
+   admitNew:noWrite,continueExistingShift:noWrite,queueOriginal:noWrite,continueEngineering:noWrite}),
+  /CHAT_WORK_EXISTING_SHIFT_TARGET_CONFLICT/);
+ }
 });
 
 test('saved original Chat continuation offers a separate explicit existing-shift action, not a fake read-only check',()=>{
@@ -882,4 +909,221 @@ test('database standing-shift router accepts negated install instructions withou
  assert.match(sql,/on conflict do nothing/);
  assert.match(sql,/net\.http_post\(/);
  assert.doesNotMatch(sql,/SECURITY DEFINER|GRANT ALL TO PUBLIC|reality_start_owner_shift/);
+});
+
+test('neither continuation phrasing can bypass a negative or ambiguous saved-turn interpretation',async()=>{
+ for(const text of ['Resume the existing shift.','Pick up the existing shift where we left off.']){
+  for(const status of ['CHAT_WORK_CONVERSATION_ONLY','CHAT_WORK_INTENT_NEEDS_CLARIFICATION']){
+   const result=await processSignedSavedChatWork({...args,messages:[{...messages[0],text}],
+    inspect:async()=>eligible(status,null,false),
+    continueExistingShift:()=>assert.fail('a phrase cannot request a wake'),
+    admitNew:()=>assert.fail('no new work')});
+   assert.equal(result.status,status);assert.equal(result.execution_started,false);
+  }
+ }
+});
+
+test('a saved exact plan candidate opens the existing approval card without a work action',async()=>{
+ const code=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
+ const events=new Map(),calls=[],shown=[];
+ const element=()=>({hidden:false,style:{},children:[],setAttribute(){},
+  append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},
+  insertBefore(node){this.children.push(node)}});
+ const ready=element(),container=element(),composer=element();
+ composer.parentElement=container;
+ ready.contains=node=>node===composer;
+ const window={location:{pathname:'/chat'},realityActiveConversationId:()=>conversationId,
+  addEventListener(name,fn){events.set(name,fn)},dispatchEvent(e){shown.push(e)}};
+ const plan={duration_hours:4,all_employees:true,completion_bound:true,execution_authorized:false,
+  installation_authorized:false,production_changed:false};
+ runInNewContext(code,{window,document:{getElementById:id=>
+  id==='privateReady'?ready:id==='realityChatComposer'?composer:null,createElement:element},
+  CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail}},AbortSignal,
+  fetch:async(url,o)=>{
+   calls.push({url,...JSON.parse(o.body)});
+   return {ok:true,json:async()=>({ok:true,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
+    request_id:requestId,source_ref,shift_proposal:plan,new_shift_started:false,
+    action_eligible:false,execution_started:false,execution_authorized:false,
+    installation_authorized:false,production_changed:false})};
+  }});
+ const ids={conversation_id:conversationId,request_id:requestId,source_ref};
+ const detail={...ids,stage:'GOVERNED_SHIFT_PLAN_CANDIDATE',
+  execution_authorized:false,installation_authorized:false};
+ events.get('reality:chat-request-started')({detail:ids});
+ events.get('reality:chat-activity')({detail});
+ assert.equal(calls.length,0);
+ events.get('reality:chat-intake-saved')({detail:ids});
+ events.get('reality:chat-activity')({detail:{...detail,source_ref:'wrong'}});
+ assert.equal(calls.length,0);
+ events.get('reality:chat-activity')({detail});
+ events.get('reality:chat-activity')({detail});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,[{url:'/api/reality/personal-chat-work',
+  action:'INSPECT_VERIFIED_WORK',conversation_id:conversationId,request_id:requestId}]);
+ assert.equal(shown.length,1);
+ assert.equal(shown[0].type,'reality:open-shift-plan');
+ assert.equal(shown[0].detail.duration_hours,4);
+ assert.equal(shown[0].detail.execution_authorized,false);
+});
+
+function mountShiftRace({missingBinding=false,rejectStale=false}={}){
+ const listeners=new Map(),elements=new Map(),reads=[],posts=[],renders=[];
+ const element=tag=>({tag,hidden:false,disabled:false,value:'',style:{},children:[],events:{},
+  setAttribute(){},scrollIntoView(){},insertBefore(node){this.append(node)},
+  append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n)}},
+  replaceChildren(){this.children=[]},
+  contains(node){return node===this||this.children.some(n=>n.contains(node))},
+  addEventListener(name,fn){this.events[name]=fn}});
+ for(const id of ['privateReady','realityChatComposer','realityChatConversation','realityChatShiftHome',
+  'privateTranscript','privatePrompt'])elements.set(id,element('div'));
+ const panel=elements.get('realityChatConversation'),composer=elements.get('realityChatComposer');
+ panel.append(composer);composer.parentElement=panel;elements.get('privateReady').append(panel);
+ class Event{constructor(type,{detail}={}){this.type=type;this.detail=detail}}
+ let activeConversation=conversationId;
+ const window={location:{pathname:'/chat'},realityActiveConversationId:()=>activeConversation,
+  addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn)},
+  dispatchEvent(e){if(e.type==='reality:open-shift-plan'&&e.detail)renders.push(e.detail.duration_hours);
+   for(const fn of listeners.get(e.type)||[])fn(e)}};
+ const response=data=>({ok:true,json:async()=>({ok:true,...data})});
+ const shiftState={status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',production_changed:false,
+  shift_approval_does_not_authorize_installation:true,shifts:[]};
+ const fingerprint='sha256:'+'c'.repeat(64);
+ const draft=hours=>({version:'reality-eight-hour-employee-shift-draft-v1',
+  status:'DRAFT_ONLY_NOT_SCHEDULED_OR_AUTHORIZED',read_only:true,owner_approval_created:false,
+  job_started:false,production_changed:false,installation_authorized:false,
+  expected_fingerprint:fingerprint,shift_duration_hours:hours,shift_duration_minutes:hours*60,
+  slots:Array.from({length:8},(_,i)=>({sequence:i+1})),
+  combined_employee_work_orders:{version:'reality-riley-taylor-combined-work-orders-v1',
+   plan_fingerprint:fingerprint,operating_model:'ONE_OPENAI_MODEL_SWITCHES_EMPLOYEE_ROLE_CONTEXT',
+   execution_started:false,installation_authorized:false,production_changed:false,task_count:1,
+   tasks:[{source_ref:'https://github.com/maloney2323/Reality/issues/812',employees:['Riley','Taylor'],
+    state:'READY_FOR_ONE_OWNER_SHIFT_AUTHORIZATION',title:'Read signed work source',
+    owner_authorization_required:true,production_changed:false,installation_authorized:false}]}});
+ const ctx={window,location:window.location,document:{getElementById:id=>elements.get(id),
+  body:{dataset:{}},createElement:element},CustomEvent:Event,AbortSignal,
+  MutationObserver:class{observe(){}},fetch:(url,o)=>{
+   if(url.endsWith('/personal-chat-work')){
+    const req=JSON.parse(o.body);
+    assert.equal(req.action,'INSPECT_VERIFIED_WORK');
+    return new Promise(resolve=>reads.push({id:req.request_id,answer:(ref,hours)=>resolve(response({
+     request_id:req.request_id,source_ref:ref,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
+     action_eligible:false,execution_started:false,execution_authorized:false,new_shift_started:false,
+     installation_authorized:false,production_changed:false,shift_proposal:{duration_hours:hours,
+      all_employees:false,installation_authorized:false,execution_authorized:false,production_changed:false},
+     ...(!missingBinding?{shift_proposal_binding:{fixture_request_id:req.request_id}}:{})}))}));
+   }
+   if(o.method==='POST'){
+    posts.push(JSON.parse(o.body));
+    if(rejectStale)return Promise.resolve({ok:false,json:async()=>({
+     ok:false,error:'CHAT_SHIFT_PROPOSAL_SUPERSEDED'})});
+    return Promise.resolve(response({status:'SHIFT_DURABLY_AUTHORIZED',shift_id:conversationId,
+     initial_authorization_recorded:true,installation_authorized:false,worker_dispatch_verified:false,production_changed:false}));
+   }
+   if(!url.includes('?hours='))return Promise.resolve(response(shiftState));
+   const hours=Number(url.split('=').at(-1));
+   return new Promise(resolve=>reads.push({hours,answer:()=>resolve(response({...shiftState,requested_shift_draft:draft(hours)}))}));
+  }};
+ // Same order as the page: card listens before the direct-work handoff.
+ for(const name of ['reality-chat-employee-shift-card-v1.js','reality-chat-direct-work-handoff-v1.js'])
+  runInNewContext(readFileSync(new URL('../'+name,import.meta.url),'utf8'),ctx);
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const second='4b298123-3188-44ec-a75c-a51e201a8e5a';
+ const secondarySource='supabase:reality_chat_messages:'+second;
+ function send(id,ref){
+  const detail={conversation_id:conversationId,request_id:id,source_ref:ref};
+  window.dispatchEvent(new Event('reality:chat-request-started',{detail}));
+  window.dispatchEvent(new Event('reality:chat-intake-saved',{detail}));
+  window.dispatchEvent(new Event('reality:chat-activity',{detail:{...detail,stage:'GOVERNED_SHIFT_PLAN_CANDIDATE',
+   execution_authorized:false,installation_authorized:false}}));
+ }
+ const card=elements.get('realityChatShiftHome').children[0];
+ const buttons=card.children.at(-1).children;
+ const submit=buttons[0];
+ return {send,reads,posts,renders,submit,tick,second,secondarySource,
+  info:()=>card.children[1].textContent,
+  openWorkspacePlan(){window.dispatchEvent(new Event('reality:open-shift-plan'))},
+  leave(){activeConversation='another-conversation'}};
+}
+
+test('latest saved shift proposal wins when the earlier inspection arrives last',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.send(t.second,t.secondarySource);
+ assert.equal(t.reads.length,2);
+ t.reads[1].answer(t.secondarySource,6);
+ await t.tick();t.reads[2].answer();await t.tick();
+ assert.equal(t.submit.disabled,false);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ assert.deepEqual(t.renders,[6]);
+ assert.deepEqual(t.posts,[]);
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
+ assert.equal(t.posts[0].requested_hours,6);
+ assert.equal(t.posts[0].action,"AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT");
+ assert.equal(t.posts[0].chat_proposal_binding.fixture_request_id,t.second);
+});
+
+test('new send retires the earlier draft before a delayed read or approval',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ assert.equal(t.reads[1].hours,4);
+ t.send(t.second,t.secondarySource);
+ t.reads[2].answer(t.secondarySource,6);await t.tick();
+ await t.submit.events.click();assert.deepEqual(t.posts,[]);
+ t.reads[1].answer();await t.tick();
+ assert.deepEqual(t.renders,[4,6]);
+ assert.equal(t.reads[3].hours,6);
+ assert.equal(t.submit.hidden,true);
+ t.reads[3].answer();await t.tick();
+ assert.equal(t.submit.hidden,false);
+ t.leave();await t.submit.events.click();assert.deepEqual(t.posts,[]);
+});
+
+test('a correction immediately disables a previously reviewable proposal',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ assert.equal(t.submit.disabled,false);
+ t.send(t.second,t.secondarySource);
+ assert.equal(t.submit.hidden,true);
+ assert.equal(t.submit.disabled,true);
+ await t.submit.events.click();assert.deepEqual(t.posts,[]);
+});
+
+test('the explicit workspace button still opens its own read-only shift planner',async()=>{
+ const t=mountShiftRace();
+ t.openWorkspacePlan();await t.tick();
+ assert.equal(t.reads[0].hours,8);
+ t.reads[0].answer();await t.tick();
+ assert.equal(t.submit.hidden,false);
+ assert.deepEqual(t.posts,[]);
+ await t.submit.events.click();
+ assert.equal(t.posts[0].action,'AUTHORIZE_EXACT_EMPLOYEE_SHIFT');
+ assert.equal(Object.hasOwn(t.posts[0],'chat_proposal_binding'),false);
+});
+
+test('a Chat card without its saved-request attestation cannot fall back to manual approval',async()=>{
+ const t=mountShiftRace({missingBinding:true});
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ assert.equal(t.submit.hidden,true);
+ await t.submit.events.click();
+ assert.deepEqual(t.posts,[]);
+});
+
+test('cross-window supersession reported by the database retires the stale card without retry',async()=>{
+ const t=mountShiftRace({rejectStale:true});
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
+ assert.equal(t.posts[0].action,'AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT');
+ assert.equal(t.submit.hidden,true);
+ assert.match(t.info(),/No approval was recorded/);
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
 });

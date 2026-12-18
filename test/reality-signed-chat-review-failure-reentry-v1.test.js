@@ -104,8 +104,14 @@ test('expired review is reclaimed once on later real worker, with source identit
   "original_job_completed',false",
   "production_changed',false"
  ]) assert.ok(sql.includes(term),term);
- assert.match(worker,/reality_reconcile_expired_signed_chat_target_review_v1/);
- assert.match(worker,/workerRunId:actualWorkerRunId/);
+ const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
+ const fixture=readFileSync(new URL('../test/reality-exact-signed-chat-goal-v1.sql',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(/);
+ assert.doesNotMatch(worker,/reality_reconcile_expired_signed_chat_target_review_v1/);
+ assert.match(exact,/claim_signed_chat_target_review_scoped_v1\(p_run,p_event,p_lease,p_sha\)/);
+ assert.match(fixture,/EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT/);
+ assert.match(fixture,/SAME_CHAT_EVENT_RECLAIMED/);
+ assert.match(fixture,/EXACT_CHAT_REVIEW_RETRY_BUDGET_EXPANDED/);
  assert.match(boundary,/reconcile_expired_signed_chat_target_review_v1/);
  assert.match(boundary,/record_signed_chat_recovery_target_review_failure_v1/);
  assert.doesNotMatch(sql,/INSERT INTO.*(reality_chat_messages|genuine_capability_queue_v1|governed_employee_shifts_v1)/i);

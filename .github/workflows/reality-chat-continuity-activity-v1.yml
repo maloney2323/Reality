@@ -2,6 +2,7 @@ name: Reality Chat live Continuity activity acceptance
 on:
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'src/reality-chat-continuity-activity-v1.js'
       - 'api/reality/personal-chat.js'
@@ -47,7 +48,9 @@ jobs:
           node --check api/reality/personal-chat.js
           node --test test/reality-chat-self-visibility-v1.test.js test/reality-chat-proportional-readonly-v1.test.js
       - name: Test existing objective and publication boundaries
-        run: node --test test/reality-governed-tool-session-v1.test.js test/reality-governed-late-bound-tool-adapter-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js test/reality-live-intelligence-orchestration-v0.1.test.js test/reality-active-path-audit-regression.test.js test/reality-adversarial-negative-external-action-regression.test.js test/reality-continuous-reliability-v0.1.test.js test/reality-unified-semantic-review-v0.1.test.js
+        run: node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js test/reality-semantic-read-plan.test.js test/reality-private-semantic-drift.test.js test/reality-universe-learning-discovery-v1.test.js test/reality-universe-epistemic-review-v1.test.js test/reality-governed-tool-session-v1.test.js test/reality-governed-late-bound-tool-adapter-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js test/reality-live-intelligence-orchestration-v0.1.test.js test/reality-active-path-audit-regression.test.js test/reality-adversarial-negative-external-action-regression.test.js test/reality-continuous-reliability-v0.1.test.js test/reality-unified-semantic-review-v0.1.test.js
+      - name: Test source-only intake and shared semantic review protections
+        run: node --test test/reality-signal-cleaner-v1.0.test.js test/reality-signal-typed-epistemic-intake-v1.1.test.js test/reality-cognition-continuity-handoff-v0.1.test.js test/reality-conversation-provenance-handoff-v0.1.test.js test/reality-provenance-review-contract-v0.1.test.js test/reality-unified-epistemic-pipeline-v0.1.test.js
       - name: Record identical five-failure benchmark before and after
         if: always()
         run: |
@@ -93,3 +96,119 @@ jobs:
           if(errors.length){console.error(errors.join('\n'));process.exitCode=1;}
           else console.log('Frozen protections and supplemental detector-miss probes passed; live acceptance remains separate.');
           NODE
+
+  bounded-real-model-read-qualification:
+    if: github.event.pull_request.number == 502 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/universe-thin-worker-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Limit provider calls to the authorized qualification revision
+        id: scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "7bad0c5437fe3a4b2d217ad5bac0f9ef1449b287" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Pin the separate three-call transfer rehearsal
+        id: transfer_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "0d06dc5e4aea9d663de149a71c479f0acfd7601a" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Record unscored real-model transfer decisions on synthetic evidence
+        if: steps.transfer_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_VERIFIED_TRANSFER_REHEARSAL: '1'
+        run: |
+          node --test --test-name-pattern='scheduled architectural blocker reaches existing investigator' test/reality-shift-continuity-autonomous-v1.test.js
+      - name: Pin the separate verified condition rehearsal
+        id: condition_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "4a07ab7ce58e22e3c564813c64b2ad0c4535649f" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare five isolated decisions with and without verified conditions
+        if: steps.condition_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_CONDITION_TRANSFER_REHEARSAL: '1'
+        run: node test/reality-verified-condition-transfer-rehearsal.mjs
+      - name: Pin the selective transfer development rehearsal
+        id: selective_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "52173cf84e5072ae729b8aebccdcce2f75e4c453" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare full, compact, and selective context against no lesson
+        if: steps.selective_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_SELECTIVE_TRANSFER_REHEARSAL: '1'
+        run: node test/reality-selective-condition-transfer-rehearsal.mjs
+      - name: Pin the separate unscored learning discovery rehearsal
+        id: discovery_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "ae88bc9c9bcf6d9e4e39d7a0443fed4b241a8c57" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Exercise unlabeled synthetic evidence through the governed discovery path
+        if: steps.discovery_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_LEARNING_DISCOVERY_REHEARSAL: '1'
+        run: node test/reality-universe-learning-discovery-rehearsal.mjs
+      - name: Pin the context-only discovery rehearsal
+        id: contextual_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "dd285b9e64f9a36736455a353ef5a407b6b4f482" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare paired discovery contexts without changing focal evidence or instructions
+        if: steps.contextual_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_CONTEXTUAL_DISCOVERY: '1'
+        run: node test/reality-universe-contextual-discovery-rehearsal.mjs
+      - name: Pin the three-way provisional epistemic review rehearsal
+        id: epistemic_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "b79ec9e118f48107d9694f8502b38dd6caa22152" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare raw evidence, contextual discovery and bounded epistemic review
+        if: steps.epistemic_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_EPISTEMIC_REHEARSAL: '1'
+        run: node test/reality-universe-epistemic-rehearsal.mjs
+      - name: Compare unseen wording and evidence states with the real OpenAI model
+        if: steps.scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          node --test --test-name-pattern='provider can choose only supplied provenance identifiers' test/reality-unified-semantic-review-v0.1.test.js
+          REALITY_REAL_PUBLIC_REPLY=1 node --test --test-name-pattern='live OpenAI checks public reply scope' test/reality-chat-public-research-v1.test.js
+          REALITY_REAL_OPERATIONAL_REPLY=1 node --test --test-name-pattern='live OpenAI reviews exact bilingual' test/reality-chat-proportional-readonly-v1.test.js
+          REALITY_REAL_SHIFT_PLAN=1 node --test --test-name-pattern='live OpenAI' test/reality-owner-chat-shift-command-v1.test.js
+          node --test test/reality-chat-work-intent-v1.test.js
+          REALITY_REAL_WORK_ROUTING=1 node --test --test-name-pattern='live OpenAI routes signed paraphrases' test/reality-chat-scoped-engineering-continuation-v1.test.js
+          node scripts/run-reality-source-selection-qualification.mjs
+          node scripts/run-reality-governed-read-qualification.mjs
+      - name: Pin the no-objective discovery rehearsal to its exact draft change
+        id: objective_free_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "86a5bb896a2da50198ebb331fc37594764997ad8" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml' ':(exclude)test/reality-no-objective-live-discovery-rehearsal.mjs' ':(exclude)reality-chat-operational-incident-briefing-v1.js' ':(exclude)test/reality-chat-mobile-usable-v3.test.js'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ask real OpenAI to investigate unlabeled synthetic business observations
+        if: steps.objective_free_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node test/reality-no-objective-live-discovery-rehearsal.mjs

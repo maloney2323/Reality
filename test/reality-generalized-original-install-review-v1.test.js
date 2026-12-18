@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -181,6 +182,39 @@ test('generalized original preapproval database forbids authenticated clients an
  assert.match(sql,/current_user<>'service_role'/);
  assert.doesNotMatch(sql,/GRANT EXECUTE[^;]*authenticated/i);
  assert.doesNotMatch(sql,/DELETE FROM reality_internal|DROP TABLE/i);
- assert.match(worker,/stageGeneralizedVerifiedOriginalInstallReview/);
- assert.match(worker,/generalized_original_install_review:generalizedInstallReview/);
+ assert.match(worker,/PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW/);
+ assert.match(worker,/outcome\.durable_preapproval_receipt_reobserved/);
+ assert.doesNotMatch(worker,/await stageGeneralizedVerifiedOriginalInstallReview\(/);
+});
+
+test('canonical preapproval uses the signed original only and does not extend installation authority',async()=>{
+ const a=rig(),event='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',run='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',lease='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ const cfg={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'};
+ const calls=[];let foreign=false;
+ const safe={execution_authorized:false,original_job_completed:false,installation_authorized:false,production_changed:false};
+ const opts={db,env:cfg,runId:run,leaseId:lease,delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:head},
+  claim:{...safe,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,worker_run_id:run,shift_id:shift},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_sha:head,release_activated:false},
+  fetchImpl:a.fetchImpl,call:async(_db,method,args)=>{
+   calls.push(method);assert.equal(args.p_event,event);assert.equal(args.p_run,run);
+   assert.equal(args.p_lease,lease);assert.equal(args.p_sha,head);
+   if(method==='reality_read_exact_generalized_install_review_v1')return {...claim,wake_event_id:foreign?lease:event,
+    lease_id:lease,worker_run_id:run,release_sha:head,execution_authorized:false};
+   assert.equal(method,'reality_stage_exact_generalized_install_review_v1');
+   const stored=await a.callRpc(db,'reality_stage_generalized_original_install_review_v1',args);
+   return {...stored,wake_event_id:event,durable_preapproval_receipt_reobserved:true};
+  }};
+ const absent=await stageGeneralizedVerifiedOriginalInstallReview({db,env:cfg,fetchImpl:a.fetchImpl,callRpc:a.callRpc});
+ assert.equal(absent.status,'EXACT_GENERALIZED_REVIEW_WAKE_REQUIRED');assert.deepEqual(a.requests,[]);
+ foreign=true;
+ const wrong=await Universe.runClaimedSignedChatGoal(opts);
+ assert.equal(wrong.status,'EXACT_GENERALIZED_REVIEW_READBACK_MISMATCH');assert.deepEqual(a.requests,[]);
+ assert.deepEqual(calls.splice(0),['reality_read_exact_generalized_install_review_v1']);
+ foreign=false;
+ const actual=await Universe.runClaimedSignedChatGoal(opts);
+ assert.equal(actual.status,'GENERALIZED_VERIFIED_ORIGINAL_INSTALL_REVIEW_STAGED');
+ assert.equal(actual.original_work_id,work);assert.equal(actual.durable_preapproval_receipt_reobserved,true);
+ assert.equal(actual.installation_authorized,false);assert.equal(actual.original_job_completed,false);
+ assert.deepEqual(calls,['reality_read_exact_generalized_install_review_v1','reality_stage_exact_generalized_install_review_v1']);
 });

@@ -695,7 +695,7 @@ async function exactParentDeliveryRequest(payload:any,key:string){
  }catch{
   result={status:'FINAL_LOOP_PARENT_BROKER_AUTHORITY_OR_PROVIDER_UNVERIFIED_NO_REPLAY',original_job_completed:false,production_changed:false,automatic_provider_replay_authorized:false};
  }
- return new Response(JSON.stringify({...result,...scope,automatic_provider_replay_authorized:false,production_changed:false}),{
+ return new Response(JSON.stringify({...result,...scope,installation_authorized:false,automatic_provider_replay_authorized:false,production_changed:false}),{
   status:200,headers:{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}});
 }
 

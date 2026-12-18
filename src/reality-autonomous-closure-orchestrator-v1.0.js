@@ -25,19 +25,32 @@ export async function runAutonomousClosurePass({
 
   // Work discovery is now a first-class input to autonomous closure.
   // It may identify recurring/revenue-bearing work, but never grants authority.
-  const workDiscovery = discoverAutonomousWork({
-    observations: cognition?.observations || [],
-    existingWork,
+  const workDiscovery = Object.freeze(discoverAutonomousWork({
+    observations: cognition.state.work_discovery_observations,
+    conditionalConsequences: cognition.state.work_discovery_consequences,
+    existingWork:Array.isArray(existingWork)?existingWork.filter(item=>item&&
+      (!item.continuity_root_id||item.continuity_root_id===cognition.state.continuity_root_id)&&
+      (!item.worldline_id||item.worldline_id===cognition.state.worldline_id)):[],
     minimumRecurrences,
     minRevenue,
-  });
+  }).map(candidate=>Object.freeze({
+    ...candidate,
+    state:candidate.state==='QUALIFIED'?'PROPOSED':candidate.state,
+    continuity_root_id:cognition.state.continuity_root_id,
+    worldline_id:cognition.state.worldline_id,
+    independent_qualification_verified:false,
+    authorization_required:true,
+    execution_authorized:false,
+    original_work_created:false,
+  })));
 
+  const work_discovery_evidence_resolution = cognition.state.work_discovery_evidence_resolution;
   const consequence = capabilityGap || cognition.consequences.find((item) => item?.gap === 'MISSING_CAPABILITY');
 
-  if (!consequence) return Object.freeze({ state: 'NO_CAPABILITY_GAP', cognition, work_discovery: workDiscovery, resumed_work_item_id: null });
+  if (!consequence) return Object.freeze({ state: 'NO_CAPABILITY_GAP', cognition, work_discovery: workDiscovery, work_discovery_evidence_resolution, resumed_work_item_id: null });
 
   const gap = detectCapabilityGap({ consequence, workItem, capabilities });
-  if (!gap) return Object.freeze({ state: 'CAPABILITY_ALREADY_REGISTERED', cognition, resumed_work_item_id: workItem?.id || null });
+  if (!gap) return Object.freeze({ state: 'CAPABILITY_ALREADY_REGISTERED', cognition, work_discovery: workDiscovery, work_discovery_evidence_resolution, resumed_work_item_id: workItem?.id || null });
 
   const capabilityGapProjection = createCapabilityGapProjection({
     sourceDiscoveryId: gap.gap_id,
@@ -66,7 +79,7 @@ export async function runAutonomousClosurePass({
     primaryWorldlineId: cognition.state.worldline_id,
   });
   const partial = {
-    cognition, work_discovery: workDiscovery, gap: confirmedGap,
+    cognition, work_discovery: workDiscovery, work_discovery_evidence_resolution, gap: confirmedGap,
     capability_gap_projection: capabilityGapProjection,
     original_work_item_id: workItem.id,
     original_work_executed: false, job_completed: false,

@@ -238,6 +238,23 @@ BEGIN
  'review_event_id',p_event_id,'universe_event_id',event,'continuity_root_id',root,'prior_head_sha256',g->>'continuity_head_sha256',
  'prior_revision',(g->>'revision')::bigint,'verified_effect_count',1,'acceptance_kind','EXACT_REGISTERED_DRAFT_COMMIT',
  'execution_authorized',false,'production_changed',false,'recorded_at',stamp);
+ -- Report the frozen expectation only if it predated these observations.
+ -- Legacy reservations can settle, but cannot gain retroactive expectations.
+ IF b.provider_reservation_binding->'ppf_effect_expectation'=pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+    'not_a_model_forecast',true)
+ AND b.reserved_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(proof->'signed_provider_observations') x
+  WHERE NOT coalesce((x#>>'{envelope,receipt,observed_at}')::timestamptz>b.reserved_at,false))
+ THEN
+  body:=body||pg_catalog.jsonb_build_object('ppf_effect_comparison',pg_catalog.jsonb_build_object(
+   'status','FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION',
+   'expectation_ref',sc->>'reservation_receipt_sha256','decision_evidence_ref',r.provider_decision_evidence_sha256,
+   'expected_state','COMMITTED','observed_state','COMMITTED','expected_effect_count',1,'observed_effect_count',1,
+   'not_a_model_forecast',true,'causal_influence_verified',false,'execution_authorized',false));
+ END IF;
  digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body::text,'UTF8')),'hex');
  payload:=pg_catalog.jsonb_build_object('schema','reality-provider-neutral-original-outcome-v1','owner_id',r.owner_id,'shift_id',r.shift_id,
  'original_work_id',r.original_work_id,'source_ref',r.source_ref,'settlement_receipt_id',receipt,'settlement_sha256',digest,

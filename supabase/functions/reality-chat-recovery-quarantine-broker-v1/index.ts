@@ -12,7 +12,10 @@ const BRANCH=/^(?:repair|reality)\/[A-Za-z0-9/_-]{10,160}$/;
 const allowed=new Set([
  'reality_read_next_signed_chat_recovery_publish_v1',
  'reality_fence_signed_chat_recovery_publish_v1',
- 'reality_record_signed_chat_recovery_quarantine_v1'
+ 'reality_record_signed_chat_recovery_quarantine_v1',
+ 'reality_read_exact_signed_chat_quarantine_v1',
+ 'reality_fence_exact_signed_chat_quarantine_v1',
+ 'reality_record_exact_signed_chat_quarantine_v1'
 ]);
 const safe=(status,more={},statusCode=200)=>new Response(JSON.stringify({
  status,source_installed:false,feature_acceptance_verified:false,
@@ -217,7 +220,7 @@ async function existing(s,token,base,expected){
  return {commit,sourceCommit,pr:candidates[0].number,
   blob:await gitBlob(artifactBytes),sourceBlob:expected.blob};
 }
-async function stage(s,db,key,token,base){
+async function stage(s,db,key,token,base,exact=null){
  const {branch,artifact}=loc(s);
  const prepared=await prepare(s,token,base);
  if(!prepared)return safe('RECOVERY_BASE_SOURCE_OR_PREVIEW_DRIFT');
@@ -252,13 +255,13 @@ async function stage(s,db,key,token,base){
     write_replay_authorized:false
    });
   }
-  return record(s,db,key,read);
+  return record(s,db,key,read,exact);
  }
  const before=await gh(token,'/git/ref/heads/'+branch);
  if(before.status!==404)
   return safe('RECOVERY_PREVIOUS_BRANCH_UNVERIFIED_NO_REPLAY');
- const fence=await rpc(db,key,'reality_fence_signed_chat_recovery_publish_v1',{
-  p_trigger_id:s.trigger_id,p_candidate_sha256:s.candidate.candidate_sha256
+ const fence=await rpc(db,key,exact?'reality_fence_exact_signed_chat_quarantine_v1':'reality_fence_signed_chat_recovery_publish_v1',{
+  ...(exact??{}),p_trigger_id:s.trigger_id,p_candidate_sha256:s.candidate.candidate_sha256
  });
  if(fence.status!=='SIGNED_CHAT_RECOVERY_QUARANTINE_EFFECT_FENCED'||
     fence.original_work_id!==s.original_work_id||
@@ -306,11 +309,11 @@ async function stage(s,db,key,token,base){
  if(!checked||checked.pr!==open.data.number||
     checked.commit!==written.data.commit.sha)
   return safe('RECOVERY_QUARANTINE_PROVIDER_READBACK_UNVERIFIED_NO_REPLAY');
- return record(s,db,key,checked);
+ return record(s,db,key,checked,exact);
 }
-async function record(s,db,key,v){
- const r=await rpc(db,key,'reality_record_signed_chat_recovery_quarantine_v1',{
-  p_trigger_id:s.trigger_id,p_candidate_sha256:s.candidate.candidate_sha256,
+async function record(s,db,key,v,exact=null){
+ const r=await rpc(db,key,exact?'reality_record_exact_signed_chat_quarantine_v1':'reality_record_signed_chat_recovery_quarantine_v1',{
+  ...(exact??{}),p_trigger_id:s.trigger_id,p_candidate_sha256:s.candidate.candidate_sha256,
   p_commit_sha:v.commit,p_source_commit_sha:v.sourceCommit,
   p_branch:loc(s).branch,p_pr_number:v.pr,
   p_artifact_blob_sha:v.blob,p_source_blob_sha:v.sourceBlob
@@ -323,7 +326,10 @@ async function record(s,db,key,v){
   r.original_job_completed!==false||r.installation_authorized!==false||
   r.production_changed!==false||r.source_installed!==false)
   error('DURABLE_QUARANTINE_RECEIPT_UNVERIFIED');
+ if(exact&&(r.wake_event_id!==exact.p_event||r.durable_quarantine_receipt_reobserved!==true))
+  error('EXACT_QUARANTINE_RECEIPT_UNVERIFIED');
  return safe(r.status,{
+  ...(exact?{wake_event_id:exact.p_event,durable_quarantine_receipt_reobserved:true}:{}),
   original_work_id:s.original_work_id,trigger_id:s.trigger_id,
   quarantine_receipt_sha256:r.receipt_sha256,
   artifact_commit_sha:v.commit,pr_url:r.pr_url,
@@ -336,8 +342,11 @@ Deno.serve(async request=>{
    request.headers.get('content-type')!=='application/json')
    return safe('SIGNED_RECOVERY_POST_ONLY',{},405);
   let b;try{b=await request.json()}catch{return safe('RECOVERY_REQUEST_INVALID',{},400)}
-  if(!b||Object.keys(b).sort().join(',')!=='action,base_branch,base_sha'||
-    b.action!=='stage_signed_chat_recovery_quarantine'||
+  const scoped=b?.action==='stage_exact_signed_chat_recovery_quarantine';
+  const fields=scoped?'action,base_branch,base_sha,event_id,lease_id,worker_run_id':'action,base_branch,base_sha';
+  if(!b||Object.keys(b).sort().join(',')!==fields||
+    (!scoped&&b.action!=='stage_signed_chat_recovery_quarantine')||
+    (scoped&&(!UUID.test(b.event_id||'')||!UUID.test(b.worker_run_id||'')||!UUID.test(b.lease_id||'')))||
     !BRANCH.test(b.base_branch||'')||!SHA.test(b.base_sha||'')||
     b.base_branch.includes('..')||b.base_branch.includes('//')||
     b.base_branch.startsWith('reality/chat-recovery/')||
@@ -354,8 +363,9 @@ Deno.serve(async request=>{
     !parsed.hostname.endsWith('.supabase.co')||
     parsed.pathname!=='/'||parsed.search||parsed.hash)
    return safe('SIGNED_RECOVERY_PROJECT_BOUNDARY_REQUIRED',{},403);
+  const exact=scoped?{p_event:b.event_id,p_run:b.worker_run_id,p_lease:b.lease_id,p_sha:b.base_sha,p_base:b.base_branch}:null;
   const q=await rpc(parsed.origin,secret,
-    'reality_read_next_signed_chat_recovery_publish_v1');
+    scoped?'reality_read_exact_signed_chat_quarantine_v1':'reality_read_next_signed_chat_recovery_publish_v1',exact??{});
   if(q.status==='NO_SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE')
    return safe(q.status);
   if(!valid(q)||(q.phase!=='SIGNED_CHAT_RECOVERY_PUBLISH_FENCED'&&q.release_sha!==b.base_sha))
@@ -363,7 +373,7 @@ Deno.serve(async request=>{
   const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
   if(token.length<24)
    return safe('SIGNED_RECOVERY_GITHUB_PROVIDER_PERMISSION_MISSING');
-  return await stage(q,parsed.origin,secret,token,b.base_branch);
+  return await stage(q,parsed.origin,secret,token,b.base_branch,exact);
  }catch(e){
   const msg=String(e instanceof Error?e.message:'');
   return safe(/^SIGNED_CHAT_RECOVERY_QUARANTINE_[A-Z0-9_]{4,110}$/.test(msg)?

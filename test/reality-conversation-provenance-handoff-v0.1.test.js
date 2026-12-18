@@ -16,7 +16,7 @@ function scope(history,msg=now){
   latestMessage:msg,verifiedConversationTurns:history,
  });
 }
-test('original missed payer report keeps typed hearsay, source provenance, and NOT verified fact',()=>{
+test('original missed payer report keeps unassessed source provenance, and NOT verified fact',()=>{
  const hist=[
   src('user',observation,9),
   src('assistant','That is a report from the contact, not direct payer evidence.',9.5),
@@ -29,14 +29,15 @@ test('original missed payer report keeps typed hearsay, source provenance, and N
  const payer=reports.find(c=>/payer acknowledged receiving/i.test(c.exact_user_text));
  assert.ok(payer,JSON.stringify(reports));
  assert.equal(payer.source_ref,'authenticated:turn-9');
- assert.equal(payer.epistemic_status,'USER_REPORTED_OR_UNCERTAIN_NOT_PROVIDER_ATTESTED');
- assert.ok(payer.epistemic_modalities.includes('HEARSAY'));
+ assert.equal(payer.epistemic_status,'USER_SOURCE_PASSAGE_NOT_PROVIDER_ATTESTED');
+ assert.deepEqual(payer.epistemic_modalities,[]);
+ assert.equal(payer.kind,'PENDING_SEMANTIC_REVIEW');
  assert.equal(payer.external_claim_verified,false);
  assert.equal(reports.some(c=>/direct payer evidence/i.test(c.exact_user_text)),false);
 });
 test('clean direct user instruction is not incorrectly treated as hearsay',()=>{
  const handoff=scope([src('user','Please draft a meeting agenda.',1)]);
- assert.equal(handoff.conversation_evidence.candidates.length,0);
+ assert.ok(handoff.conversation_evidence.candidates.every(c=>c.kind==='PENDING_SEMANTIC_REVIEW'&&c.epistemic_modalities.length===0));
  assert.equal(handoff.conversation_evidence.external_truth_established,false);
 });
 test('unrelated vendor hearsay is preserved in fresh case without payer or domain-specific rules',()=>{
@@ -80,7 +81,8 @@ test('actual cognition model gateway receives provenance projection from authent
  const history=[src('user',observation,9),src('assistant','This is unverified.',9.5)];
  let input;
  const fetchImpl=async(_url,opts)=>{
-  input=JSON.parse(opts.body);
+  const req=JSON.parse(opts.body);
+  if(!req.text?.format)input=req;
   return new Response(JSON.stringify({
    id:'fixture:cognition',status:'completed',output_text:'The EDI contact reported receipt, but no payer receipt is verified.',
   }),{status:200});
@@ -91,6 +93,7 @@ test('actual cognition model gateway receives provenance projection from authent
  });
  const context=JSON.parse(input.input[1].content[0].text).system_context;
  assert.ok(context.conversation_continuity.conversation_evidence.candidates.some(x=>
-  x.source_ref==='authenticated:turn-9'&&x.epistemic_modalities.includes('HEARSAY')));
+  x.source_ref==='authenticated:turn-9'&&x.kind==='PENDING_SEMANTIC_REVIEW'));
  assert.equal(result.execution.status,'NOT_EXECUTED');
 });
+

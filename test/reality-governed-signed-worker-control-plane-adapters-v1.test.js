@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters as create,releaseFailureReceipt,requestReleaseProviderJson,verifiedVercelDeploymentReadiness,decideProviderRecoveryContinuation}
@@ -283,6 +284,86 @@ test('read-only direction inspection works before target release or switch permi
  const drift=await observed.readDirection({ownerId:owner,shiftId:shift});
  assert.equal(drift.status,'GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED');
  assert.equal(drift.release_activated,false);
+ // Exercise the real controller transport after qualification by the shared
+ // Continuity guard. An exact verified private verdict remains evidence only.
+ const recover='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY';
+ const recoveryGuard={...guard,obligations:guard.obligations.map(o=>({...o,next_qualified_action:recover}))};
+ const bound={owner_id:owner,shift_id:shift,original_work_id:job.original_work_id,source_ref:job.source_ref,
+  source_proof_sha256:job.source_proof_sha256,continuity_root_id:shift,
+  continuity_head_sha256:proof.continuity_head_sha256,continuity_revision:3,plan_fingerprint:raw.plan_fingerprint};
+ const editableSource={commit_sha:sha,path:'src/reality-runtime.js',blob_sha:'d'.repeat(40),
+  frozen_test_source_sha256:hash('b')};
+ const privateArtifact='sha256:'+createHash('sha256').update(JSON.stringify(['exact-prepared-ci-input-v1',
+  editableSource.commit_sha,editableSource.path,editableSource.blob_sha,editableSource.frozen_test_source_sha256])).digest('hex');
+ const failure={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',
+  result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:privateArtifact,maintenance_id:owner,
+  editable_source:editableSource,
+  tested_commit_sha:sha,evidence_sha256:hash('e'),read_only:true,execution_authorized:false,
+  provider_receipt:{approval_request_id:owner,dispatch_claim_id:shift,preparation_receipt_sha256:hash('a'),
+   frozen_test_source_sha256:hash('b'),runner_session_id:'sbx_fixture01',provider_command_id:'cmd_fixture01',
+   assertion_receipt_sha256:hash('e')},
+  ...Object.fromEntries(['owner_id','shift_id','original_work_id','source_ref','source_proof_sha256'].map(k=>[k,bound[k]]))};
+ const seen={...bound,status:'EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',read_only:true,
+  execution_authorized:false,release_activated:false,production_changed:false,
+  failed_recovery_evidence_sha256:failure.evidence_sha256,failure_evidence:failure};
+ for(const [evidence,status] of [
+  [seen,'GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'],
+  [{...seen,private_recovery_failure_v1:true,maintenance_id:owner,refinement_scope_sha256:hash('c')},
+   'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED'],
+  [{...seen,private_recovery_failure_v1:true,maintenance_id:shift,refinement_scope_sha256:hash('c')},
+   'GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'],
+  [null,'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,continuity_revision:4},'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,original_work_id:'work:'+'2'.repeat(32)}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,provider_receipt:{...failure.provider_receipt,assertion_receipt_sha256:hash('d')}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,editable_source:{...editableSource,blob_sha:'c'.repeat(40)}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,editable_source:{...editableSource,commit_sha:oldSha}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,result:'UNKNOWN'}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,status:'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',failure_evidence:{...failure,provider:'GITHUB_ACTIONS'}},
+   'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,status:'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',failure_evidence:{...failure,
+   provider:'GITHUB_ACTIONS',tested_subject_kind:'PROPOSED_SOURCE_BYTES',
+   provider_receipt:{run_id:12001,run_url:'https://github.com/maloney2323/Reality/actions/runs/12001'}}},
+   'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED']
+ ]){
+  const reads=[];
+  const inspection=create({env:{...scope,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:recover},db,
+   inspectionOnly:true,fetchImpl:async(address,options)=>{
+    const route=String(address);
+    if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>raw};
+    if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
+    if(route.endsWith('/reality_read_final_loop_shared_continuity_guard_v1'))return {ok:true,json:async()=>recoveryGuard};
+    if(route.endsWith('/reality_read_exact_recovery_release_evidence_v2')){
+     reads.push(JSON.parse(options.body));
+     return {ok:true,status:200,json:async()=>evidence};
+    }
+    return f.fetchImpl(address,options);
+   }});
+  const result=await inspection.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(result.status,status);
+  assert.equal(result.release_activated,false);
+  assert.equal(result.owner_approval_granted,false);
+  assert.equal(result.provider_assignment_attempted,false);
+  assert.deepEqual(reads,[{p_owner:owner,p_shift:shift,p_work:job.original_work_id,p_source:job.source_ref,
+   p_source_proof:job.source_proof_sha256,p_root:shift,p_head:proof.continuity_head_sha256,
+   p_revision:3,p_plan_fingerprint:raw.plan_fingerprint}]);
+  if(status==='GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'){
+   assert.equal(result.execution_authorized,false);
+   assert.equal(result.exact_private_failure_evidence.evidence_sha256,failure.evidence_sha256);
+   assert.deepEqual(result.exact_private_failure_evidence.editable_source,editableSource);
+  }else assert.equal(result.exact_private_failure_evidence,undefined);
+  if(evidence?.private_recovery_failure_v1===true&&status==='GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED'){
+   assert.equal(result.private_recovery_failure_v1,true);
+   assert.equal(result.maintenance_id,owner);
+   assert.equal(result.refinement_scope_sha256,hash('c'));
+   assert.equal(result.failed_recovery_evidence_sha256,failure.evidence_sha256);
+  }
+ }
  // Diagnostic work is permitted to investigate missing execution evidence.
  // A transient read failure is rechecked once; no full guard fallback,
  // mutation, or suppression of the exact provider failure is allowed.
@@ -299,8 +380,8 @@ test('read-only direction inspection works before target release or switch permi
  const saved={...diagnostic,status:'CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED',
   builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
   builder_failure_incident_id:owner,builder_failure_receipt_sha256:hash('c'),builder_failure_authority_sha256:hash('d')};
- for(const sample of ['saved','none','old_database','denied','stale']){
-  let previousPathReads=0;
+ for(const sample of ['saved','none','old_database','denied','stale','pinned','ambiguous']){
+  let previousPathReads=0,freshReads=0;
   const candidate=create({env:{...diagnosticScope,VERCEL_ENV:'preview',
    REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
    REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER'},db,inspectionOnly:true,fetchImpl:async(address,options)=>{
@@ -309,7 +390,22 @@ test('read-only direction inspection works before target release or switch permi
    if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
    if(route.endsWith('/reality_read_current_saved_builder_triage_release_evidence_v1')){
     if(sample==='old_database'||sample==='denied')return {ok:false,status:sample==='denied'?403:404};
-    return {ok:true,json:async()=>sample==='none'?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
+    return {ok:true,json:async()=>['none','pinned','ambiguous'].includes(sample)?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
+   }
+   if(route.endsWith('/reality_read_current_pinned_builder_triage_review_v1')){
+    assert.deepEqual(JSON.parse(options.body),{p_shift_id:shift});
+    if(sample==='old_database')return {ok:false,status:404};
+    if(sample==='pinned')return {ok:true,json:async()=>({...diagnostic,pinned_builder_triage_event_id:owner,
+     pinned_builder_investigation_receipt_sha256:diagnostic.diagnostic_evidence_sha256})};
+    return {ok:true,json:async()=>({status:sample==='ambiguous'?'AMBIGUOUS_PINNED_TRIAGE_REVIEW':'NO_CURRENT_PINNED_TRIAGE_REVIEW',
+     owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false})};
+   }
+   if(route.endsWith('/reality_read_fresh_recovery_release_direction_v1')){
+    freshReads++;
+    assert.deepEqual(JSON.parse(options.body),{p_owner_id:owner,p_shift_id:shift,p_original_work_id:job.original_work_id,
+     p_source_ref:job.source_ref,p_root:shift,p_head:proof.continuity_head_sha256,p_revision:3});
+    return {ok:true,json:async()=>({status:'NO_EXACT_FRESH_RECOVERY_DIRECTION',read_only:true,
+     preparation_authorized:false,execution_authorized:false,installation_authorized:false,replay_authorized:false})};
    }
    if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
     previousPathReads++;return {ok:true,json:async()=>diagnostic};
@@ -322,6 +418,16 @@ test('read-only direction inspection works before target release or switch permi
    assert.equal(observed.builder_failure_triage_v1,true);
    assert.equal(observed.builder_failure_receipt_sha256,saved.builder_failure_receipt_sha256);
    assert.equal(previousPathReads,0);
+   assert.equal(freshReads,1);
+   assert.equal(observed.fresh_recovery_direction,undefined);
+  }else if(sample==='pinned'){
+   assert.equal(observed.pinned_builder_triage_event_id,owner);
+   assert.equal(observed.pinned_builder_investigation_receipt_sha256,diagnostic.diagnostic_evidence_sha256);
+   assert.equal(observed.builder_failure_triage_v1,undefined);
+   assert.equal(previousPathReads,0);
+  }else if(sample==='ambiguous'){
+   assert.equal(observed.status,'GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_SCOPE_UNVERIFIED');
+   assert.equal(previousPathReads,0);
   }else if(sample==='stale'||sample==='denied'){
    assert.equal(observed.status,sample==='stale'?'GOVERNED_RELEASE_SAVED_FAILURE_SCOPE_UNVERIFIED':'GOVERNED_RELEASE_SAVED_FAILURE_READ_UNAVAILABLE');
    assert.equal(previousPathReads,0);
@@ -330,6 +436,82 @@ test('read-only direction inspection works before target release or switch permi
    assert.equal(observed.builder_failure_triage_v1,undefined);
    assert.equal(previousPathReads,1);
   }
+ }
+ const sourceJob={...job,original_kind:'REAL_PR_REVIEW_ORIGINAL',source_ref:'https://github.com/maloney2323/Reality/pull/301'};
+ // Only two matching failures from the exact read can reach the Ledger.
+ for(const mode of ['confirmed','inspection','mismatch','recovered']){
+  let reads=0;
+  const verifier=create({env:{...diagnosticScope,...env},db,inspectionOnly:mode==='inspection',fetchImpl:async(address,options)=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return Response.json({...raw,jobs:[sourceJob]});
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return Response.json({...proof,jobs:[sourceJob]});
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    reads++;
+    if(reads===2&&mode==='recovered')return Response.json({...diagnostic,source_ref:sourceJob.source_ref});
+    if(reads===2&&mode==='mismatch')throw new DOMException('deadline','TimeoutError');
+    throw new TypeError('unavailable');
+   }
+   return f.fetchImpl(address,options);
+  }});
+  let failure=null;
+  try{await verifier.readDirection({ownerId:owner,shiftId:shift})}catch(error){failure=error}
+  assert.equal(reads,2,mode);
+  assert.equal(!!failure,mode!=='recovered',mode);
+  assert.equal(verifier.confirmedDiagnosticReadFailure(failure),mode==='confirmed'?'UNAVAILABLE':null,mode);
+  assert.equal(verifier.confirmedDiagnosticReadFailure(new Error('unrelated')),null);
+ }
+ const typedSource={...diagnostic,status:'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+  source_ref:sourceJob.source_ref,target_source_proof_sha256:sourceJob.source_proof_sha256,
+  target_current_source_head_sha:'c'.repeat(40),historical_review_receipt_sha256:hash('5'),
+  next_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',historical_source_verified:true,
+  current_execution_target_qualified:false,investigation_authorized:false};
+ for(const bad of [null,{continuity_revision:4},{historical_review_receipt_sha256:null},{target_source_proof_sha256:hash('0')},
+  {investigation_authorized:true},{replay_authorized:true},{current_execution_target_qualified:true}]){
+  const routes=[];
+  const verifier=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{
+   const route=String(address);routes.push(route);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>({...raw,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>({...proof,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))return {ok:true,json:async()=>({...typedSource,...bad})};
+   if(/rpc\/reality_(prepare|claim|record|authenticate)/.test(route))
+    throw Error('SOURCE_CHECK_MAY_NOT_FALL_THROUGH_TO_DIAGNOSIS_OR_PREPARE');
+   return f.fetchImpl(address,options);
+  }});
+  const observed=await verifier.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.status,bad?'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED':
+   'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED');
+  if(!bad){
+   assert.equal(observed.historical_review_receipt_sha256,typedSource.historical_review_receipt_sha256);
+   assert.equal(observed.current_source_verification_only_v1,true);
+   assert.equal(observed.diagnostic_test_preparation_v1,undefined);
+  }
+  assert.equal(observed.release_activated,false);
+  assert.ok(!routes.some(x=>/rpc\/reality_(prepare|claim|record|authenticate)/.test(x)));
+ }
+ const receipt={...typedSource,status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+  event_id:owner,worker_run_id:shift,worker_lease_id:owner,receipt_sha256:hash('6'),provider_proof_sha256:hash('7'),
+  canonical_source_receipt_recorded:true,observed_source_head_sha:typedSource.target_current_source_head_sha,
+  source_head_matches_qualified_target:true};
+ for(const [delta,expected] of [
+  [{},'GOVERNED_RELEASE_CURRENT_SOURCE_VERIFIED_CORRECTIVE_QUALIFICATION_REQUIRED'],
+  [{observed_source_head_sha:'d'.repeat(40),source_head_matches_qualified_target:false},
+   'GOVERNED_RELEASE_CURRENT_SOURCE_DRIFT_REQUALIFICATION_REQUIRED'],
+  [{continuity_revision:4},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED'],
+  [{execution_authorized:true},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED'],
+  [{historical_review_receipt_sha256:hash('9')},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED']
+ ]){
+  const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async address=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>({...raw,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>({...proof,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))
+    return {ok:true,json:async()=>({...typedSource,verified_current_source_return:{...receipt,...delta}})};
+   throw Error('RETURN_MUST_NOT_FALL_THROUGH_TO_PREPARATION_OR_DIAGNOSIS');
+  }});
+  const observed=await adapter.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.status,expected);
+  assert.equal(observed.release_activated,false);
+  assert.equal(observed.execution_authorized,false);
  }
  for(const mode of ['transient','persistent','denied','mismatch']){
   let diagnosticReads=0;const routes=[];
@@ -422,6 +604,15 @@ test('provider effect failure never authorizes replay and raw errors are not exp
  await assert.rejects(()=>requestReleaseProviderJson(async()=>{const e=new Error('SECRET');e.name='TimeoutError';throw e},
   'https://example.invalid',{method:'GET'},'SUPABASE_BRANCH_READ'),error=>{
    assert.equal(releaseFailureReceipt(error).classification,'TIMEOUT');return true;
+  });
+ const effect='reality_record_exact_target_reviewer_alias_v1';
+ await assert.rejects(()=>requestReleaseProviderJson(async()=>{throw Error('timeout')},
+  'https://example.invalid',{method:'POST'},effect),error=>{
+   const receipt=releaseFailureReceipt(error);
+   assert.equal(receipt.operation,effect);
+   assert.equal(receipt.effect_reconciliation_required,true);
+   assert.equal(receipt.automatic_replay_permitted,false);
+   return true;
   });
 });
 
@@ -591,4 +782,69 @@ test('authenticated failed diagnostic retry enters only the exact preparation tr
   assert.equal(await bad.adapter.authenticateBenchmarkTransport(message),null);
   assert.equal(bad.calls.length,1);
  }
+});
+
+test('exact frozen-test approval is read by request and cannot borrow a same-release approval',async()=>{
+ const cap='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const maintenance='33333333-3333-4333-8333-333333333333',requestId='44444444-4444-4444-8444-444444444444';
+ const h=x=>'sha256:'+x.repeat(64);
+ const scope={capability_key:cap,owner_id:owner,shift_id:shift,maintenance_id:maintenance,original_work_id:'work:'+'f'.repeat(32),
+  preparation_receipt_sha256:h('a'),source_ref:'https://github.com/maloney2323/Reality/pull/7',
+  frozen_test_source_sha256:h('b'),source_head_sha:sha,target_source_path:'src/fixture.js',target_source_blob_sha:oldSha,
+  approved_runnable_commit_sha:sha,approved_runnable_artifact_sha256:h('d'),independent_isolation_proof_sha256:h('e')};
+ const reply={...scope,status:'EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
+  approval_request_id:requestId,approval_receipt_sha256:h('c'),independent_admission_verified:true,
+  dispatch_claim_required:true,ci_provider_dispatch_authorized:false,external_publication_authorized:false,
+  original_job_completed:false,installation_authorized:false,production_changed:false};
+ let result=reply,seen=0;
+ const adapter=create({env:{...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift},db,
+  fetchImpl:async(url,opt)=>{
+   seen++;assert.match(url,/reality_read_exact_prepared_maintenance_ci_admission_v1$/);
+   assert.deepEqual(JSON.parse(opt.body),{p_shift_id:shift,p_maintenance_id:maintenance,
+    p_original_work_id:scope.original_work_id,p_preparation_receipt_sha256:scope.preparation_receipt_sha256,
+    p_request_id:requestId});
+   return Response.json(result);
+  }});
+ assert.equal(adapter.ready,true);
+ const observed=await adapter.readExactPreparedCiApproval({requestId,scope});
+ assert.equal(observed.approval_request_id,requestId);
+ assert.equal(observed.ci_provider_dispatch_authorized,false);
+ result=null;assert.equal(await adapter.readExactPreparedCiApproval({requestId,scope}),null);
+ result={...reply,original_work_id:'work:'+'e'.repeat(32)};
+ await assert.rejects(adapter.readExactPreparedCiApproval({requestId,scope}),/EXACT_TEST_APPROVAL_READBACK_UNVERIFIED/);
+ result={...reply,approval_request_id:maintenance};
+ await assert.rejects(adapter.readExactPreparedCiApproval({requestId,scope}),/EXACT_TEST_APPROVAL_READBACK_UNVERIFIED/);
+ await assert.rejects(adapter.readApprovedRelease({owner_id:owner,shift_id:shift,
+  release_sha:sha,scheduled_alias:alias,capability_key:cap}),/EXACT_TEST_APPROVAL_REQUIRES_PREPARATION_REQUEST_ID/);
+ assert.equal(seen,4);
+});
+
+test('isolated test approval can only derive from the exact prepared packet, never dispatch',async()=>{
+ const cap='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const request='33333333-3333-4333-8333-333333333333';
+ const packet={capability_key:cap,status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',owner_approval_granted:false,
+  owner_id:owner,shift_id:shift,request_id:request,proposal_fingerprint:'sha256:'+'d'.repeat(64),runtime_scope:{isolated_frozen_ci_only:true}};
+ const config={...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift};
+ let calls=0,reply={status:'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT'};
+ const fetchImpl=async(address,opt)=>{
+  calls++;assert.match(address,/reality_derive_exact_isolated_maintenance_test_approval_v1$/);
+  assert.deepEqual(JSON.parse(opt.body),{p_request_id:request,p_proposal_fingerprint:packet.proposal_fingerprint});
+  return Response.json(reply);
+ };
+ const adapter=create({env:config,db,fetchImpl});
+ await assert.rejects(adapter.deriveExactPreparedCiApproval({...packet,owner_id:shift}),/PACKET_UNVERIFIED/);
+ await assert.rejects(adapter.deriveExactPreparedCiApproval({...packet,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}),/PACKET_UNVERIFIED/);
+ const readOnly=create({env:config,db,fetchImpl,inspectionOnly:true});
+ await assert.rejects(readOnly.deriveExactPreparedCiApproval(packet),/PACKET_UNVERIFIED/);
+ assert.equal(calls,0);
+ assert.equal((await adapter.deriveExactPreparedCiApproval(packet)).status,'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT');
+ reply={status:'EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED',owner_id:owner,shift_id:shift,request_id:request,
+  receipt_sha256:'sha256:'+'f'.repeat(64),ci_provider_dispatch_authorized:false,installation_authorized:false,production_changed:false};
+ assert.equal((await adapter.deriveExactPreparedCiApproval(packet)).ci_provider_dispatch_authorized,false);
+ reply={...reply,ci_provider_dispatch_authorized:true};
+ await assert.rejects(adapter.deriveExactPreparedCiApproval(packet),/RECEIPT_UNVERIFIED/);
 });

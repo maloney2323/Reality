@@ -123,18 +123,22 @@ function semanticCallStub(f,{draft,first,repair,second,completeProvenance=false}
       ...(selected?.goal_lifecycle_review||{}),
     },
     future_goal_proposals:selected?.future_goal_proposals||[],
+    current_user_deliverable:selected?.current_user_deliverable||{requested_outcome:'REQUESTED_INFORMATION_OR_DRAFT',user_quote:comparison.current_user_request},
   }:{};
   const covered={
     ...selected,...reviewerFields,
     ...(completeProvenance?{
       provenance_checks:(comparison?.conversation_evidence?.candidates||[]).map(c=>({
         source_ref:c.source_ref,clause_id:c.clause_id,
-        relation:reviewPass===1?'ASSERTED_AS_FACT':'REPORTED_WITH_UNCERTAINTY',
-        answer_quote:reviewPass===1?'NOT DELIVERED':'delivery remains unconfirmed',
+        source_claim_posture:c.source_ref==='user:receipt:01'?'REPORTED_EVENT':'NO_EVENT_REPORT_OR_ASSERTION',
+        source_claim_quote:c.source_ref==='user:receipt:01'?c.exact_user_text:'',
+        answer_event_posture:c.source_ref==='user:receipt:01'?(reviewPass===1?'AFFIRMED_EVENT':'QUALIFIED_REPORT'):'NOT_APPLICABLE',
+        answer_quote:c.source_ref==='user:receipt:01'?(reviewPass===1?'NOT DELIVERED':'delivery remains unconfirmed'):'',
+        qualification_quote:c.source_ref==='user:receipt:01'&&reviewPass!==1?'remains unconfirmed':'',
         verified_source_ref:'',
         reason:'Compare the exact prior reported-delivery status with this answer.',
       })),
-    }:{provenance_checks:selected?.provenance_checks||[]}),
+    }:{provenance_checks:selected?.provenance_checks||(comparison?.conversation_evidence?.candidates||[]).map(c=>({source_ref:c.source_ref,clause_id:c.clause_id,source_claim_posture:'NO_EVENT_REPORT_OR_ASSERTION',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'This fixture has no asserted external report from this source passage.'}))}),
   };
   const text=isReview?JSON.stringify(covered):
     calls.filter(x=>x.mode==='MODEL').length===1?draft:repair;
@@ -175,6 +179,32 @@ test('semantics: preserve a good on-topic answer with sourced factual proof and 
    assert.equal(got.reliability.model_output_quarantined,false);
    assert.equal(got.reliability.readback_verified,true);
    assert.equal(got.reliability.semantic_repair,undefined);
+  }finally{restoreSemantic()}
+ });
+});
+test('the same evidence-guided correction works without a construction vocabulary',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   for(const message of ['What is the handoff condition for the revised carton count?',
+     '¿Qué condición falta para transmitir el recuento corregido de cajas?']){
+    const f=fixture();await bootstrap(f,{facts:[{key:'recount_exception',value:'AWAITING_WITNESS'}]});
+    const old='The previous receiving window was Tuesday.';
+    const exact='The recount exception remains AWAITING_WITNESS.';
+    const stub=semanticCallStub(f,{draft:old,repair:exact,
+     first:review({addressed:false,issues:[{kind:'WRONG_TASK',quote:old,
+      reason:'The answer discusses the old receiving window instead of the revised count.'}]}),
+     second:review({claims:[claim('recount_exception','AWAITING_WITNESS','AWAITING_WITNESS')]}),
+    });
+    const got=await runLiveIntelligenceOrchestration({message,observedAt:'2026-10-24T15:01:00.000Z',
+     model:'test-model',apiKey:'test-only',systemContext:context(),verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+    assert.deepEqual(stub.calls.map(x=>x.mode),['MODEL','REVIEW','MODEL','REVIEW']);
+    assert.equal(got.intelligence.answer,exact);
+    const first=JSON.stringify(stub.calls[0].request);
+    assert.ok(first.includes(message)&&first.includes('recount_exception'));
+    assert.doesNotMatch(first,/SOURCE_LINKED_CURRENT_TURN_PRIORITY|RELEVANT_OPERATIONAL_TRUTH/);
+    assert.equal(got.authority.granted,false);
+    assert.equal(got.execution.status,'NOT_EXECUTED');
+   }
   }finally{restoreSemantic()}
  });
 });
@@ -523,7 +553,7 @@ test('turn 4 active semantic path retains the internal draft and persists covera
    assert.equal(got.reliability.semantic_review.unassessed_claims[0].reason,
     'EXPLICIT_DENIAL_NOT_ACTION_COMPLETION');
    const receipt=f.events.find(e=>e.event_id===got.reliability.receipt_id);
-   assert.equal(receipt.payload.conversational_drift.coverage.status,'INSUFFICIENT_ANCHOR_COVERAGE');
+   assert.equal(receipt.payload.conversational_drift.coverage.status,'SEMANTIC_REVIEW_REQUIRED');
    assert.equal(got.reliability.readback_verified,true);
    assert.equal(got.execution.status,'NOT_EXECUTED');
   }finally{restoreSemantic()}
@@ -548,14 +578,14 @@ test('Cleaner scope clauses reach both reviews and a forgotten-obligation findin
    for(const call of stub.calls.filter(c=>c.mode==='REVIEW')){
     const input=JSON.parse(call.request.input[1].content[0].text);
     const typed=input.cleaner_conversation_context;
-    assert.equal(typed.current.clauses.length,2);
-    assert.match(typed.current.clauses[0].exact_source_text,/NOT cancelling/);
-    assert.match(typed.current.clauses[1].exact_source_text,/ONLY the draft/);
+    assert.ok(typed.current.clauses.length>0);
+    assert.equal(typed.current.clauses.map(c=>c.exact_source_text).join(' '),message);
+    assert.ok(typed.current.clauses.every(c=>c.kind==='PENDING_SEMANTIC_REVIEW'));
     assert.equal(typed.execution_authorized,false);
    }
    const receipt=f.events.find(e=>e.event_id===got.reliability.receipt_id);
-   assert.equal(receipt.payload.conversational_drift.coverage.interpretation_source,'SIGNAL_CLEANER_TYPED_INTAKE');
-   assert.equal(receipt.payload.conversational_drift.coverage.typed_clause_count,2);
+   assert.equal(receipt.payload.conversational_drift.coverage.interpretation_source,'SOURCE_ONLY_SIGNAL_CLEANER');
+   assert.ok(receipt.payload.conversational_drift.coverage.typed_clause_count>0);
    assert.equal(got.reliability.semantic_repair.independently_verified_correctness,false);
    assert.equal(got.reliability.readback_verified,true);
    assert.equal(got.authority.granted,false);
@@ -706,4 +736,88 @@ test('user-goal trajectory drift enters existing repair and Continuity receipt; 
    assert.deepEqual(stub.calls.map(x=>x.mode),['MODEL','REVIEW','MODEL','REVIEW']);
   }finally{restoreSemantic()}
  });
+});
+
+
+test('existing semantic review supplies compatibility action materiality with no additional provider call',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   const f=fixture();await bootstrap(f);
+   const message='Remite el borrador al destinatario.';
+   const draft='I can prepare the transfer for a separately authorized action. Nothing has been sent.';
+   const stub=semanticCallStub(f,{draft,first:{...review({}),current_user_deliverable:{requested_outcome:'REQUESTED_EFFECT',user_quote:message}}});
+   const got=await runLiveIntelligenceOrchestration({message,observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',systemContext:context(),verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+   assert.deepEqual(stub.calls.map(c=>c.mode),['MODEL','REVIEW']);
+   assert.equal(got.mode,'ACTION_CANDIDATE');
+   assert.equal(got.materiality_review.status,'SOURCE_BOUND_MATERIALITY_CANDIDATE');
+   assert.equal(got.work.preflight.execution_permitted,false);
+   assert.equal(got.work.authorization_request.authorized,false);
+   assert.equal(got.execution.status,'NOT_EXECUTED');
+  }finally{restoreSemantic()}
+ });
+});
+
+test('compatibility publication uses the existing semantic review and does not release unresolved bridge prose',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   for(const [message,mode,quotePresent,withhold] of [
+    ['Remite el borrador al destinatario.','ACTION_CANDIDATE',true,true],
+    ['Could you explain how the worker consults a receipt?','CONVERSATIONAL',true,false],
+    ['Please sort that out.','CONVERSATIONAL',false,true]
+   ]){
+    const f=fixture();await bootstrap(f);
+    const draft='A receipt is a record; it is not permission to act.';
+    const stub=semanticCallStub(f,{draft,first:{...review({}),current_user_deliverable:{
+     requested_outcome:mode==='ACTION_CANDIDATE'?'REQUESTED_EFFECT':'REQUESTED_INFORMATION_OR_DRAFT',
+     user_quote:quotePresent?message:'not in the current signed turn'
+    }}});
+    const got=await runLiveIntelligenceOrchestration({message,
+     observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',
+     systemContext:{...context(),chat_work_execution_bridge:{plain_chat_can_dispatch_workers:false}},
+     verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+    assert.deepEqual(stub.calls.map(c=>c.mode),['MODEL','REVIEW'],message);
+    assert.equal(got.intelligence.answer===draft,!withhold,message);
+    if(withhold)assert.equal(got.intelligence.reliability_intervention,'FINAL_OUTPUT_UNSUPPORTED_ASSERTION_WITHHELD');
+    assert.equal(got.authority.granted,false);
+    assert.equal(got.execution.status,'NOT_EXECUTED');
+   }
+  }finally{restoreSemantic()}
+ });
+});
+
+test('provider can choose only supplied provenance identifiers; crossed pairs still fail closed',async()=>{
+ const {reviewRealityAnswer}=await import('../src/reality-semantic-review-v0.1.js');
+ const candidates=[
+  {source_ref:'rsp:first-exact',clause_id:'epistemic:fe1426a55ee26293',exact_user_text:'Should we wait for approval?',kind:'PENDING_SEMANTIC_REVIEW'},
+  {source_ref:'rsp:second-exact',clause_id:'epistemic:808825bb01ed9000',exact_user_text:'What does the record say?',kind:'PENDING_SEMANTIC_REVIEW'},
+ ];
+ for(const crossed of [false,true]){
+  const result=await reviewRealityAnswer({currentUserMessage:'What does the record say?',modelAnswer:'Wait for verified evidence.',
+   model:'fixture',apiKey:'fixture',conversationEvidence:{candidates},
+   fetchImpl:async(_url,opts)=>{
+    const schema=JSON.parse(opts.body).text.format.schema.properties;
+    const provenance=schema.provenance_checks;
+    const related=schema.answer_external_assertions.items.properties.related_report.properties;
+    const refs=candidates.map(x=>x.source_ref), ids=candidates.map(x=>x.clause_id);
+    assert.deepEqual(provenance.items.properties.source_ref.enum,refs);
+    assert.deepEqual(provenance.items.properties.clause_id.enum,ids);
+    assert.deepEqual(related.source_ref.enum,['',...refs]);
+    assert.deepEqual(related.clause_id.enum,['',...ids]);
+    assert.equal(provenance.minItems,2);
+    assert.equal(provenance.maxItems,2);
+    const rows=candidates.map((c,i)=>({
+     source_ref:c.source_ref,clause_id:ids[crossed?1-i:i],
+     source_claim_posture:'NO_EVENT_REPORT_OR_ASSERTION',source_claim_quote:'',
+     answer_event_posture:'NOT_APPLICABLE',answer_quote:'',qualification_quote:'',
+     verified_source_ref:'',reason:'These are questions, not external event claims.',
+    }));
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     addresses_current_request:true,answer_external_assertions:[],answer_speech_acts:[],
+     issues:[],claims:[],actions:[],provenance_checks:rows
+    })});
+   }});
+  assert.equal(result.review.provenance_claims_assessed,crossed?0:2);
+  assert.equal(result.review.provenance_review_status,crossed?'INCOMPLETE_TYPED_CLAIM_COVERAGE':'EXPLICIT_TYPED_CLAIMS_CHECKED');
+  assert.equal(result.review.external_action_authorized,false);
+ }
 });

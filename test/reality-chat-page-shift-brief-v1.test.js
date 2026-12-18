@@ -110,7 +110,7 @@ test('signed-in Reality Chat receives owner-scoped shift status without instruct
  };
  const entries=await readVerifiedEmployeeShiftForChat({
   session:{user_id:uuid,config:{url:'https://hvkfreoagbrphwghjajw.supabase.co'}},
-  message:'What is my employee shift doing now?',
+  includeEvidence:true,message:'What is my employee shift doing now?',
   env:{VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'hvkfreoagbrphwghjajw'},
   db:{url:'https://hvkfreoagbrphwghjajw.supabase.co',
     project:'hvkfreoagbrphwghjajw',secretKey:'test-only-not-real',

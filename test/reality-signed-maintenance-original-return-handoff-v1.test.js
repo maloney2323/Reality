@@ -149,14 +149,17 @@ test('unexpected settlement or installation claim from delegated executor cannot
 test('actual worker consumes BOTH immediate and later durable return triggers, without a second shift or installer',()=>{
  const s=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
   import.meta.url),'utf8');
- const a=s.indexOf('const signedMaintenanceReturnTrigger=');
- const b=s.indexOf("workerStage='SIGNED_MAINTENANCE_GOVERNED_ORIGINAL_RETURN_HANDOFF'");
- const c=s.indexOf('const signedMaintenanceOriginalReturnDispatch=');
- const d=s.indexOf("workerStage='GOVERNED_CONTINUITY_VERIFIED_EVIDENCE_CLASSIFICATION'");
- assert.ok(a>=0&&b>a&&c>b&&d>c);
- assert.match(s,/signedMaintenanceReturnTrigger.same_original_work_due===true/);
- assert.match(s,/signedMaintenanceReturnTrigger:signedMaintenanceGovernedTrigger/);
- assert.match(s,/executeCaseCi:executeOneRegisteredMaintenanceCiWake/);
- assert.match(s,/executeSourceRequalification:executeOneRegisteredMaintenanceAction/);
- assert.match(s,/signed_maintenance_original_return_dispatch:signedMaintenanceOriginalReturnDispatch/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(s,/await Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ assert.match(s,/await Universe\.verifySignedOriginalWorkerContinuityReturn\(\{\.\.\.exact,result:draft\}\)/);
+ const early=universe.indexOf("current?.status==='GENERAL_POSTINSTALL_ALREADY_SETTLED'");
+ const invoke=universe.indexOf('settlement??=await settleExactSignedGeneralOriginal',early);
+ assert.ok(early>=0&&invoke>early);
+ assert.match(universe.slice(early,invoke),/settlement=current/);
+ const fixture=readFileSync(new URL('../test/reality-exact-original-delivery-v1.sql',import.meta.url),'utf8');
+ assert.match(fixture,/ATTESTED_LEARNING_NOT_RETURNED_TO_EXISTING_QUALIFIER/);
+ assert.match(fixture,/LATER_SIGNED_RETURN_REPLAYED_OR_LOST_EVIDENCE/);
+ assert.match(fixture,/'return_appended',false/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml',import.meta.url),'utf8');
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
 });

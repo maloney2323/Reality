@@ -9,10 +9,10 @@ const EVENT=new Set(['RESEARCH_HANDOFF_ABSENT_DETECTED',
  'INDEPENDENT_FAILURE_PROOF_STILL_REQUIRED']);
 const allowText=t=>/\b(reality|repair|upgrade|research|capabilit(?:y|ies)|market|competitor|fix|broken|stuck|stage|progress|investigat(?:e|ion)|why|next step|automation|self.?heal|self.?improve)\b/i.test(t||'');
 export async function readVerifiedMarketStageForChat({
- session,message,env=process.env,db=resolveReliabilityBenchmarkDb(env),
+ session,message,includeEvidence=null,env=process.env,db=resolveReliabilityBenchmarkDb(env),
  fetchImpl=fetch
 }={}){
- if(!allowText(message))return [];
+ if(!(includeEvidence??allowText(message)))return [];
  if(env.VERCEL_ENV!=='preview'||!UUID.test(session?.user_id)||
   !db?.strictSecrets||!db.secretKey||db.url!==session?.config?.url||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||

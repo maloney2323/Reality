@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import signedShiftWorker from '../api/reality/governed-employee-shift-worker.js';
 import {projectOwnerIncidentChatBriefing}
  from '../src/reality-owner-operational-incident-chat-v1.js';
 import {advanceOneQualifiedEmployeeEvidenceJob}
@@ -245,7 +246,6 @@ test('qualification engine is dynamic, signed, time bounded and does not grant c
  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const sql=read('supabase/migrations/20261117_automatic_qualified_employee_evidence_work_v1.sql');
  const corrected=read('supabase/migrations/20261117_automatic_qualified_employee_evidence_work_pulse_v2.sql');
- const worker=read('api/reality/governed-employee-shift-worker.js');
  const broker=read('src/reality-governed-shift-boundary-v1.js');
  assert.match(sql,/qualify_owner_employee_evidence_jobs_v1/);
  assert.match(sql,/employee_temporal_inquiries_v1 i/);
@@ -259,8 +259,43 @@ test('qualification engine is dynamic, signed, time bounded and does not grant c
  assert.match(sql,/cron\.alter_job/);
  assert.doesNotMatch(sql,/cron\.schedule\(/);
  assert.match(corrected,/WAKE_COMPLETED/);
- assert.match(worker,/advanceOneQualifiedEmployeeEvidenceJob/);
- assert.match(worker,/qualified_employee_executable_work:qualifiedEmployeeWork/);
  assert.match(broker,/claim_next_qualified_employee_evidence_job_v1/);
  assert.match(broker,/record_qualified_employee_evidence_review_v1/);
+});
+
+test('canonical worker cannot scan for qualified evidence work on an authenticated periodic wake',async t=>{
+ // The thin worker requires an exact event, not just an authenticated shift pulse.
+ const env={
+  VERCEL_ENV:'preview',
+  REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:'a'.repeat(64),
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_CANONICAL_EVENT_ONLY_WORKER_ENABLED:'true',
+  REALITY_FINAL_LOOP_PREVIEW_SOURCE_PLAN_WAKE_ONLY:'false'
+ };
+ const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+ t.after(()=>{
+  for(const [key,value] of Object.entries(previous)){
+   if(value===undefined)delete process.env[key];
+   else process.env[key]=value;
+  }
+ });
+ Object.assign(process.env,env);
+ const fetchMock=t.mock.method(globalThis,'fetch',async()=>{throw Error('PERIODIC_WAKE_MUST_NOT_FETCH');});
+ const res={
+  setHeader(){return this;},
+  status(code){this.code=code;return this;},
+  json(body){this.body=body;return this;}
+ };
+ await signedShiftWorker({method:'POST',headers:{authorization:'Bearer '+env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN}},res);
+ assert.equal(res.code,202);
+ assert.deepEqual(res.body,{
+  status:'UNGOVERNED_PERIODIC_WAKE_IGNORED',worker_started:false,work_completed:false,
+  installation_authorized:false,production_changed:false
+ });
+ assert.equal(fetchMock.mock.callCount(),0);
+});
+
+test('canonical worker does not wire the legacy shift-wide next-job scan into exact events',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.doesNotMatch(worker,/reality-automatic-qualified-evidence-worker-v1|advanceOneQualifiedEmployeeEvidenceJob|reality_claim_next_qualified_employee_evidence_job_v1/);
 });

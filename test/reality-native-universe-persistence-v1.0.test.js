@@ -20,6 +20,21 @@ const base = createUniverseEntry({
   provenance: { source: 'test' },
 });
 
+function useFixturePersistence(t) {
+  const settings = {
+    REALITY_UNIVERSE_PERSISTENCE_KEY: 'test-only-persistence-key',
+    REALITY_UNIVERSE_PERSISTENCE_URL: 'https://universe.example.invalid',
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, settings);
+}
+
 function mockFetch(routes) {
   return async (url, options = {}) => {
     const route = routes.find((candidate) => candidate.match(url, options));
@@ -28,7 +43,8 @@ function mockFetch(routes) {
   };
 }
 
-test('round-trips a Universe entry through the persistence adapter', async () => {
+test('round-trips a Universe entry through the persistence adapter', async (t) => {
+  useFixturePersistence(t);
   const calls = [];
   const fetchImpl = mockFetch([
     {
@@ -59,7 +75,8 @@ test('round-trips a Universe entry through the persistence adapter', async () =>
   assert.deepEqual(retrieved.entries[0], base);
 });
 
-test('rejects a conflicting retry for an immutable entry id', async () => {
+test('rejects a conflicting retry for an immutable entry id', async (t) => {
+  useFixturePersistence(t);
   const existing = base;
   const conflicting = createUniverseEntry({ ...base, payload: { value: 2 } });
   const fetchImpl = mockFetch([{
@@ -73,7 +90,8 @@ test('rejects a conflicting retry for an immutable entry id', async () => {
   );
 });
 
-test('fails closed when persistence is unavailable', async () => {
+test('fails closed when persistence is unavailable', async (t) => {
+  useFixturePersistence(t);
   const fetchImpl = async () => { throw new Error('network down'); };
   await assert.rejects(
     retrievePersistedUniverse({ fetchImpl }),

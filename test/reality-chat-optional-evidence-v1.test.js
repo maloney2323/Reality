@@ -87,3 +87,25 @@ test('owner original readback can be narrowed in memory to the authorized shift'
  assert.throws(()=>scopeOwnerOriginalWorkToShift(readback,'wrong-shift'),
   /CHAT_ORIGINAL_WORK_SHIFT_SCOPE_INVALID/);
 });
+
+test('bounded evidence gaps carry categories without sensitive errors or permission',async()=>{
+ const r=await collectOptionalChatEvidence([
+  {id:'source_rpc',read:async()=>{throw Error('SECRET_PROVIDER_DETAIL');},validate:()=>true,fallback:null},
+  {id:'wrong_scope',read:async()=>null,validate:()=>false,fallback:null}
+ ]);
+ assert.deepEqual(r.readback_gaps.map(g=>g.classification),['READ_UNAVAILABLE','READ_CONTRACT_UNVERIFIED']);
+ assert.ok(r.readback_gaps.every(g=>g.independent_readback_verified===false&&g.execution_authorized===false));
+ assert.ok(!JSON.stringify(r).includes('SECRET_PROVIDER_DETAIL'));
+});
+
+test('intentionally excluded inputs and verified empty results cannot become readback incidents',async()=>{
+ let called=0;
+ const r=await collectOptionalChatEvidence([
+  {id:'durable_universe',inScope:false,read:()=>{called++;throw Error('should not read');},validate:Array.isArray,fallback:null},
+  {id:'operational_incidents',read:()=>[],validate:Array.isArray,fallback:null}
+ ]);
+ assert.equal(called,0);
+ assert.deepEqual(r.unavailable,['durable_universe']);
+ assert.deepEqual(r.readback_gaps,[]);
+ assert.deepEqual(r.values.operational_incidents,[]);
+});

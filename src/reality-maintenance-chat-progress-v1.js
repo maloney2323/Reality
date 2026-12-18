@@ -40,11 +40,13 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
   steps.push(step('Last verified progress','A worker step finished. That receipt does not confirm the original job is done.'));
  else steps.push(step('Last verified progress','I cannot verify the last completed worker step from this read.'));
  if(blocker){
-  const missingReceipt=blocker.kind==='ELIGIBLE_WORK_NO_DISPATCH'&&
-   /claimed activation.+(?:lost|missing).+terminal observation/i.test(blocker.error_summary);
+  const handoffStalled=blocker.kind==='ELIGIBLE_WORK_NO_DISPATCH';
+  const missingReceipt=handoffStalled&&blocker.activation_outcome_posture==='CLAIMED_EFFECT_UNVERIFIED';
   if(missingReceipt)recoveryDecision='RECONCILE_PREVIOUS_REQUEST_FIRST';
+  else if(handoffStalled)recoveryDecision='RECOVERY_EVIDENCE_UNAVAILABLE';
   const why=missingReceipt?
    'A continuation request was claimed, but its final receipt is missing. I cannot tell whether that request ran.':
+   handoffStalled?'A handoff stalled. The available records do not establish whether a request was claimed or ran.':
    blocker.error_summary;
   steps.push(step('Where I stopped',why));
   const facing=blocker.phase==='DETECTED'?
@@ -59,13 +61,14 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
   steps.push(step('What I’m doing about it',facing));
   steps.push(step('Next step',missingReceipt?
    'Verify what that exact request did before trying again on the same shift. Don’t start another shift or resend the request.':
+   handoffStalled?'Check the exact handoff evidence before advancing. Don’t restart the shift or resend the request.':
    'Check the original evidence before advancing this same shift. Don’t restart it.'));
  }else{
   steps.push(step('Where I am now',current&&health.shift_status==='AWAITING_EXACT_ORIGINAL_WORK'?
    'The shift is waiting for its next job to be verified. I cannot confirm the exact blocker from this read.':
    'I cannot confirm a current blocker or a completed recovery from the available records.'));
  }
- return {status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_scope_verified:true,
+ return {status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,owner_scope_verified:true,
   shift_id:warrant.shift_id,incident_id:blocker?.incident_id??null,recovery_decision:recoveryDecision,
   observed_at:blocker?.last_observed_at??(current&&date(health.checked_at)?health.checked_at:null),
   read_only:true,shift_started:false,installation_authorized:false,production_changed:false,steps};

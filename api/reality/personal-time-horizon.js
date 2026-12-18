@@ -1,8 +1,9 @@
+import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
 // One owner-scoped Past / Present / Future projection of Reality's EXISTING
 // durable ledgers. This read cannot approve, create, dispatch or settle work.
 import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
-import {shiftDatabase,shiftRpc,assertShiftReadback}
+import {shiftRpc,assertShiftReadback}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance,
@@ -10,10 +11,35 @@ const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGu
  validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
+import {isCanonicalConnectorSourceRef as isConnectorSource}
+ from '../../src/reality-final-loop-canonical-handoff-v1.js';
+import {finalLoopReturnConflict,validProviderTerminalHandoff} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
+import {reviewCurrentExecutiveAttention,projectExecutiveDeadlineOversight} from '../../src/reality-final-loop-executive-brief-v1.js';
+import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
+import {projectOwnerUniverseTimeObservations}
+ from '../../src/reality-ppf-deadline-delivery-adapter-v1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
+const evidenceFields=(object,keys)=>Object.freeze(Object.fromEntries(keys.map(key=>[key,object[key]])));
+function checkedOwnerProviderReturn(g,scope,sourceProof){
+ if(!isConnectorSource(g.source_ref)||!SHA.test(sourceProof||'')||
+    !SHA.test(g.qualifier_receipt_sha256||'')||
+    !validProviderTerminalHandoff({scope,shiftId:scope.shift_id,
+     job:{original_kind:'REAL_REGISTERED_BUSINESS_ORIGINAL',original_work_id:g.original_work_id,
+      source_ref:g.source_ref,source_proof_sha256:sourceProof},handoff:g}))return null;
+ const p=g.provider_terminal_receipt;
+ return Object.freeze({...evidenceFields(p,['status','receipt_sha256','read_only','execution_authorized',
+  'original_job_completed','independent_original_outcome_verified','universe_return_verified','production_changed']),
+  ...(p.receipt.ppf_effect_comparison?{ppf_effect_comparison:evidenceFields(p.receipt.ppf_effect_comparison,[
+   'status','expectation_ref','decision_evidence_ref','expected_state','observed_state','expected_effect_count',
+   'observed_effect_count','not_a_model_forecast','causal_influence_verified','execution_authorized'])}:{}),
+  receipt:evidenceFields(p.receipt,['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'source_proof_sha256','receipt_id','universe_event_id','goal_event_id','acceptance_contract_sha256',
+   'independent_verifier_worker_run_id','publisher_worker_run_id','verified_effect_count','acceptance_kind',
+   'execution_authorized','production_changed'])});
+}
 const EMPLOYEES=new Set(['Avery','Riley','Quinn','Taylor','Casey',
  'Morgan','Jordan','Sage']);
 const ACTIVE=new Set(['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK']);
@@ -23,6 +49,25 @@ const shiftStillActive=(s,now)=>ACTIVE.has(s.status)&&
    Date.parse(s.planned_end_at)>now));
 const goodDate=value=>typeof value==='string'&&
  Number.isFinite(Date.parse(value));
+// Carry only checked receipt fields, never a worker payload. Universe still
+// reconciles these with the independent parent outcome and persisted delta.
+function ownerReturnEvidence(g){
+ const t=g.verified_terminal_return_application,l=g.verified_learning_application;
+ if(t==null&&l==null)return {};
+ const project=(x,keys)=>Object.freeze(Object.fromEntries([
+  'status','owner_id','shift_id','continuity_root_id','continuity_head_sha256',
+  'continuity_revision','original_work_id','source_ref','parent_settlement_receipt_id',
+  'qualification_receipt_sha256','next_action','read_only','execution_authorized',...keys
+ ].map(key=>[key,x[key]])));
+ return {
+  qualifier_receipt_sha256:g.qualifier_receipt_sha256,
+  ...(t?{verified_terminal_return_application:project(t,[
+   'universe_return_event_id','replay_authorized','production_changed'])}:{}),
+  ...(l?{verified_learning_application:project(l,[
+   'return_event_id','source_outcome_event_id','learning_delta_hash',
+   'policy_mutation_authorized','capability_improvement_measured'])}:{})
+ };
+}
 function pastReceiptProjection(value){
  if(value?.status!=='INDEPENDENT_FINAL_RECEIPT_READBACK'||
   value.does_not_authorize_actions!==true||
@@ -109,7 +154,7 @@ function futureDiscoveryProjection(value,now){
 // Shared owner-scoped readback for Home and employee inquiry context.
 // This reads existing ledgers; it cannot qualify, approve, create or dispatch work.
 export async function readOwnerTimeHorizonEvidence({
- ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null,executiveReview=null
 }={}){
  if(!UUID.test(ownerId||'')||!db||!Number.isFinite(now))
   throw Error('REALITY_TIME_OWNER_READ_INPUT_UNVERIFIED');
@@ -122,8 +167,10 @@ export async function readOwnerTimeHorizonEvidence({
     {p_owner_id:ownerId}),
    env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
     call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null,
-   Universe.readOwnerCustomerMission({ownerId,db,env})
+   Universe.readOwnerCustomerMission({ownerId,db,env}),
+   readChatOwnerUniverseTimeObservations({ownerId,db,env,call,now})
   ]);
+  const timeObservations=checks[5]?.status==='fulfilled'?checks[5].value:null;
   const customerMission=checks[4].status==='fulfilled'?checks[4].value:null;
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
@@ -148,6 +195,7 @@ export async function readOwnerTimeHorizonEvidence({
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
    customer_mission:customerMission,
+   universe_time_observations:timeObservations,
    detail_status:'OPTIONAL_FINAL_LOOP_DETAILS_NOT_YET_AVAILABLE',
    approved_new_work_by_read:false,shift_started_by_read:false,
    deployment_changed_by_read:false,billing_changed_by_read:false,
@@ -328,15 +376,18 @@ export async function readOwnerTimeHorizonEvidence({
        items.filter(x=>x.original_job_completed===true).length&&
       items.every(x=>
        WORK.test(x.original_work_id||'')&&
-       /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(
-        x.source_ref||'')&&
-       SHA.test(x.source_manifest_sha256||'')&&
+       (isConnectorSource(x.source_ref)?
+        x.original_job_completed===true&&SHA.test(x.source_proof_sha256||'')&&
+        SHA.test(x.provider_settlement_sha256||''):
+        /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(x.source_ref||'')&&
+        SHA.test(x.source_manifest_sha256||''))&&
        typeof x.independent_universe_verified==='boolean'&&
        x.independent_universe_verified===x.original_job_completed&&
        (x.original_job_completed?
         x.status==='INDEPENDENTLY_SETTLED_UNIVERSE_PAST'&&
-        /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(
-         x.verified_provider_comment_url||'')&&
+        (isConnectorSource(x.source_ref)?x.verified_provider_comment_url==null:
+         /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(
+          x.verified_provider_comment_url||''))&&
         UUID.test(x.verified_universe_outcome_event_id||'')&&
         UUID.test(x.parent_settlement_receipt_id||''):
         x.status==='PARENT_DELIVERY_UNFINISHED_PRESENT'&&
@@ -370,15 +421,12 @@ export async function readOwnerTimeHorizonEvidence({
    read_only:true,execution_authorized:false,
    original_job_completed:false
   };
-  if(env.VERCEL_ENV==='preview'&&
-     env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'&&
-     finalLoopOwner?.status==='FINAL_LOOP_OWNER_TIME_AND_EXECUTIVE_EVIDENCE_READY'&&
-     finalLoopOwner.owner_scope_verified===true){
+  const readExecutiveGuard=async(timeoutMs=6000)=>{
    try{
     const raw=await call(db,
      'reality_read_final_loop_shared_continuity_guard_v1',{
       p_shift_id:finalLoopOwner.shift_id
-     },{timeoutMs:6000});
+     },{timeoutMs});
     const current=finalLoopOwner.time_horizon?.present;
     if(raw?.schema==='reality-shared-cross-layer-continuity-handoff-v1'&&
        raw.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'&&
@@ -407,40 +455,81 @@ export async function readOwnerTimeHorizonEvidence({
          g.continuity_identity_verified===true&&
          g.execution_permitted_by_handoff===false&&
          g.source_proof_verified===true&&
+         ((g.verified_terminal_return_application==null&&g.verified_learning_application==null)||
+          (raw.executor_invoked===false&&WORK.test(g.original_work_id||'')&&
+           typeof g.qualifier_receipt_sha256==='string'&&SHA.test(g.qualifier_receipt_sha256)&&
+           !finalLoopReturnConflict({scope:current,shiftId:finalLoopOwner.shift_id,job:o,handoff:g})))&&
          (g.original_work_id===null||
           (g.qualifier_digest_verified===true&&
            g.original_work_universe_event_verified===true))
        ).length===1)){
-      finalLoopSharedContinuityGuard=Object.freeze({
+      return Object.freeze({
        status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
        owner_id:ownerId,shift_id:finalLoopOwner.shift_id,
        continuity_root_id:raw.continuity_root_id,
        continuity_head_sha256:raw.continuity_head_sha256,
        revision:raw.revision,
        observation_sha256:raw.handoff_observation_sha256,
-       handoffs:Object.freeze(raw.obligations.map(g=>Object.freeze({
+       shift_signal_anchor:raw.shift_signal_anchor?evidenceFields(raw.shift_signal_anchor,[
+        'event_id','worldline_id','content_sha256','lineage_sha256','packet_id']):null,
+       handoffs:Object.freeze(raw.obligations.map(g=>{
+        const matched=finalLoopParentOutcomes.outcomes.filter(x=>
+         x.source_ref===g.source_ref&&x.original_work_id===g.original_work_id);
+        const provider=raw.executor_invoked===false&&matched.length===1?
+         checkedOwnerProviderReturn(g,current,matched[0].source_proof_sha256):null;
+        return Object.freeze({
         source_ref:g.source_ref,original_work_id:g.original_work_id,
         continuity_identity_verified:true,
+        qualifier_digest_verified:g.qualifier_digest_verified===true,
         independent_original_outcome_verified:
          g.independent_original_outcome_verified===true,
         universe_return_verified:g.universe_return_verified===true,
+        ...ownerReturnEvidence(g),
+        ...(g.original_signal_anchor?{
+         source_proof_sha256:provider?.receipt.source_proof_sha256??g.original_signal_anchor.source_proof_sha256,
+         original_signal_anchor:evidenceFields(g.original_signal_anchor,['event_id','content_sha256',
+          'lineage_sha256','assertion_time','source_proof_sha256','goal_event_id','acceptance_contract_sha256'])
+        }:{}),
+        ...(provider?{provider_terminal_receipt:provider}:{}),
         execution_authorized:false,original_job_completed:false
-       }))),
+       })})),
        read_only:true,execution_authorized:false,
        transition_committed:false,original_job_completed:false
       });
      }else{
-      finalLoopSharedContinuityGuard={
+      return {
        status:'FINAL_LOOP_SHARED_CONTINUITY_OWNER_SCOPE_OR_PROOF_UNVERIFIED',
        read_only:true,execution_authorized:false,original_job_completed:false
       };
      }
    }catch{
-    finalLoopSharedContinuityGuard={
+    return {
      status:'FINAL_LOOP_SHARED_CONTINUITY_OWNER_READBACK_UNAVAILABLE',
      read_only:true,execution_authorized:false,original_job_completed:false
     };
    }
+  };
+  if(env.VERCEL_ENV==='preview'&&
+     env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'&&
+     finalLoopOwner?.status==='FINAL_LOOP_OWNER_TIME_AND_EXECUTIVE_EVIDENCE_READY'&&
+     finalLoopOwner.owner_scope_verified===true){
+   finalLoopSharedContinuityGuard=await readExecutiveGuard();
+  }
+
+  // A provider outcome is not owner-visible Past unless both independent
+  // readers agree on the same original and receipt in the current guard.
+  if(finalLoopParentOutcomes.outcomes.some(x=>{
+   if(!isConnectorSource(x.source_ref))return false;
+   const entry=finalLoopSharedContinuityGuard.handoffs?.find(h=>
+    h.source_ref===x.source_ref&&h.original_work_id===x.original_work_id);
+   const proof=entry?.provider_terminal_receipt;
+   return !proof||proof.receipt_sha256!==x.provider_settlement_sha256||
+    proof.receipt.receipt_id!==x.parent_settlement_receipt_id||
+    proof.receipt.universe_event_id!==x.verified_universe_outcome_event_id;
+  })){
+   finalLoopParentOutcomes={status:'FINAL_LOOP_OWNER_PROVIDER_RETURN_NOT_RECONCILED',
+    owner_scope_verified:false,read_only:true,outcomes:[],parent_delivery_count:null,
+    verified_parent_count:null,unfinished_parent_count:null,execution_authorized:false};
   }
 
   // One owner/shift/root-bound Universe feedback projection over the
@@ -510,6 +599,49 @@ export async function readOwnerTimeHorizonEvidence({
    }
   }
 
+  // Read-only early CEO oversight. A due check or unavailable verifier
+  // never means the expected effect did not happen.
+  if(env.VERCEL_ENV==='preview'&&env.REALITY_PPF_DEADLINE_OBSERVATIONS_ENABLED==='true'&&
+     finalLoopOwner?.status==='FINAL_LOOP_OWNER_TIME_AND_EXECUTIVE_EVIDENCE_READY'&&
+     finalLoopOwner.owner_scope_verified===true){
+   const deadlineRead=await call(db,'reality_read_owner_ppf_expectation_deadlines_v1',{
+    p_owner_id:ownerId,p_shift_id:finalLoopOwner.shift_id
+   },{timeoutMs:1200}).catch(()=>null);
+   const deadlineOversight=projectExecutiveDeadlineOversight({readback:deadlineRead,
+    timeHorizon:finalLoopOwner.time_horizon,ownerId,shiftId:finalLoopOwner.shift_id});
+   finalLoopOwner=Object.freeze({...finalLoopOwner,
+    time_horizon:Object.freeze({...finalLoopOwner.time_horizon,deadline_oversight:deadlineOversight}),
+    executive:Object.freeze({...finalLoopOwner.executive,deadline_oversight:deadlineOversight})});
+  }
+
+  // The authenticated owner endpoint can request contextual attention advice.
+  // Do not call it in the Chat temporal budget or signed execution path.
+  if(env.VERCEL_ENV==='preview'&&typeof executiveReview==='function'&&
+     finalLoopUniverseFeedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+     finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true){
+   const result=await reviewCurrentExecutiveAttention({executive:finalLoopOwner.executive,
+    timeHorizon:finalLoopOwner.time_horizon,guard:finalLoopSharedContinuityGuard,
+    review:executiveReview,reread:async()=>{
+     const [missionEvidence,guard,deadlineRead]=await Promise.all([
+      Universe.readOwnerCustomerMission({ownerId,db,env}),readExecutiveGuard(1200),
+      finalLoopOwner.executive.deadline_oversight?
+       call(db,'reality_read_owner_ppf_expectation_deadlines_v1',{
+        p_owner_id:ownerId,p_shift_id:finalLoopOwner.shift_id
+       },{timeoutMs:1200}):null
+     ]);
+     return {missionEvidence,guard,deadlines:finalLoopOwner.executive.deadline_oversight?
+      projectExecutiveDeadlineOversight({readback:deadlineRead,timeHorizon:finalLoopOwner.time_horizon,
+       ownerId,shiftId:finalLoopOwner.shift_id}):null};
+    }});
+   if(result)finalLoopOwner=Object.freeze({...finalLoopOwner,executive_advice_basis:result.basis,
+    ...(result.deadlines?{
+     executive:Object.freeze({...finalLoopOwner.executive,deadline_oversight:result.deadlines}),
+     time_horizon:Object.freeze({...finalLoopOwner.time_horizon,deadline_oversight:result.deadlines}),
+     executive_attention_reconsidered:true
+    }:{}),
+    ...(result.advice?{executive_attention:result.advice}:{})});
+  }
+
   // Each horizon can fail independently; never represent missing evidence as
   // zero jobs, zero receipts, a completed task, or a fresh plan.
   return Object.freeze({
@@ -521,6 +653,7 @@ export async function readOwnerTimeHorizonEvidence({
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
    customer_mission:customerMission,
+   universe_time_observations:timeObservations,
    final_loop_owner:finalLoopOwner,
    final_loop_source_plans:finalLoopSourcePlans,
    final_loop_parent_outcomes:finalLoopParentOutcomes,
@@ -536,6 +669,30 @@ export async function readOwnerTimeHorizonEvidence({
 // Chat has one bounded deadline, including all downstream reads. Retain
 // the core projection if optional proof enrichment does not finish in time.
 // The same underlying read calls are shared; no duplicate dashboard fetch.
+// The owner time view and the saved Chat inquiry use the same Ledger reader.
+export async function readChatOwnerUniverseTimeObservations({
+ ownerId,db,env=process.env,call=shiftRpc,now=Date.now(),timeoutMs=2500
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.project||
+    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||!UUID.test(ownerId||''))return null;
+ const value=await call(db,'reality_read_owner_universe_time_observations_v1',
+  {p_owner_id:ownerId},{timeoutMs});
+ return projectOwnerUniverseTimeObservations(value,{ownerId,now});
+}
+
+// Exact preview-only read behind the authenticated saved-turn advisory.
+export async function readSavedRequestUniverseAdvisories({
+ ownerId,sourceId,db,env=process.env,call=shiftRpc,timeoutMs=2200
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.project||
+    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+    !UUID.test(ownerId||'')||!UUID.test(sourceId||''))return null;
+ const v=await call(db,'reality_read_saved_request_universe_advisories_v1',
+  {p_owner:ownerId,p_source:sourceId},{timeoutMs});
+ return v?.status==='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'&&v.owner_id===ownerId&&v.source_id===sourceId&&
+  v.read_only===true&&v.execution_authorized===false&&Array.isArray(v.advisories)&&v.advisories.length<=2?v:null;
+}
+
 export async function readChatOwnerTimeHorizonEvidence({
  ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,budgetMs=4400
 }={}){
@@ -569,15 +726,20 @@ export default async function handler(req,res){
  if(Object.keys(req.query||{}).length)
   return res.status(400).json({ok:false,error:'REALITY_TIME_QUERY_SCOPE_DENIED'});
  try{
+  const requestStartedAt=Date.now();
   privateChatConfig();
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id))
    return res.status(401).json({ok:false,error:'REALITY_TIME_SIGN_IN_REQUIRED'});
-  const db=shiftDatabase(process.env);
-  if(db.url!==session.config?.url)
+  const db=resolvePrivateConversationDatabase(session);
+  if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'REALITY_TIME_PROJECT_MISMATCH'});
   const data=await readOwnerTimeHorizonEvidence({
-   ownerId:session.user_id,db
+   ownerId:session.user_id,db,
+   executiveReview:context=>{
+    const timeoutMs=Math.min(2200,requestStartedAt+15500-Date.now());
+    return timeoutMs>300?reviewExecutiveAttention({context,timeoutMs}):null;
+   }
   });
   return res.status(200).json(data);
  }catch(e){

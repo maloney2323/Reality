@@ -36,7 +36,7 @@ async function read(path,token,fetchImpl){
  return r.json();
 }
 export async function qualifyVerifiedInvestigationRemediation({
- db,env=process.env,shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch
+ db,env=process.env,shiftId,workerRunId,expectedIncident=null,call=shiftRpc,fetchImpl=fetch
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -54,6 +54,10 @@ export async function qualifyVerifiedInvestigationRemediation({
   scope.installation_authorized!==false||scope.original_job_completed!==false||
   scope.production_changed!==false)
   return safe('FORMAT_REMEDIATION_EXACT_EVIDENCE_NOT_QUALIFIED');
+ // A signed worker must not turn a different exhausted incident selected
+ // by the legacy shift-wide reader into authority for another inquiry.
+ if(expectedIncident&&['owner_id','shift_id','incident_id','evidence_sha256'].some(k=>scope[k]!==expectedIncident[k]))
+  return safe('FORMAT_REMEDIATION_SIGNED_INCIDENT_MISMATCH_NO_REPLAY');
  // Public repository CI evidence is independently readable without a write token.
  const token=String(env.REALITY_GITHUB_TOKEN||'').trim();
  const sha=env.VERCEL_GIT_COMMIT_SHA, branch=env.VERCEL_GIT_COMMIT_REF;

@@ -133,7 +133,19 @@ test('actual historical Git source and current source classify corrected asserti
  const {execFileSync}=await import('node:child_process');
  const {classifyOriginalRepairAcceptance}=await import('../src/reality-original-job-acceptance-v0.1.js');
  const sourcePath='test/reality-personal-discovered-work-handoff-v0.1.test.js';
- const historical=execFileSync('git',['show','c8f0b861e1fac6cda7826aed9f36a2666d124eda:'+sourcePath],{encoding:'utf8'});
+ // Keep a byte-exact witness for CI checkouts that cannot resolve the source
+ // path at the merge. Do not treat another branch's current source as history.
+ const {createHash}=await import('node:crypto');
+ let pinned;
+ try{
+  pinned=execFileSync('git',['show','c8f0b861e1fac6cda7826aed9f36a2666d124eda:'+sourcePath],{stdio:['ignore','pipe','pipe']});
+ }catch(error){
+  if(error.status!==128)throw error;
+  pinned=readFileSync(new URL('./fixtures/reality-personal-discovered-work-handoff-c8f0b86.txt',import.meta.url));
+ }
+ const gitBlob=createHash('sha1').update('blob '+pinned.length+'\0').update(pinned).digest('hex');
+ assert.equal(gitBlob,'aa5255dc668d3f5c739c85820703b0eeefb315aa','pinned historical source blob changed');
+ const historical=pinned.toString('utf8');
  const current=readFileSync(new URL('../'+sourcePath,import.meta.url),'utf8');
  const report={
   original_work_id:'work:24cda9611404e9bcb47909976067605c',
@@ -168,4 +180,126 @@ test('owner repair-source verification is same-work and never closes the issue',
  assert.match(script,/p\.full_original_job_completed!==false/);
  assert.match(script,/p\.original_issue_closed!==false/);
  assert.doesNotMatch(api,/githubWrite|close_issue|executeSelfBuild|method:'PATCH'/);
+});
+
+
+test('authenticated recovery coordinator returns discovered work without scope or authority escalation',async()=>{
+ const urls=['https://github.com/maloney2323/Reality/actions/runs/40591283500',
+  'https://github.com/maloney2323/Reality/actions/runs/40591264324'];
+ const operational={
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,original_goal_id:'goal:real',
+  checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,workflow_id:63,
+  existing_work_keys:[],execution_authorized:false,
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(Date.now()-(i+1)*86400000).toISOString(),
+  })),
+ };
+ const run=patch=>inspectAuthenticatedOriginalJobRecoveryLoop({
+  session,conversationId,workId:work,env:{VERCEL_ENV:'preview'},readGoal:async()=>goal,
+  inspectEvidence:async()=>({...verifiedEvidence,historical_run_urls:urls,operational_evidence:{...operational,...patch}}),
+ });
+ const report=await run();
+ const [candidate]=report.work_discovery;
+ assert.equal(candidate.state,'PROPOSED');
+ assert.deepEqual([...candidate.evidence_refs].sort(),[...urls].sort());
+ assert.equal(candidate.recurrence_count,2);
+ assert.equal(candidate.execution_authorized,false);
+ assert.equal(candidate.external_effects_permitted,false);
+ assert.equal(candidate.independent_qualification_verified,false);
+ assert.equal(report.original_job_completed,false);
+ assert.deepEqual((await run({existing_work_keys:[candidate.work_key]})).work_discovery,[]);
+ for(const bad of [{original_goal_id:'goal:foreign'},{original_work_id:'work:'+'f'.repeat(32)},
+  {checkpoint_receipt_id:'different'},{execution_authorized:true},
+  {failures:[operational.failures[0],operational.failures[0]]}])
+  await assert.rejects(run(bad),/LIVE_LOOP_DISCOVERY_EVIDENCE_SCOPE_UNVERIFIED/);
+});
+
+test('authenticated recovery coordinator binds conditional Work Discovery priority to the current provider check',async()=>{
+ const urls=[40591283500,40591264324,40591212500].map(id=>'https://github.com/maloney2323/Reality/actions/runs/'+id);
+ const checkedAt=Date.now();
+ const input={
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,original_goal_id:'goal:real',
+  checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,workflow_id:63,existing_work_keys:[],
+  execution_authorized:false, source_success:null,source_checked_at:new Date(checkedAt).toISOString(),
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(checkedAt-(1+2*i)*86400000).toISOString(),
+  })),
+ };
+ const run=overrides=>inspectAuthenticatedOriginalJobRecoveryLoop({
+  session,conversationId,workId:work,env:{VERCEL_ENV:'preview'},readGoal:async()=>goal,
+  inspectEvidence:async()=>({...verifiedEvidence,historical_run_urls:urls,operational_evidence:input,
+   status:'NO_LATER_VERIFIED_SUCCESS_IN_BOUNDED_PROVIDER_WINDOW',later_success:null,...overrides}),
+ });
+ const report=await run();
+ assert.equal(report.work_discovery.length,1);
+ assert.ok(report.work_discovery[0].conditional_priority.evidence_refs.includes(verifiedEvidence.recovery_receipt_id));
+ assert.equal(report.work_discovery[0].independent_qualification_verified,false);
+ assert.equal(report.action_authorized,false);
+ const newer=await run({status:verifiedEvidence.status,later_success:verifiedEvidence.later_success,
+  operational_evidence:{...input,source_success:verifiedEvidence.later_success}});
+ assert.equal(newer.work_discovery[0].conditional_priority,undefined);
+ assert.equal(newer.action_authorized,false);
+});
+
+test('authenticated coordinator compares two tool-free advisories on identical evidence and rejects drift',async()=>{
+ const {createRealityGovernedOpenAIGateway}=await import('../src/reality-governed-openai-gateway-v1.js');
+ const urls=['https://github.com/maloney2323/Reality/actions/runs/40591283500',
+  'https://github.com/maloney2323/Reality/actions/runs/40591264324'];
+ const pass={run_url:verifiedEvidence.later_success.run_url,
+  run_id:40605639502,head_sha:'a'.repeat(40)};
+ const observed={...verifiedEvidence,historical_run_urls:urls,later_success:pass,operational_evidence:{
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,
+  original_goal_id:'goal:real',checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,
+  workflow_id:63,source_success:pass,existing_work_keys:[],execution_authorized:false,
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(Date.now()-(i+1)*86400000).toISOString(),
+  })),
+ }};
+ let reads=0;
+ const bodies=[];
+ const run=({changed=false,ungrounded=false,disabled=false}={})=>{
+  reads=0; bodies.length=0;
+  return inspectAuthenticatedOriginalJobRecoveryLoop({
+   session,conversationId,workId:work,readGoal:async()=>goal,comparePPF:true,
+   env:{VERCEL_ENV:'preview',REALITY_RECOVERY_PPF_COMPARISON_ENABLED:disabled?'false':'true',
+    REALITY_STANDALONE_OPENAI_API_KEY:'fixture-key-not-real',REALITY_OPENAI_MODEL:'gpt-4.1-mini'},
+   inspectEvidence:async()=>++reads===2&&changed?{...observed,
+    later_success:{...pass,head_sha:'b'.repeat(40)},
+    operational_evidence:{...observed.operational_evidence,source_success:{...pass,head_sha:'b'.repeat(40)}},
+   }:observed,
+   createGateway:cfg=>createRealityGovernedOpenAIGateway({...cfg,fetchImpl:async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const body=JSON.parse(options.body);bodies.push(body);
+    const p=JSON.parse(body.input[1].content).projection;
+    return {ok:true,json:async()=>({status:'completed',id:p?'resp_universe':'resp_baseline',model:cfg.model,
+     output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+      decision:p?'RECHECK_EXISTING_ACCEPTANCE':'INVESTIGATE_EXISTING_HANDOFF',
+      evidence_refs:ungrounded?['invented']:[p?pass.run_url:urls[0]],
+      consequence:'Verify the existing acceptance evidence before repeating repair work.',
+     })}]}]})};
+   }}),
+  });
+ };
+ const result=await run();
+ assert.equal(reads,2);
+ assert.equal(bodies.length,2);
+ const [control,upgrade]=bodies.map(x=>JSON.parse(x.input[1].content));
+ assert.deepEqual(control.evidence,upgrade.evidence);
+ assert.equal(control.projection,null);
+ assert.ok(upgrade.projection.present.candidates.length);
+ assert.ok(bodies.every(x=>x.model===bodies[0].model&&x.store===false&&x.tool_choice==='none'&&!Object.hasOwn(x,'tools')));
+ assert.equal(result.ppf_comparison.evidence_gate_agreement.baseline,false);
+ assert.equal(result.ppf_comparison.evidence_gate_agreement.universe,true);
+ assert.equal(result.ppf_comparison.independent_operational_improvement_verified,false);
+ assert.equal(result.ppf_comparison.execution_authorized,false);
+ await assert.rejects(run({changed:true}),/RECOVERY_ADVISORY_COMPARISON_DRIFT/);
+ await assert.rejects(run({ungrounded:true}),/RECOVERY_ADVISORY_RESPONSE_UNGROUNDED/);
+ await assert.rejects(run({disabled:true}),/LIVE_LOOP_PPF_COMPARISON_NOT_ENABLED_OR_UNSCOPED/);
+ assert.equal(bodies.length,0);
 });

@@ -29,7 +29,8 @@ const blob=s=>createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0').updat
 const file=(s,path)=>({path,encoding:'base64',size:Buffer.byteLength(s),
  content:Buffer.from(s).toString('base64'),sha:blob(s)});
 const claim={status:'SAME_ORIGINAL_RECOVERY_CANDIDATE_READY_FOR_CI',
- attempt_id:attempt,attempt_number:2,
+ attempt_id:attempt,attempt_number:2,attempt_phase:'MODEL_PATCH_RECORDED',
+ candidate_staged_branch:null,candidate_staged_commit_sha:null,
  original_work_id:original,shift_id:shift,owner_id:owner,
  source_ref:'https://github.com/maloney2323/Reality/issues/87',
  source_path:sourcePath,source_commit_sha:baseSha,source_blob_sha:blob(baseline),

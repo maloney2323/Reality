@@ -114,9 +114,65 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
    event_dispatch_enabled:false,execution_authorized:false,shadow_ready_event_count:1,ready_event_refs:[e]}};
  const route=continuity=>routeVerifiedFinalLoopResumeTrigger({continuity,shiftId});
  const change=x=>({...c,event_resume_shadow:{...c.event_resume_shadow,ready_event_refs:[{...e,...x}]}});
+ const prepare={...identity,status:'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+  next_qualified_action:'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+  owner_id:owner,shift_id:shiftId,continuity_root_id:root,continuity_revision:2,continuity_head_sha256:head,
+  source_proof_sha256:digest,source_head_sha:'a'.repeat(40),maintenance_id:randomUUID(),preparation_event_id:randomUUID(),
+  preparation_worker_run_id:randomUUID(),preparation_receipt_sha256:digest,frozen_test_source_sha256:digest,
+  target_source_path:'src/reality-runtime.js',target_source_blob_sha:'b'.repeat(40),read_only:true,
+  independent_admission_verified:false,ci_provider_dispatch_authorized:false,historical_dispatch_permitted:false,
+  independent_ci_verified:false,execution_authorized:false,replay_authorized:false,external_publication_authorized:false,
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ const withPreparation=proof=>route({...c,shared_continuity_guard:{...c.shared_continuity_guard,
+  handoffs:[{...h,source_proof_sha256:digest,prepared_frozen_ci_admission:proof}]}});
+ const pending=withPreparation(prepare);
+ assert.equal(pending.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED');
+ assert.equal(pending.dispatch_permitted,false);
+ const closed={status:'EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION',
+  ...Object.fromEntries(['owner_id','shift_id','original_work_id','source_ref','continuity_head_sha256',
+   'continuity_revision','preparation_receipt_sha256','frozen_test_source_sha256'].map(k=>[k,prepare[k]])),
+  approval_request_id:randomUUID(),assertion_receipt_sha256:digest,read_only:true,execution_authorized:false,
+  installation_authorized:false,replay_authorized:false,original_job_completed:false,production_changed:false};
+ for(const [asserted_outcome,next_qualified_action] of [
+  ['REVIEWED_ASSERTION_REPRODUCED','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY'],
+  ['REVIEWED_ASSERTION_PASSED','VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW']
+ ]){
+  const receipt={...closed,asserted_outcome,next_qualified_action};
+  const result=withPreparation({...prepare,verified_assertion_return:receipt});
+  assert.equal(result.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PRIVATE_CI_QUALIFICATION_DUE');
+  assert.equal(result.next_action,next_qualified_action);
+  assert.equal(result.dispatch_permitted,false);
+  assert.equal(result.new_attempt_authorized,false);
+  assert.equal(result.resume_event,null);
+  const foreign=withPreparation({...prepare,verified_assertion_return:{...receipt,shift_id:randomUUID()}});
+  assert.notEqual(foreign.next_action,next_qualified_action);
+  assert.equal(foreign.dispatch_permitted,false);
+ }
+ const openPosition={...identity,position:'OPEN_PENDING_PROOF',
+  qualifier_receipt_sha256:digest,next_qualified_action:action,read_only:true,execution_authorized:false,
+  replay_authorized:false,new_attempt_authorized:false,
+  original_obligation_open:true,reconcile_before_new_attempt:false};
+ const withPosition=(position,input=c)=>({...input,shared_continuity_guard:{...input.shared_continuity_guard,
+  handoffs:[{...h,operational_position:position}]}});
+ assert.equal(route(withPosition(openPosition)).dispatch_permitted,true);
+ for(const position of ['PROVIDER_OUTCOME_UNKNOWN','OBSERVATION_AWAITING_LEDGER_RETURN',
+  'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN']){
+  const held=route(withPosition({...openPosition,position,next_qualified_action:null,reconcile_before_new_attempt:true}));
+  assert.equal(held.reason,'VERIFIED_OPERATIONAL_POSITION_REQUIRES_RECONCILIATION');
+  assert.equal(held.dispatch_permitted,false);
+  assert.equal(held.resume_event,null);
+  assert.equal(held.new_attempt_authorized,false);
+ }
+ for(const drift of [{original_work_id:'work:'+'f'.repeat(32)},{qualifier_receipt_sha256:head},
+  {execution_authorized:true},{original_obligation_open:false},{next_qualified_action:'SOME_OTHER_ACTION'}])
+  assert.equal(route(withPosition({...openPosition,...drift})).dispatch_permitted,false);
+ const redEvent=change({event_kind:'INDEPENDENT_FROZEN_CI_RECEIPT'});
+ const reconciliation=withPosition({...openPosition,next_qualified_action:null,reconcile_before_new_attempt:true},redEvent);
+ reconciliation.shared_continuity_guard.handoffs[0].independent_internal_ci_verified=true;
+ assert.equal(route(reconciliation).status,'FINAL_LOOP_GOVERNED_TRIGGER_RECONCILIATION_DUE');
  const accepted=route(c);
  assert.equal(accepted.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY');
- assert.deepEqual(accepted.resume_event,{event_id:eventId,source_ref:source});
+ assert.deepEqual(accepted.resume_event,{event_id:eventId,source_ref:source,original_work_id:accepted.original_work_id});
  const signal=accepted.operational_trigger_signal;
  assert.equal(signal.input.scope.original_work_id,accepted.original_work_id);
  assert.equal(signal.output.parent_packet_id,signal.input.signal.packet_id);
@@ -155,6 +211,28 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
   {...terminal,event_resume_shadow:{...terminal.event_resume_shadow,ready_event_refs:[{...e,next_qualified_action:terminalAction,source_receipt_sha256:head}]}},
   {...c,shared_continuity_guard:terminal.shared_continuity_guard}
  ]){const blocked=route(invalid);assert.equal(blocked.dispatch_permitted,false);assert.notEqual(blocked.evidence_readback_permitted,true);}
+ // A lineage proof-change routes only the claimed event and never confers
+ // CI, repair, customer-work admission or installation authority.
+ const lineageAction='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
+ const lineage={...change({next_qualified_action:lineageAction}),
+  shared_continuity_guard:{...c.shared_continuity_guard,handoffs:[{...h,next_qualified_action:lineageAction,
+   unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED']}]},
+  governed_qualification_handoffs:[{...identity,qualifier_receipt_sha256:digest,next_qualified_action:lineageAction}]};
+ const lineageRoute=(continuity,id=eventId)=>routeVerifiedFinalLoopResumeTrigger({continuity,shiftId,claimedEventId:id});
+ const acceptedLineage=lineageRoute(lineage);
+ assert.equal(acceptedLineage.status,'FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE');
+ assert.equal(acceptedLineage.original_work_id,original);
+ assert.equal(acceptedLineage.qualifier_receipt_sha256,digest);
+ assert.equal(acceptedLineage.existing_lineage_evidence_only,true);
+ for(const name of ['dispatch_permitted','execution_authorized_by_trigger','new_attempt_authorized','installation_authorized',
+  'original_job_completed','production_changed','new_shift_started'])assert.equal(acceptedLineage[name],false);
+ assert.equal(lineageRoute(lineage,randomUUID()).status,'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute(lineage,null).status,'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute({...lineage,governed_qualification_handoffs:c.governed_qualification_handoffs}).status,
+  'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute({...lineage,event_resume_shadow:{...lineage.event_resume_shadow,
+  ready_event_refs:[{...lineage.event_resume_shadow.ready_event_refs[0],original_work_id:'work:'+'f'.repeat(32)}]}}).status,
+  'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
  // Independent review qualification may coexist with a terminal repair.
  // The claimed event selects the exact scope, not the first event in a shift.
  const reviewAction='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';

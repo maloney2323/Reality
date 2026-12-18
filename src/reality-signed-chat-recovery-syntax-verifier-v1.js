@@ -92,14 +92,27 @@ export function reproduceFrozenBoundaryFailure(original,find,replace,parse=parse
   functional_acceptance_verified:false});
 }
 export async function independentlyVerifySignedRecoverySyntax({
- db,env=process.env,shiftId,workerRunId,fetchImpl=fetch,call=shiftRpc,parse=parseOnlyModule
+ db,env=process.env,shiftId,workerRunId,fetchImpl=fetch,call=shiftRpc,parse=parseOnlyModule,
+ expectedSignedWake=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   !UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||''))
   return safe('SIGNED_RECOVERY_SYNTAX_PREVIEW_SCOPE_UNVERIFIED');
- const q=await call(db,'reality_read_next_signed_chat_recovery_publish_v1',{}, {fetchImpl});
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||
+  !UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.lease_id||'')||
+  !UUID.test(expectedSignedWake.owner_id||'')||expectedSignedWake.shift_id!==shiftId||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !/^(?:repair|reality)\/[A-Za-z0-9/_-]{10,160}$/.test(env.VERCEL_GIT_COMMIT_REF||'')||
+  env.VERCEL_GIT_COMMIT_REF.includes('..')||env.VERCEL_GIT_COMMIT_REF.includes('//'))))
+  return safe('SIGNED_RECOVERY_SYNTAX_EXACT_SOURCE_UNVERIFIED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha,p_base:env.VERCEL_GIT_COMMIT_REF}:null;
+ const q=exact?await call(db,'reality_read_exact_signed_chat_quarantine_v1',exact,{fetchImpl}):
+  await call(db,'reality_read_next_signed_chat_recovery_publish_v1',{}, {fetchImpl});
+ if(exact&&q?.owner_id!==expectedSignedWake.owner_id)return safe('SIGNED_RECOVERY_SYNTAX_EXACT_SOURCE_UNVERIFIED');
  if(q?.status==='NO_SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE')return safe(q.status);
  const c=q?.candidate;
  if(q?.status!=='SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE_READ'||
@@ -112,6 +125,11 @@ export async function independentlyVerifySignedRecoverySyntax({
   !SHA.test(c.source_blob_sha||'')||!/^\b(?:src\/|api\/reality\/)[A-Za-z0-9_/-]+\.js$/.test(c.target_path||'')||
   c.target_path.includes('//')||c.target_path.includes('..'))
   return safe('SIGNED_RECOVERY_SYNTAX_EXACT_SOURCE_UNVERIFIED');
+ // A fenced write may already have happened. Only the existing readback
+ // broker may reconcile it; do not reparse, replace the candidate or refence.
+ if(exact&&q.phase==='SIGNED_CHAT_RECOVERY_PUBLISH_FENCED')
+  return safe('SIGNED_RECOVERY_SYNTAX_FENCED_RECONCILIATION_ONLY');
+ if(exact&&q.syntax_verified===true)return safe('SIGNED_RECOVERY_SYNTAX_ALREADY_VERIFIED');
  try{
   const r=await fetchImpl('https://api.github.com/repos/maloney2323/Reality/contents/'+c.target_path+'?ref='+c.base_sha,
    {method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000),
@@ -132,10 +150,12 @@ export async function independentlyVerifySignedRecoverySyntax({
    (reproduceFrozenBoundaryFailure(source,c.find,c.replace,parse)||structural):null;
   const boundaryReceipt=boundary?Object.fromEntries(Object.entries(boundary)
    .filter(([key])=>!['corrected_find','unchanged_replace'].includes(key))):null;
-  const recorded=await call(db,'reality_record_signed_chat_recovery_syntax_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId,p_trigger_id:q.trigger_id,
-   p_candidate_sha256:c.candidate_sha256,p_base_sha:c.base_sha,p_source_blob_sha:c.source_blob_sha,
-   p_release_sha:env.VERCEL_GIT_COMMIT_SHA,p_proof:{...proof,...(boundaryReceipt?{boundary_reproduction:boundaryReceipt}:{})}},{fetchImpl});
+  const evidence={p_trigger_id:q.trigger_id,p_candidate_sha256:c.candidate_sha256,
+   p_base_sha:c.base_sha,p_source_blob_sha:c.source_blob_sha,
+   p_proof:{...proof,...(boundaryReceipt?{boundary_reproduction:boundaryReceipt}:{})}};
+  const recorded=exact?await call(db,'reality_record_exact_signed_chat_recovery_syntax_v1',{...exact,...evidence},{fetchImpl}):
+   await call(db,'reality_record_signed_chat_recovery_syntax_v1',{...evidence,
+    p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA},{fetchImpl});
   if(recorded?.original_work_id!==q.original_work_id||recorded.trigger_id!==q.trigger_id||
    !HASH.test(recorded.syntax_receipt_sha256||'')||
    recorded.installation_authorized!==false||recorded.original_job_completed!==false||recorded.production_changed!==false)

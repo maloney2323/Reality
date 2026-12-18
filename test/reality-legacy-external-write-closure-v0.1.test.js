@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {buildFromChat,isChatBuildRequest} from '../src/reality-chat-build-v1.0.js';
+import {buildFromChat} from '../src/reality-chat-build-v1.0.js';
+import intelligenceRoute from '../api/reality/intelligence.js';
 import selfBuildRoute from '../api/reality/self-build.js';
 import githubWriteRoute from '../api/reality/connectors/github.js';
 import executeRoute from '../api/reality/execute.js';
@@ -87,9 +87,8 @@ test('legacy HTTP endpoint closure preserves trusted server-side bridge surface'
  assert.equal(bridge.dependency_on_chatgpt_plugins,false);
 });
 
-test('chat auto-build cannot infer GitHub authority from requested action or forged authorization ref',async()=>{
- for(const message of ['Build a feature','fix the failing workflow','create a pull request','Please build this']){
-  assert.equal(isChatBuildRequest(message),true);
+test('retired Chat builder denies every invocation regardless of prompt or claimed authority',async()=>{
+ for(const message of ['Build a feature','Prepara una corrección','What does this system do?',null]){
   await assert.rejects(
    buildFromChat({message,requestedBy:'signed-cookie-only',authorizationRef:'forged:approval'}),
    {message:'CHAT_BUILD_DIRECT_EXECUTION_DISABLED',status:403},
@@ -97,12 +96,29 @@ test('chat auto-build cannot infer GitHub authority from requested action or for
  }
 });
 
-test('chat intelligence HTTP handler blocks direct self-build before any model or Github work',()=>{
- const source=readFileSync(new URL('../api/reality/intelligence.js',import.meta.url),'utf8');
- assert.ok(source.includes('if (isChatBuildRequest(body.message))'));
- assert.ok(source.includes("error:'CHAT_BUILD_DIRECT_EXECUTION_DISABLED'"));
- assert.ok(source.includes('paid_model_call_performed:false'));
- assert.equal(source.includes('const build = await buildFromChat('),false);
+test('legacy Chat rejects structured operations before authentication, model or provider calls',async()=>{
+ for(const payload of [
+  {operation:'BUILD'},
+  {authorization:{authorized:true}},
+  {workItem:forged.workItem},
+  {systemContext:{chat_work_execution_bridge:true}},
+ ]){
+  const r=await invoke(intelligenceRoute,{message:'Review the inventory',...payload});
+  assert.equal(r.status,403);
+  assert.equal(r.body.error,'CHAT_BUILD_DIRECT_EXECUTION_DISABLED');
+  assert.equal(r.body.paid_model_call_performed,false);
+  assert.equal(r.body.external_action_performed,false);
+  assert.equal(r.headers['set-cookie'],undefined);
+ }
+});
+
+test('legacy Chat requires authenticated context before using the conversation path, independent of wording',async()=>{
+ for(const message of ['What should we do about stock?', 'Build a report', 'Prepara una corrección']){
+  const r=await invoke(intelligenceRoute,{message});
+  assert.equal(r.status,401);
+  assert.equal(r.body.error,'REALITY_SESSION_REQUIRED');
+  assert.equal(r.headers['set-cookie'],undefined);
+ }
 });
 
 test('generic execute route rejects fabricated authorization and bounded work with no connector effect',async()=>{

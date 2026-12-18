@@ -23,7 +23,7 @@ export default async function handler(req,res){
     return res.status(415).json({ok:false,error:'RECOVERY_JSON_REQUIRED'});
    const body=req.body||{};
    if(Object.keys(body).some(k=>!['intent','conversation_id','work_id'].includes(k))||
-      body.intent!=='RUN_AND_RECORD_RECOVERY_DIAGNOSIS')
+      !['RUN_AND_RECORD_RECOVERY_DIAGNOSIS','COMPARE_AUTHENTICATED_PPF'].includes(body.intent))
     return res.status(400).json({ok:false,
      error:'RECOVERY_UNTRUSTED_ACTION_INPUT',external_action_performed:false});
   }
@@ -36,9 +36,10 @@ export default async function handler(req,res){
   const session=await authenticatedChatSession(req,res);
   if(!session)return res.status(401).json({
    ok:false,error:'CHAT_SIGN_IN_REQUIRED',external_action_performed:false});
-  const report=req.method==='POST'?
+  const comparePPF=req.method==='POST'&&req.body?.intent==='COMPARE_AUTHENTICATED_PPF';
+  const report=req.method==='POST'&&!comparePPF?
    await recordAuthenticatedRecoveryDiagnosis({session,conversationId,workId}):
-   await inspectAuthenticatedOriginalJobRecoveryLoop({session,conversationId,workId});
+   await inspectAuthenticatedOriginalJobRecoveryLoop({session,conversationId,workId,comparePPF});
   return res.status(200).json({ok:true,...report});
  }catch(error){
   const raw=String(error?.message||'');

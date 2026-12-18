@@ -76,11 +76,14 @@ export function createAuthorityPolicy({
 export function scopeMatches(policy, workItem) {
   if (!policy?.enabled || policy.mode !== 'auto') return false;
   if (policy.expires_at && new Date(policy.expires_at).getTime() <= Date.now()) return false;
+  let fingerprint;
+  try { fingerprint = fingerprintApprovedWorkItem(workItem); }
+  catch { return false; }
   return policy.scopes.some(s =>
     s.connector === workItem.connector &&
     s.operation === workItem.operation &&
     s.work_item_id === workItem.work_item_id &&
-    s.work_item_fingerprint === fingerprintApprovedWorkItem(workItem) &&
+    s.work_item_fingerprint === fingerprint &&
     (!s.resource || s.resource === workItem.resource || s.resource === workItem.inputs?.resource || s.resource === workItem.inputs?.repository)
   );
 }

@@ -267,3 +267,21 @@ test('installed PR #308 post-install receipt SQL hashes exact fields without und
  assert.match(ddl,/original_job_completed',false/);
  assert.doesNotMatch(ddl,/SECURITY DEFINER|GRANT ALL TO PUBLIC|DROP TABLE|TRUNCATE/);
 });
+
+test('Chat publication readback identifies public source-only request and never returns an approval',async()=>{
+ const {verifiedCorrectivePublicationReadback}=await import('../api/reality/signed-maintenance-exact-install-approval.js');
+ const identity='sha256:'+'3'.repeat(64);
+ const packet={owner_id:owner,shift_id:'00000000-0000-4000-8000-000000000019',maintenance_id:'00000000-0000-4000-8000-000000000020',
+  schema:'reality-exact-corrective-publication-request-v1',state:'PUBLICATION_AUTHORITY_REQUIRED',
+  requested_action:'PUBLISH_IMMUTABLE_SOURCE_ONLY_CANDIDATE',source_path:'src/example.js',
+  base_source_sha:'7'.repeat(40),corrected_source_sha256:'sha256:'+'1'.repeat(64),request_sha256:'sha256:'+'2'.repeat(64),
+  execution_identity_sha256:identity,destination_repository:'maloney2323/Reality',destination_visibility:'PUBLIC',
+  destination_ref:'refs/heads/reality/corrective-candidates/'+identity.slice(7),publication_authorized:false,
+  installation_authorized:false,merge_permitted:false,deployment_permitted:false,production_changed:false};
+ const result=verifiedCorrectivePublicationReadback(packet,owner);
+ assert.equal(result?.status,'EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK');
+ assert.equal(result?.publication_authorized,false);
+ assert.equal(verifiedCorrectivePublicationReadback({...packet,publication_authorized:true},owner),null);
+ assert.equal(verifiedCorrectivePublicationReadback({...packet,destination_ref:'refs/heads/main'},owner),null);
+ assert.equal(verifiedCorrectivePublicationReadback({...packet,owner_id:packet.shift_id},owner),null);
+});

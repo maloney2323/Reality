@@ -12,12 +12,6 @@ function textOf(message) {
   return String(message || '').trim();
 }
 
-function needsDeepReasoning(message) {
-  const q = textOf(message).toLowerCase();
-  return /\b(why|how should|what do you think|assessment|assess|analy[sz]e|audit|inspect|compare|research|investigate|prove|evidence|architecture|capability|governance|builder|reality|plan|strategy|problem|broken|wrong)\b/.test(q)
-    || q.length > 1800;
-}
-
 function buildCognitionContext(systemContext, universeEntries) {
   const entries = Array.isArray(universeEntries) ? universeEntries.slice(0, 100) : [];
   return {
@@ -99,14 +93,13 @@ export async function runRealityCognitiveRuntime({
 
   const cognitionContext = buildCognitionContext(systemContext, universeEntries);
 
-  // A signed-in public-source lookup is one provider search, not three speculative
-  // analysis lanes plus synthesis. Keep ordinary deep cognition unchanged.
-  // The trusted owner Chat endpoint chooses this lane, not the user's
-  // vocabulary. Deep independent model lanes remain opt-in for audit tasks.
-  if (!['AUTO','CONVERSATION'].includes(cognitionEffort))
+  // Evidence grounds the answer; its presence is not a request to fan out.
+  // Only the trusted caller can opt into deeper analysis. The downstream
+  // independent semantic review still runs on the single synthesized answer.
+  if (!['AUTO','CONVERSATION','ANALYSIS'].includes(cognitionEffort))
     throw new Error('COGNITION_EFFORT_NOT_AUTHORIZED');
-  if (cognitionEffort === 'CONVERSATION' ||
-      !needsDeepReasoning(message) || publicResearchEnabled === true) {
+  if (cognitionEffort !== 'ANALYSIS' ||
+      publicResearchEnabled === true || publicResearchAvailable === true) {
     const result = await invokeRealityModel({
       governedSignal,
       systemContext: cognitionContext,
@@ -124,6 +117,7 @@ export async function runRealityCognitiveRuntime({
       mode: 'FAST',
       answer: result.answer,
       integrated_sections:result.integrated_sections||null,
+      signal_review:result.signal_review??null,
       model: result.model,
       response_id: result.response_id,
       signal_integrity:result.signal_integrity||null,

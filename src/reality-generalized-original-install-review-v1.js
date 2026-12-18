@@ -40,7 +40,7 @@ async function source(fetchImpl,path,ref){
  return {text:bytes.toString('utf8'),blob:d.sha,hash:sha256(bytes)};
 }
 export async function stageGeneralizedVerifiedOriginalInstallReview({
- db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc
+ db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc,expectedSignedWake=null,workerRunId=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -52,11 +52,21 @@ export async function stageGeneralizedVerifiedOriginalInstallReview({
  if(!BRANCH.test(branch)||branch.includes('..')||branch.includes('//')||
     branch.startsWith('reality/riley/')||!SHA.test(deploySha))
   return safe('GENERALIZED_REVIEW_TRUSTED_PREVIEW_BRANCH_MISSING');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||!UUID.test(workerRunId||'')||
+  !UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.owner_id||'')||
+  !UUID.test(expectedSignedWake.lease_id||'')||expectedSignedWake.release_sha!==deploySha)))
+  return safe('EXACT_GENERALIZED_REVIEW_WAKE_REQUIRED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,p_lease:expectedSignedWake.lease_id,p_sha:deploySha}:null;
  let candidate;
  try{
-  candidate=await callRpc(db,'reality_read_next_generalized_verified_install_review_v1',
-   {},{fetchImpl});
+  candidate=exact?await callRpc(db,'reality_read_exact_generalized_install_review_v1',exact,{fetchImpl}):
+   await callRpc(db,'reality_read_next_generalized_verified_install_review_v1',{}, {fetchImpl});
  }catch{return safe('GENERALIZED_REVIEW_OWNER_DATABASE_UNVERIFIED')}
+ if(exact&&(candidate?.wake_event_id!==exact.p_event||candidate.lease_id!==exact.p_lease||candidate.worker_run_id!==workerRunId||
+  candidate.release_sha!==deploySha||candidate.owner_id!==expectedSignedWake.owner_id||
+  candidate.shift_id!==expectedSignedWake.shift_id||candidate.execution_authorized!==false))
+  return safe('EXACT_GENERALIZED_REVIEW_READBACK_MISMATCH');
  if(candidate?.status==='NO_UNSTAGED_PASSED_ORIGINAL_INSTALL_REVIEW'||
     candidate?.status==='GENERALIZED_INSTALL_NO_CURRENT_AUTHORIZED_SHIFT')
   return safe(candidate.status);
@@ -158,8 +168,8 @@ export async function stageGeneralizedVerifiedOriginalInstallReview({
     t.conclusion==='success'));
   if(verifiedJobs.length!==1)
    fail('INTEGRATION_ORIGINAL_SOURCE_ACCEPTANCE_NOT_PROVEN');
-  const staged=await callRpc(db,'reality_stage_generalized_original_install_review_v1',{
-    p_attempt_id:candidate.attempt_id,
+  const staged=await callRpc(db,exact?'reality_stage_exact_generalized_install_review_v1':'reality_stage_generalized_original_install_review_v1',{
+    ...(exact??{}),p_attempt_id:candidate.attempt_id,
     p_target_branch:branch,p_preinstall_blob:live.blob,
     p_installed_blob:nextBlob,p_integration_commit:integration.head.sha,
     p_integration_run_id:run.id,p_integration_pr:integration.number
@@ -179,7 +189,10 @@ export async function stageGeneralizedVerifiedOriginalInstallReview({
     staged.original_job_completed!==false||
     staged.production_changed!==false)
    fail('STAGED_REVIEW_NOT_DURABLY_READ_BACK');
+  if(exact&&(staged.wake_event_id!==exact.p_event||staged.durable_preapproval_receipt_reobserved!==true))
+   return safe('EXACT_GENERALIZED_REVIEW_INDEPENDENT_RECEIPT_REQUIRED_NO_REPLAY');
   return safe('GENERALIZED_VERIFIED_ORIGINAL_INSTALL_REVIEW_STAGED',{
+   ...(exact?{wake_event_id:exact.p_event,durable_preapproval_receipt_reobserved:true}:{}),
    original_work_id:candidate.original_work_id,
    attempt_id:candidate.attempt_id,shift_id:candidate.shift_id,
    exact_source_blob_sha:nextBlob,independent_integration_ci_run_id:run.id,

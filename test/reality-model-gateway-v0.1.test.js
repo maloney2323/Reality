@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildModelInput, invokeRealityModel } from '../src/reality-model-gateway-v0.1.js';
+import {buildGovernedChatSignal} from "../src/reality-governed-fragmented-signal-cleaner-v0.1.js";
 
 const signal = {
   cleaner_version: '0.1.0',
@@ -16,7 +17,7 @@ test('model input preserves signal lineage and does not grant authority', () => 
   assert.equal(input.governed_signal.transformation_receipt.receipt_id, 'tr:test');
   assert.equal(input.authority.granted, false);
   assert.equal(input.authority.execution_authorized, false);
-  assert.equal(input.materiality.mode, 'CONVERSATIONAL');
+  assert.equal(input.materiality.mode, 'PENDING_SEMANTIC_REVIEW');
 });
 
 test('trusted Universe architecture supplies connected signal boundaries and optional mission without authority', () => {
@@ -36,15 +37,15 @@ test('trusted Universe architecture supplies connected signal boundaries and opt
   assert.equal(input.authority.execution_authorized, false);
 });
 
-test('consequential language is classified without blocking intelligence', () => {
+test('untyped consequential language stays unresolved without blocking intelligence', () => {
   const input = buildModelInput({
     governedSignal: {
       ...signal,
       fragments: [{ fragment_id: 'sig:test', cleaned_text: 'Send the email to the customer.' }],
     },
   });
-  assert.equal(input.materiality.mode, 'ACTION_CANDIDATE');
-  assert.equal(input.materiality.governance, 'PROPORTIONAL_ACTION_GOVERNANCE');
+  assert.equal(input.materiality.mode, 'PENDING_SEMANTIC_REVIEW');
+  assert.equal(input.materiality.governance, 'READ_ONLY_NO_EXECUTION');
   assert.equal(input.authority.granted, false);
 });
 
@@ -216,7 +217,7 @@ test('natural conversation preserves governed context and denies authority witho
  const context=JSON.parse(payload.input[1].content[0].text);
  assert.equal(context.authority.granted,false);
  assert.equal(context.authority.execution_authorized,false);
- assert.equal(context.materiality.mode,'CONVERSATIONAL');
+ assert.equal(context.materiality.mode,'PENDING_SEMANTIC_REVIEW');
  assert.equal(context.governed_signal.packet_id,signal.packet.packet_id);
  assert.equal(calls,1);
  assert.equal(result.answer,'Hello! How can I help?');
@@ -414,3 +415,34 @@ test('iterative read authority stays bounded and rejects foreign handles on late
  }}),/UNIVERSE_TOOL_FINAL_RESPONSE_UNVERIFIED/);
  assert.equal(n,5);
 });
+
+test('semantic history browsing returns bounded exact past statements without requiring matching words',async()=>{
+ const entries=Array.from({length:27},(_,i)=>({entry_id:'e'+i,source_ref:'saved:'+i,
+  effective_time:new Date(Date.UTC(2026,10,i+1)).toISOString(),
+  assertion_time:new Date(Date.UTC(2026,10,i+1)).toISOString(),
+  event_kind:'HISTORICAL_USER_STATEMENT',epistemic_kind:'UNVERIFIED',
+  payload:{text:i===8?'Nothing leaves the warehouse until the second count.':'PRIVATE_HISTORY_'+i}}));
+ const requests=[];
+ const result=await invokeRealityModel({governedSignal:buildGovernedChatSignal({message:'When can dispatch release stock?'}),
+  apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{authenticated_chat_memory:entries},
+  readAuthenticatedChatHistory:async()=>{throw Error('BROWSE_MUST_NOT_QUERY_STORAGE');},
+  fetchImpl:async(_url,options)=>{
+   requests.push(JSON.parse(options.body));
+   return {ok:true,json:async()=>requests.length<=2?{status:'completed',output:[{
+    type:'function_call',name:'search_universe_history',call_id:'history_page_'+requests.length,arguments:'{"terms":[]}'
+   }]}:{status:'completed',output_text:'The historical statement requires a second count.'}};
+  }});
+ assert.doesNotMatch(JSON.stringify(requests[0]),/warehouse|PRIVATE_HISTORY/);
+ const one=JSON.parse(requests[1].input.at(-1).output);
+ const two=JSON.parse(requests[2].input.at(-1).output);
+ assert.equal(one.coverage,'BOUNDED_OLDER_CONVERSATION_WINDOW');
+ assert.equal(one.records.length,4);
+ assert.equal(one.records[0].text,'Nothing leaves the warehouse until the second count.');
+ assert.equal(two.records.length,4);
+ assert.ok(two.records.every(x=>!one.records.some(y=>x.source_ref===y.source_ref)));
+ assert.equal(one.execution_authorized,false);
+ assert.ok(one.records.every(x=>x.epistemic_kind==='UNVERIFIED'&&x.execution_authorized===false));
+ assert.equal(result.execution_authorized,false);
+});
+

@@ -1,3 +1,5 @@
+import {describeWorkerImports} from '../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/import-context.js';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -64,9 +66,11 @@ const provider={
 };
 function scenario({
  leased=claim,recovered=null,revised=null,selectedPath=path,patchBody=patch,
- recorded=result,changedSource=false,throwProvider=false
+ recorded=result,changedSource=false,throwProvider=false,expected=null,change=null,
+ binding='',manifestFiles=[{path,sha:blob,size:buf.length}],sourcePath=path,sourceTree=treeSha,importCount=manifestFiles.length
 }={}){
  const calls=[],modelCalls=[],urls=[];
+ let checks=0;
  const fetchImpl=async(url,opts={})=>{
   urls.push({url,method:opts.method||'GET'});
   if(throwProvider)throw Error('PROVIDER_DOWN');
@@ -83,10 +87,10 @@ function scenario({
    return {ok:true,json:async()=>body.mode==='manifest'?
     {...base,status:'SIGNED_MAINTENANCE_SOURCE_MANIFEST_VERIFIED',
      source_tree_sha:treeSha,worker_source_blob_sha:'c'.repeat(40),
-     runtime_imports_count:1,files:[{path,sha:blob,size:buf.length}]}:
+     runtime_imports_count:importCount,files:manifestFiles}:
     {...base,status:'SIGNED_MAINTENANCE_SOURCE_FILE_VERIFIED',
-     path,sha:blob,size:buf.length,encoding:'base64',
-     source_tree_sha:treeSha,content:buf.toString('base64')}};
+     path:sourcePath,sha:blob,size:buf.length,encoding:'base64',
+     source_tree_sha:sourceTree,content:buf.toString('base64')}};
   }
   if(url==='https://api.openai.com/v1/responses'){
    const request=JSON.parse(opts.body);
@@ -95,7 +99,7 @@ function scenario({
    return {ok:true,json:async()=>({
     status:'completed',id:which==='target'?'resp_target_AAAAA':'resp_patch_BBBBB',
     output_text:JSON.stringify(which==='target'?
-     {path:selectedPath,reason:'Signed case-specific source correction target'}:
+     {path:selectedPath,binding,reason:'Signed case-specific source correction target'}:
      patchBody)
    })};
   }
@@ -103,8 +107,17 @@ function scenario({
  };
  const call=async(_db,name,args)=>{
   calls.push({name,args});
-  if(name==='reality_claim_signed_maintenance_repair_candidate_v1')
+  if(['reality_claim_signed_maintenance_repair_candidate_v1','reality_claim_exact_signed_maintenance_repair_candidate_v1'].includes(name))
    return leased;
+  if(name==='reality_read_final_loop_shared_continuity_guard_v1'){
+   checks++;
+   return {status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:expected.owner_id,shift_id:shift,
+    continuity_root_id:expected.continuity_root_id,continuity_head_sha256:expected.continuity_head_sha256,
+    revision:expected.continuity_revision+(change==='continuity'&&modelCalls.length===1?1:0),
+    worldline_parent_links_verified:true,unverified_handoffs:0,execution_authorized:false,production_changed:false,
+    obligations:[{original_work_id:expected.original_work_id,source_ref:expected.source_ref,continuity_identity_verified:true,
+     qualifier_digest_verified:true,source_proof_verified:true,independent_original_outcome_verified:false}]};
+  }
   if(name==='reality_recover_signed_maintenance_repair_candidate_source_v1')
    return recovered||{
     status:'NO_SIGNED_MAINTENANCE_SOURCE_RECOVERY_READY',
@@ -117,18 +130,21 @@ function scenario({
     model_invocation_authorized:false,
     installation_authorized:false,production_changed:false,
     original_job_completed:false,new_shift_started:false};
-  if(name==='reality_record_signed_maintenance_repair_candidate_v1')
+  if(name==='reality_record_signed_maintenance_repair_candidate_v1'){
+   if(change==='lost-receipt')throw Error('write acknowledgement lost');
    return {...recorded,proposed_source_sha256:args.p_proposed_source_sha256};
+  }
   if(name==='reality_mark_signed_maintenance_repair_candidate_unverified_v1')
    return {status:'MAINTENANCE_REPAIR_MODEL_CANDIDATE_NOT_VERIFIED'};
   throw Error('UNAUTHORIZED_RPC_'+name);
  };
- const readSource=async()=>({...provider,
+ const readSource=async()=>({...provider,checked_at:new Date().toISOString(),
+  source_head_sha:expected?(change==='queued'||change==='draft'&&modelCalls.length===2?'d'.repeat(40):expected.source_head_sha):undefined,
   provider_proof_sha256:changedSource?hash('9'):provider.provider_proof_sha256});
  return {
-  calls,modelCalls,urls,
+  calls,modelCalls,urls,get checks(){return checks;},
   run:()=>generateOneSignedMaintenanceRepairCandidate({
-   db,env,shiftId:shift,workerRunId:run,fetchImpl,call,readSource
+   db,env,shiftId:shift,workerRunId:run,fetchImpl,call,readSource,expectedSignedScope:expected
   })
  };
 }
@@ -206,8 +222,8 @@ test('SQL enforces exact signed worker, immutable source, one model claim, and p
  ])assert.ok(sql.includes(fragment),fragment);
  assert.doesNotMatch(sql,/net\.http_post|insert into reality_internal\.governed_employee_shifts_v1/);
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/generateOneSignedMaintenanceRepairCandidate\(\{/);
- assert.match(worker,/signed_maintenance_repair_model_candidate:signedMaintenanceRepairModelCandidate/);
+ assert.match(worker,/Universe\.runClaimedMaintenanceCandidateWake\(exact\)/);
+ assert.doesNotMatch(worker,/generateOneSignedMaintenanceRepairCandidate\(\{/);
 });
 
 test('a corrected pinned release retries only through the one-use signed history-preserving recovery',async()=>{
@@ -476,21 +492,17 @@ test('recovery migration preserves attempts and uses existing incident admission
 });
 
 
-test('Final Loop release retains existing frozen builder and incident recovery on the same signed worker',()=>{
+test('the existing signed event carries exact diagnostic scope into the frozen builder and incident recovery',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(worker,/workerStage='SIGNED_MAINTENANCE_FROZEN_TEST_CAPABILITY_BUILD'/);
- assert.match(worker,/if\(strictContinuityCycle\)await requireFreshFinalLoopContinuity\(\)/);
- assert.match(worker,/generateOneSignedMaintenanceFrozenTestDraft\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
- assert.match(worker,/signed_maintenance_frozen_test_build:signedMaintenanceFrozenTestBuild/);
- assert.match(worker,/investigateOneSignedShiftContinuityIncident\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
+ const start=worker.indexOf("['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{");
+ const end=worker.indexOf("['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{",start);
+ assert.ok(start>=0&&end>start);
+ const frozen=worker.slice(start,end);
+ assert.match(frozen,/workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION'/);
+ assert.match(frozen,/Universe\.prepareClaimedDiagnosticFrozenTest\(\{[\s\S]*?claim:claimedEvidenceReceipt[\s\S]*?release:signedEvidenceWitness[\s\S]*?workerRunId:actualWorkerRunId/);
+ assert.match(worker.slice(end),/investigateOneSignedShiftContinuityIncident\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
  for(const rpc of ['claim_signed_maintenance_frozen_test_draft_v1','record_signed_maintenance_frozen_test_draft_v1','record_signed_builder_recovery_decision_v1'])assert.ok(boundary.includes(rpc),rpc);
-});
-
-
-test('worker returns the actual frozen builder receipt rather than an ASI-terminated return',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/return await generateOneSignedMaintenanceFrozenTestDraft\(/);
 });
 
 test('missing, cross-owner, wrong source, mismatched receipt or invented RED evidence never reaches the builder model',async()=>{
@@ -609,7 +621,11 @@ test('signed source broker accepts large pinned roots within its bound without b
  const {decode,limit}=new Function("const SHA=/^[a-f0-9]{40}$/;const fail=(message)=>{throw Error(message);};"+exactHelper+
   ";return {decode:decodePinnedSignedWorkerRoot,limit:SIGNED_WORKER_ROOT_MAX_BYTES};")();
  const path='api/reality/governed-employee-shift-worker.js';
- const bytes=readFileSync(new URL('../'+path,import.meta.url));
+ const current=readFileSync(new URL('../'+path,import.meta.url));
+ assert.ok(current.length>1000&&current.length<limit);
+ // Keep testing large immutable roots without requiring the thin worker
+ // to be large. Padding is fixture data, never shipped source.
+ const bytes=Buffer.concat([current,Buffer.from('\n/*'),Buffer.alloc(Math.max(0,220000-current.length),65),Buffer.from('*/\n')]);
  assert.ok(bytes.length>190000&&bytes.length<limit);
  const sha='a'.repeat(40);
  const root={type:'blob',path,size:bytes.length,sha};
@@ -721,4 +737,148 @@ test('source broker permits only its registered signed recovery RPCs',async()=>{
  assert.deepEqual(seen,names.map(name=>({name,method:'POST'})));
  await assert.rejects(()=>invoke(c,'unregistered_recovery_scope',{}),/UNREGISTERED_SOURCE_RPC/);
  assert.equal(seen.length,3);
+});
+
+test('exact repair wake revalidates at safe checkpoints and never repeats an uncertain publication',async()=>{
+ const id=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const expected={event_id:id(1),lease_id:id(2),release_claim_id:id(3),maintenance_id:maint,owner_id:owner,
+  worker_run_id:run,shift_id:shift,release_sha:sha,source_ref:claim.source_ref,
+  original_work_id:claim.original_work_id,source_head_sha:'b'.repeat(40),continuity_root_id:id(4),
+  continuity_head_sha256:hash('5'),continuity_revision:22,independent_review_receipt_sha256:hash('6'),
+  source_handoff_sha256:claim.source_handoff_sha256,source_epoch_receipt_sha256:claim.source_epoch_receipt_sha256};
+ for(const [change,modelCount,writes] of [
+  ['queued',0,0],['continuity',1,0],['draft',2,0],['lost-receipt',2,1],[null,2,1]]){
+  const f=scenario({expected,leased:{...claim,...expected},recorded:{...result,request_id:req,source_ref:expected.source_ref},change});
+  const r=await f.run();
+  assert.equal(f.modelCalls.length,modelCount,String(change));
+  assert.equal(f.calls.filter(x=>x.name==='reality_record_signed_maintenance_repair_candidate_v1').length,writes,String(change));
+  assert.equal(r.original_job_completed,false);
+  assert.equal(r.installation_authorized,false);
+  if(change==='lost-receipt'){
+   assert.equal(r.status,'SIGNED_MAINTENANCE_CANDIDATE_RECEIPT_OUTCOME_UNVERIFIED_NO_REPLAY');
+   assert.equal(f.calls.some(x=>x.name==='reality_mark_signed_maintenance_repair_candidate_unverified_v1'),false);
+  }
+  if(change===null){
+   assert.equal(r.status,'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED');
+   assert.equal(f.checks,3);
+  }
+ }
+});
+
+test('canonical repair generation refuses broad, duplicate or mismatched signed scope without model calls',async()=>{
+ const uid=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const signed={event_id:uid(1),lease_id:uid(2),release_claim_id:uid(3),maintenance_id:maint,owner_id:uid(4),
+  worker_run_id:run,shift_id:shift,release_sha:env.VERCEL_GIT_COMMIT_SHA,source_ref:claim.source_ref,
+  original_work_id:'work:'+'a'.repeat(32),source_head_sha:'b'.repeat(40),continuity_root_id:uid(5),
+  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2'),
+  source_handoff_sha256:hash('3'),source_epoch_receipt_sha256:hash('4')};
+ const canonical={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const flags={model_invocation_authorized:false,installation_authorized:false,production_changed:false,
+  original_job_completed:false,new_shift_started:false};
+ let calls=0;
+ const invoke=(expectedSignedScope,result)=>generateOneSignedMaintenanceRepairCandidate({db,env:canonical,shiftId:shift,workerRunId:run,
+  expectedSignedScope,fetchImpl:async()=>assert.fail('no model, source or provider call'),
+  readSource:async()=>assert.fail('source read before exact scope was accepted'),
+  call:async(_db,name,args)=>{
+   calls++;assert.equal(name,'reality_claim_exact_signed_maintenance_repair_candidate_v1');
+   assert.deepEqual(args,{p_event_id:signed.event_id,p_worker_run_id:run,p_lease_id:signed.lease_id,p_release_sha:signed.release_sha});
+   return result;
+  }});
+ assert.equal((await invoke(null)).status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
+ assert.equal((await invoke({...signed,worker_run_id:uid(9)})).status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
+ assert.equal(calls,0);
+ const duplicate=await invoke(signed,{status:'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY',...flags});
+ assert.equal(duplicate.status,'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY');
+ const wrong=await invoke(signed,{...signed,status:'EXISTING_SIGNED_MAINTENANCE_MODEL_CANDIDATE_LEASED',
+  original_work_id:'work:'+'0'.repeat(32),model_invocation_authorized:true});
+ assert.equal(wrong.status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READBACK_MISMATCH_NO_REPLAY');
+ assert.equal(calls,2);
+ const sql=readFileSync(new URL('../sql/reality-exact-signed-maintenance-repair-candidate-v1.sql',import.meta.url),'utf8');
+ assert.match(sql,/h\.existing_original_work_id=e\.original_work_id/);
+ assert.match(sql,/sw\.worker_lease_id=p_lease_id/);
+ assert.match(sql,/m\.independent_review_receipt_sha256=e\.source_receipt_sha256/);
+ assert.match(sql,/FOR UPDATE OF e,l,w,m/);
+ assert.match(sql,/r\.continuity_head_sha256=e\.continuity_head_sha256/);
+ assert.match(sql,/ON CONFLICT\(maintenance_id\) DO NOTHING/);
+ assert.doesNotMatch(sql,/LIMIT\s+1/i);
+});
+
+test('Universe runs only the exact witnessed candidate and requires a separate stored receipt readback',async()=>{
+ const uid=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const scope={event_id:uid(1),lease_id:uid(2),release_claim_id:uid(3),maintenance_id:maint,owner_id:uid(4),
+  worker_run_id:run,shift_id:shift,release_sha:env.VERCEL_GIT_COMMIT_SHA,source_ref:claim.source_ref,
+  original_work_id:'work:'+'a'.repeat(32),source_head_sha:'b'.repeat(40),continuity_root_id:uid(5),
+  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2'),
+  source_handoff_sha256:hash('3'),source_epoch_receipt_sha256:hash('4')};
+ const flags={execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const delivery={kind:'RESUME',event_id:scope.event_id,owner_id:scope.owner_id,shift_id:shift,release_sha:scope.release_sha};
+ const wake={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:scope.event_id,worker_run_id:run,shift_id:shift,
+  exact_repair_candidate_scope:scope,...flags};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
+  release_sha:scope.release_sha,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:scope.owner_id,shift_id:shift,
+  continuity_root_id:scope.continuity_root_id,continuity_head_sha256:scope.continuity_head_sha256,revision:22,...flags};
+ const receipt={...scope,request_id:uid(6),candidate_receipt_sha256:hash('5'),
+  independent_frozen_red_verified:false,independent_ci_verified:false,...flags};
+ const cfg={...env,VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'};
+ let generated=0,reads=0,alter=false;
+ const args={db,claim:wake,delivery,release,guard,env:cfg,runId:run,leaseId:scope.lease_id,
+  generate:async input=>{generated++;assert.equal(input.expectedSignedScope,scope);
+   return {...receipt,status:'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED'};},
+  call:async(_db,name,params)=>{reads++;assert.equal(name,'reality_read_exact_signed_maintenance_candidate_return_v1');
+   assert.deepEqual(params,{p_event_id:scope.event_id,p_worker_run_id:run,p_lease_id:scope.lease_id,
+    p_request_id:receipt.request_id,p_candidate_receipt_sha256:receipt.candidate_receipt_sha256});
+   return {...receipt,status:'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED',original_work_id:alter?'wrong':scope.original_work_id};}};
+ const denied='EXACT_SIGNED_REPAIR_CANDIDATE_WAKE_UNVERIFIED_NO_REPLAY';
+ for(const changed of [{guard:{...guard,revision:23}},{delivery:{...delivery,event_id:uid(7)}},
+  {release:{...release,worker_run_id:uid(9)}},{env:{...cfg,VERCEL_GIT_COMMIT_SHA:'d'.repeat(40)}},
+  {guard:{...guard,original_job_completed:true}},
+  {env:{...cfg,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}}])
+  assert.equal((await Universe.runClaimedMaintenanceCandidateWake({...args,...changed})).status,denied);
+ assert.equal(generated,0);assert.equal(reads,0);
+ alter=true;
+ assert.equal((await Universe.runClaimedMaintenanceCandidateWake(args)).status,denied);
+ alter=false;
+ const outcome=await Universe.runClaimedMaintenanceCandidateWake(args);
+ assert.equal(outcome.status,'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED');
+ assert.equal(outcome.original_job_completed,false);
+ assert.equal(outcome.installation_authorized,false);
+ assert.equal(generated,2);assert.equal(reads,2);
+});
+
+test('a dependency with no filename match remains selectable beyond 90 lexical distractors',async()=>{
+ const neutral='src/zeta.js';
+ const files=Array.from({length:110},(_,i)=>({path:'src/employee-qualification-'+i+'.js',sha:blob,size:buf.length}));
+ files.push({path:neutral,sha:blob,size:buf.length});
+ const manifestFiles=describeWorkerImports(
+  "import {\n guardSignedQualifiedWork as check\n} from '../../src/zeta.js';\n"+
+  "import {other} from '../../src/not-in-scope.js';",files);
+ assert.equal(manifestFiles.length,111);
+ const f=scenario({manifestFiles,binding:"guardSignedQualifiedWork",sourcePath:neutral,selectedPath:neutral,recorded:{...result,source_path:neutral}});
+ const r=await f.run();
+ assert.equal(r.status,'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED');
+ const prompt=f.modelCalls[0].input[1].content[0].text;
+ const graph=JSON.parse(prompt.split('\n').at(-1));
+ assert.deepEqual(graph.map(x=>x.path),files.map(x=>x.path));
+ assert.deepEqual(graph.at(-1).worker_imports,['guardSignedQualifiedWork']);
+ assert.ok(!prompt.includes(provider.source_body));
+ assert.equal(f.modelCalls.length,2);
+ assert.equal(r.installation_authorized,false);
+ assert.equal(r.repair_executed,false);
+});
+test('ambiguous manifests, abstention and source drift cannot reach a patch proposal',async()=>{
+ const row={path,sha:blob,size:buf.length};
+ for(const [options,count] of [
+  [{manifestFiles:[row,row]},0],[{importCount:2},0],
+  [{manifestFiles:[{...row,worker_imports:['bad name']} ]},0],
+  [{manifestFiles:[{...row,worker_imports:['aDifferentFunction']}],binding:'invented'},1],
+  [{selectedPath:''},1],[{sourceTree:'f'.repeat(40)},1]
+ ]){
+  const f=scenario(options);
+  const r=await f.run();
+  assert.equal(r.status,'SIGNED_MAINTENANCE_MODEL_CANDIDATE_NOT_VERIFIED');
+  assert.equal(f.modelCalls.length,count);
+  assert.ok(!f.calls.some(x=>x.name==='reality_record_signed_maintenance_repair_candidate_v1'));
+ }
 });

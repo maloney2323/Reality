@@ -106,6 +106,12 @@ BEGIN
  THEN RAISE EXCEPTION 'NEGATIVE_CONTROL_CONSUMED_APPROVAL'; END IF;
  receipt:=public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(7),'reality_transactional_v1');
  binding:=receipt->'provider_reservation_binding';attempt:=receipt->'provider_attempt_scope';
+ IF binding->'ppf_effect_expectation' IS DISTINCT FROM pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+    'not_a_model_forecast',true)
+ THEN RAISE EXCEPTION 'PROVIDER_EFFECT_EXPECTATION_NOT_FROZEN_BEFORE_EXECUTION';END IF;
  IF receipt->>'status' IS DISTINCT FROM 'EXACT_APPROVED_BUSINESS_EFFECT_SINGLE_USE_RESERVED'
  OR receipt->>'execution_authorized' IS DISTINCT FROM 'false' OR receipt->>'new_attempt_authorized' IS DISTINCT FROM 'false'
  OR receipt->>'provider_effect_performed' IS DISTINCT FROM 'false' OR receipt->>'provider_registration_verified' IS DISTINCT FROM 'false'
@@ -225,6 +231,43 @@ BEGIN
  THEN RAISE EXCEPTION 'UNRELATED_TERMINAL_WORKER_CREATED_INCIDENT'; END IF;
 END $$;
 SELECT 'TERMINAL_PROVIDER_RESERVATION_AUTOMATIC_INCIDENT_NO_REPLAY_VERIFIED' AS result;
+
+-- A real FAILED notification and a fresh, independently bound lease still
+-- cannot reacquire this consumed authorization. No external provider is used.
+SET ROLE service_role;
+DO $failed_retry$
+DECLARE witness jsonb; refusal jsonb; before_binding jsonb; before_attempt jsonb;
+BEGIN
+ BEGIN
+  SELECT provider_reservation_binding,provider_attempt_scope INTO STRICT before_binding,before_attempt
+  FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp()
+   WHERE claim_id=public.fid(17);
+  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
+   (claim_id,worker_key,released_at,lease_expires_at,claimed_at)
+   VALUES(public.fid(96),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes',clock_timestamp());
+  INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,worker_stage)
+   VALUES(public.fid(97),'STARTED',clock_timestamp(),'FAILED_PROVIDER_OUTCOME_RECONCILIATION');
+  witness:=public.reality_record_signed_worker_release_wake_v1(public.fid(97),public.fid(1),public.fid(2),repeat('a',40),
+   'fixture/qualified',ARRAY['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'],public.fid(96),'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
+  IF witness->>'worker_lease_id' IS DISTINCT FROM public.fid(96)::text
+   THEN RAISE EXCEPTION 'SUCCESSOR_LEASE_WITNESS_MISSING'; END IF;
+  refusal:=public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(97),'reality_transactional_v1');
+  IF refusal->>'status' IS DISTINCT FROM 'EXACT_BUSINESS_EFFECT_NOT_APPROVED_OR_ALREADY_RESERVED_NO_REPLAY'
+   OR refusal->>'effect_reserved' IS DISTINCT FROM 'false' OR refusal->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1
+      WHERE packet_id=public.fid(5) AND reserved_worker_run_id=public.fid(7)
+      AND authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
+      AND provider_reservation_binding=before_binding AND provider_attempt_scope=before_attempt)
+   THEN RAISE EXCEPTION 'FAILED_PROVIDER_OUTCOME_AUTHORIZED_REPLAY'; END IF;
+  RAISE EXCEPTION 'EXPECTED_DISPOSABLE_SUCCESSOR_LEASE_ROLLBACK';
+ EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM<>'EXPECTED_DISPOSABLE_SUCCESSOR_LEASE_ROLLBACK' THEN RAISE; END IF;
+ END;
+END $failed_retry$;
+RESET ROLE;
+SELECT 'FAILED_PROVIDER_OUTCOME_STAYS_UNREPLAYABLE_ACROSS_SIGNED_LEASES' AS result;
+
 
 
 -- Actual owner execution graph with a connector source. These are disposable

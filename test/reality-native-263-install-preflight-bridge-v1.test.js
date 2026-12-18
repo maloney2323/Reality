@@ -116,6 +116,16 @@ test('Reality Edge preflight is read-only, scoped to owner ledger and frozen sou
  assert.match(get,/method:'GET'/);
  assert.doesNotMatch(p,/reality_mark_general_repair_installed|reality_settle_authorized/);
  assert.doesNotMatch(get,/method:'(?:PUT|PATCH|POST|DELETE)'/);
- assert.match(worker,/inspectNative263ExistingFileInstallTransport/);
- assert.match(worker,/native_existing_file_install_preflight:nativeExistingFilePreflight/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')");
+ const lane=universe.slice(start,universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT')",start));
+ const broker=readFileSync(new URL('../src/reality-signed-maintenance-verified-artifact-handoff-v1.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ assert.match(lane,/artifact\.shift_id!==delivery\.shift_id/);
+ assert.match(lane,/reviewed\[k\]===artifact\[k\]/);
+ assert.match(lane,/reviewed\.installation_authorized!==false/);
+ assert.match(broker,/r\.source_read_only!==true/);
+ const release=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(release,/test\/reality-exact-maintenance-target-review-broker-v1\.test\.js/);
+ assert.match(release,/-f test\/reality-exact-maintenance-install-target-review-wake-v1\.sql/);
 });

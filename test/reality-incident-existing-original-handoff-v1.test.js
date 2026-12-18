@@ -184,3 +184,62 @@ test('the existing watchdog and signed worker are the ONLY trigger and execution
  assert.match(broker,/commit_genuine_original_recovery_v1/);
  assert.match(chat,/read_owner_incident_original_handoff_v1/);
 });
+
+const persistedRow={
+ incident_id:incident,handoff_status:'EXISTING_ORIGINAL_OBLIGATION_PRESERVED',
+ original_work_id:original,independent_observation_id:obs,
+ original_handoff_receipt_sha256:'sha256:'+'b'.repeat(64),
+ original_created_by_handoff:false,repair_executed_by_handoff:false,
+ installation_authorized:false,production_changed:false
+};
+function ambiguous({rows=[persistedRow],ledgerOwner=owner,at='record'}={}){
+ const m=mocks(),calls=[];
+ return {calls,call:async(db,name,args)=>{
+  calls.push(name);
+  if(name==='reality_commit_genuine_original_recovery_v1'&&at==='commit')throw Error('TIMEOUT');
+  if(name==='reality_record_incident_original_handoff_v1')throw Error('TIMEOUT');
+  if(name==='reality_read_owner_incident_original_handoff_v1'){
+   assert.deepEqual(args,{p_owner_id:owner});
+   return {status:'OWNER_INCIDENT_ORIGINAL_REPAIR_HANDOFF_READ_ONLY',owner_id:ledgerOwner,
+    owner_scope_verified:true,read_only:true,count:rows.length,items:rows,
+    original_job_created:false,repair_executed:false,installation_authorized:false,production_changed:false};
+  }
+  return m.call(db,name,args);
+ }};
+}
+test('a lost receipt response is reconciled with one exact read and no replay',async()=>{
+ const m=ambiguous();
+ const result=await advance({db,env,call:m.call});
+ assert.equal(result.same_original_recovery_preserved,true);
+ assert.equal(result.outcome_reobserved_after_ambiguous_reply,true);
+ assert.equal(result.observation_id,obs);
+ assert.equal(result.existing_recovery_id,recovery);
+ assert.equal(result.repair_executed,false);
+ assert.deepEqual(m.calls,[
+  'reality_claim_next_incident_original_handoff_v1','reality_commit_genuine_original_recovery_v1',
+  'reality_record_incident_original_handoff_v1','reality_read_owner_incident_original_handoff_v1'
+ ]);
+});
+test('ambiguous writes never use a different owner, original or failure observation',async()=>{
+ for(const options of [
+  {ledgerOwner:'other'},
+  {rows:[{...persistedRow,independent_observation_id:'next-observation'}]},
+  {rows:[{...persistedRow,original_work_id:'work:'+'b'.repeat(32)}]},
+  {rows:[{...persistedRow,handoff_status:'EXISTING_ORIGINAL_RECOVERY_CLAIMED'}]},
+  {rows:[persistedRow,persistedRow]},
+  {rows:[]}
+ ]){
+  const m=ambiguous(options),result=await advance({db,env,call:m.call});
+  assert.equal(result.status,'INCIDENT_EXISTING_ORIGINAL_READBACK_PENDING_NO_REPLAY');
+  assert.equal(result.same_original_recovery_preserved,false);
+  assert.equal(m.calls.length,4);
+  assert.equal(m.calls.at(-1),'reality_read_owner_incident_original_handoff_v1');
+ }
+});
+test('ambiguous recovery commitment does not write a failure, a receipt or a second commitment',async()=>{
+ const m=ambiguous({at:'commit'}),result=await advance({db,env,call:m.call});
+ assert.equal(result.status,'INCIDENT_EXISTING_ORIGINAL_READBACK_PENDING_NO_REPLAY');
+ assert.deepEqual(m.calls,[
+  'reality_claim_next_incident_original_handoff_v1','reality_commit_genuine_original_recovery_v1'
+ ]);
+});

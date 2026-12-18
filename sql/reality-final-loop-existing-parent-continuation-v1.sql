@@ -1446,6 +1446,7 @@ CREATE OR REPLACE FUNCTION public.reality_reconcile_verified_parent_universe_ret
 AS $function$
 DECLARE
  v_shift record; v_proof jsonb; d record; v_tail record;
+ v_return_event uuid; v_scope jsonb; v_lease_expires timestamptz;
  v_root uuid; v_head text; v_now timestamptz; v_iso text;
  v_event uuid; v_payload jsonb; v_refs jsonb;v_provenance jsonb;
  v_basis jsonb;v_content_hash text;v_lineage_hash text;
@@ -1481,6 +1482,34 @@ BEGIN
    'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_EXISTING_SHIFT_REQUIRED',
    'return_appended',false,'execution_authorized',false,
    'original_job_completed',false);END IF;
+ -- Select the exact signed RETURN before writing. An active worker or
+ -- oldest settlement across the shift cannot supply this event's scope.
+ BEGIN
+  SELECT e.event_id,l.lease_expires_at INTO STRICT v_return_event,v_lease_expires
+  FROM reality_internal.final_loop_resume_events_v1 e
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+   ON w.worker_run_id=p_worker_run_id AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id
+   AND w.release_claim_id=e.release_continuation_claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+   AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+   AND l.lease_expires_at>pg_catalog.clock_timestamp()
+  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+   AND run.status='STARTED' AND run.finished_at IS NULL AND run.started_at>=l.claimed_at
+  WHERE e.shift_id=p_shift_id AND e.owner_id=v_shift.owner_id
+   AND e.governed_wake_worker_run_id=p_worker_run_id AND e.state='SHADOW_PENDING'
+   AND e.parent_continuation_stage='RETURN'
+   AND e.signal_next_action='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+  FOR UPDATE OF e,l;
+ EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN
+  RETURN pg_catalog.jsonb_build_object('status','FINAL_LOOP_VERIFIED_PARENT_RETURN_EXACT_SIGNED_SCOPE_REQUIRED',
+   'return_appended',false,'execution_authorized',false,'original_job_completed',false);
+ END;
+ v_scope:=public.reality_read_final_loop_claimed_parent_continuation_v1(p_shift_id,v_return_event,p_worker_run_id);
+ IF NOT coalesce(v_scope @> pg_catalog.jsonb_build_object('status','EXACT_PARENT_CONTINUATION_VERIFIED',
+  'stage','RETURN','owner_id',v_shift.owner_id,'shift_id',p_shift_id,'worker_run_id',p_worker_run_id,
+  'event_id',v_return_event,'new_authority_granted',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RETURN pg_catalog.jsonb_build_object('status','FINAL_LOOP_VERIFIED_PARENT_RETURN_EXACT_SIGNED_SCOPE_REQUIRED',
+   'return_appended',false,'execution_authorized',false,'original_job_completed',false);END IF;
  v_proof:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
  IF v_proof->>'status'<>
      'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
@@ -1497,6 +1526,11 @@ BEGIN
     'original_job_completed',false);END IF;
  v_root:=(v_proof->>'continuity_root_id')::uuid;
  v_head:=v_proof->>'continuity_head_sha256';
+ IF v_head IS DISTINCT FROM v_scope->>'continuity_head_sha256'
+  OR v_root::text IS DISTINCT FROM v_scope->>'continuity_root_id'
+  OR v_proof->>'revision' IS DISTINCT FROM v_scope->>'continuity_revision'
+ THEN RETURN pg_catalog.jsonb_build_object('status','FINAL_LOOP_PARENT_RETURN_CANONICAL_HEAD_CHANGED_NO_REPLAY',
+  'return_appended',false,'execution_authorized',false,'original_job_completed',false);END IF;
  -- Do not allow an independent verified goal workline to override the
  -- canonical shift root. Every candidate must be a REAL previously
  -- settled, owner-approved parent with a different signed verifier.
@@ -1547,13 +1581,15 @@ BEGIN
    AND independent_run.status='COMPLETED'
  WHERE delivery.shift_id=p_shift_id
    AND delivery.owner_id=v_shift.owner_id
-   AND (NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id AND e.parent_continuation_stage IS NOT NULL)
-    OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id
-     AND e.parent_continuation_stage='RETURN' AND e.state='SHADOW_PENDING' AND e.owner_id=delivery.owner_id
-     AND e.shift_id=delivery.shift_id AND e.original_work_id=delivery.parent_original_work_id AND e.source_ref=delivery.source_ref))
+   AND delivery.plan_id::text=v_scope->>'plan_id' AND delivery.packet_id::text=v_scope->>'packet_id'
+   AND delivery.parent_original_work_id=v_scope->>'original_work_id' AND delivery.source_ref=v_scope->>'source_ref'
+   AND delivery.source_manifest_sha256=v_scope->>'source_manifest_sha256'
+   AND delivery.acceptance_contract_sha256=v_scope->>'acceptance_contract_sha256'
    AND delivery.status='SETTLED'
    AND delivery.settled_at IS NOT NULL
    AND delivery.original_settlement_receipt_id IS NOT NULL
+   AND 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    delivery.original_settlement_receipt_id::text||'|'||delivery.cross_scope_receipt_sha256,'UTF8')),'hex')=v_scope->>'prior_receipt_sha256'
    AND delivery.independent_verifier_worker_run_id IS NOT NULL
    AND delivery.independent_verifier_worker_run_id IS DISTINCT FROM
        delivery.publisher_worker_run_id
@@ -1571,7 +1607,7 @@ BEGIN
       AND already.entity_type='reality_final_loop_verified_cross_worldline_return_v1'
       AND already.event_kind='OUTCOME'
       AND already.payload->>'delivery_id'=delivery.delivery_id::text)
- ORDER BY delivery.settled_at,delivery.delivery_id LIMIT 1;
+ FOR UPDATE OF delivery;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object(
    'status','FINAL_LOOP_NO_NEW_INDEPENDENTLY_SETTLED_PARENT_TO_RETURN',
    'read_only',true,'return_appended',false,
@@ -1594,7 +1630,7 @@ BEGIN
   AND e.payload->>'shift_id'=p_shift_id::text
  ORDER BY e.assertion_time DESC,e.event_id DESC LIMIT 1 FOR UPDATE;
  IF NOT FOUND OR 'sha256:'||v_tail.lineage_hash<>v_head OR
-   v_tail.worldline_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
+   v_tail.worldline_id IS NULL OR v_lease_expires<=pg_catalog.clock_timestamp() THEN RETURN pg_catalog.jsonb_build_object(
     'status','FINAL_LOOP_PARENT_RETURN_CANONICAL_HEAD_CHANGED_NO_REPLAY',
     'return_appended',false,'execution_authorized',false,
     'original_job_completed',false);END IF;
@@ -1663,6 +1699,8 @@ BEGIN
   'owner_id',v_shift.owner_id,'shift_id',p_shift_id,
   'original_work_id',d.parent_original_work_id,'source_ref',d.source_ref,
   'source_parent_delivery_id',d.delivery_id,
+  'signed_return_event_id',v_return_event,'signed_return_worker_run_id',p_worker_run_id,
+  'prior_continuity_head_sha256',v_head,'prior_continuity_revision',v_scope->'continuity_revision',
   'source_verified_universe_event_id',d.universe_outcome_event_id,
   'continuity_root_id',v_root,'canonical_universe_return_event_id',v_event,
   'same_original_independently_verified',true,

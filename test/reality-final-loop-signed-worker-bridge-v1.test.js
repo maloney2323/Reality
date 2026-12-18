@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker as inspect,
  recordOneFinalLoopEvidenceCheckpoint as record}
  from '../src/reality-final-loop-signed-worker-bridge-v1.js';
@@ -141,15 +142,47 @@ test('same signed shift with independent proof envelope only yields bounded deci
   assert.equal(r[k],false);
 });
 
-test('signed worker source actually invokes shadow bridge without changing executors',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const rpc=readFileSync(new URL(
-  '../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(worker,/inspectFinalLoopOnExistingSignedWorker/);
- assert.match(worker,/final_loop_engine_shadow:finalLoopEngineShadow/);
- assert.match(worker,/expectedShiftId:initialGraph.shift_id/);
- assert.match(rpc,/read_current_final_loop_proof_envelope_v1/);
+
+const thinWorkerSource=()=>readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+const asyncFunction=Object.getPrototypeOf(async()=>{}).constructor;
+const ingressFixture=(n=1,head=sha('e'))=>({
+ status:'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING',owner_id:owner,shift_id:shift,
+ revision:n,continuity_head_sha256:head,
+ shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  revision:n,continuity_root_id:ledger.continuity_root_id,continuity_head_sha256:head,
+  execution_authorized:false,original_job_completed:false}
+});
+async function currentWorkerFence({views=[ingressFixture()],strict=true,signed=wake}={}){
+ const worker=thinWorkerSource();
+ const start=worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'");
+ const end=worker.indexOf('const deliveryCapability=',start);
+ assert.ok(start>=0&&end>start);
+ const fn=asyncFunction('process','wakeReceipt','shiftRpc','assertRealityUnifiedShiftGraph','inspectFinalLoopOnExistingSignedWorker',
+  'db','fetch','canonicalWakeClaim','let workerStage;\n'+worker.slice(start,end)+'\nreturn {finalLoopContinuityIngress,requireFreshFinalLoopContinuity};');
+ const seen=[];
+ const result=await fn({env:{VERCEL_ENV:'preview',REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',
+  REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:String(strict)}},
+  signed,async(_db,method)=>{assert.equal(method,'reality_read_current_shift_execution_graph_v1');seen.push('graph');return graph;},
+  (g,o)=>{assert.equal(g,graph);assert.equal(o.expectedShiftId,shift);return g;},
+  async(x)=>{assert.equal(x.graph,graph);assert.equal(x.wake,signed);seen.push('verified');return views.shift();},db,
+  async()=>assert.fail('Continuity fence attempted provider transport'),null);
+ return {...result,seen};
+}
+
+test('signed worker obtains read-only Continuity ingress on the authorized shift',async()=>{
+ const view=ingressFixture();
+ const r=await currentWorkerFence({views:[view]});
+ assert.deepEqual(r.seen,['graph','verified']);
+ assert.equal(r.finalLoopContinuityIngress,view);
+ assert.equal(r.finalLoopContinuityIngress.shared_continuity_guard.execution_authorized,false);
+ const wrong={...view,owner_id:shift};
+ await assert.rejects(currentWorkerFence({views:[wrong]}),/PREEXECUTION_FENCE_REJECTED/);
+ await assert.rejects(currentWorkerFence({signed:{...wake,status:'PULSE_UNVERIFIED'}}),/NO_SIGNED_WORKER_SCOPE/);
+ const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
+ assert.match(boundary,/read_final_loop_shared_continuity_guard_v1/);
+ assert.match(boundary,/read_final_loop_event_resume_shadow_v1/);
+ assert.match(boundary,/read_current_final_loop_proof_envelope_v1/);
 });
 
 
@@ -281,15 +314,47 @@ test('write receipt cannot authorize installation or original settlement',async(
   call:async()=>({...receipt,original_job_completed:true})});
  assert.equal(r.status,'FINAL_LOOP_DB_CHECKPOINT_RECEIPT_UNVERIFIED_NO_REPLAY');
 });
-test('one signed worker integrates readback and optional checkpoint only',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const boundary=readFileSync(new URL(
-  '../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(worker,/recordOneFinalLoopEvidenceCheckpoint/);
- assert.match(worker,/final_loop_evidence_checkpoint:finalLoopEvidenceCheckpoint/);
- assert.match(boundary,/record_final_loop_evidence_checkpoint_v1/);
-});
+
+async function exerciseWorkerCheckpoint({inspection,claim,release,delivery,lease,env,dbResult}){
+ // Run the exact handler branch, not a second implementation. Network,
+ // worker signature, and database results remain controlled fixtures.
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const start=worker.indexOf('if(canonicalWakeClaim?.exact_checkpoint_scope){');
+ const end=worker.indexOf('// Admission is its own exact source-bound event',start);
+ assert.ok(start>=0&&end>start,'checkpoint dispatch branch is missing');
+ const execute=Object.getPrototypeOf(async()=>{}).constructor(
+  'canonicalWakeClaim','requireFreshFinalLoopContinuity','assertRealityUnifiedShiftGraph','shiftRpc',
+  'db','wakeReceipt','readSignedWorkerReleaseWitness','Universe','governedWakeScope','actualWorkerRunId',
+  'governedWakeClaimId','isDurablyCompletedShiftWorkerPulse','attestCompletion','releaseCompletedWake','res',
+  'let workerStage,durableWorkerCompletion;\n'+worker.slice(start,end));
+ const calls=[];
+ const cas=async(_db,rpc,args)=>{
+  assert.equal(rpc,'reality_record_final_loop_evidence_checkpoint_v1');
+  assert.equal(args.p_original_work_id,claim.exact_checkpoint_scope.original_work_id);
+  assert.equal(args.p_expected_revision,inspection.revision);
+  assert.equal(args.p_worker_run_id,run);
+  calls.push('checkpoint');return dbResult;
+ };
+ const universe={
+  async recordExactSignedFinalLoopCheckpoint(args){
+   return Universe.recordExactSignedFinalLoopCheckpoint({...args,env,call:cas});
+  },
+  readSignedPostActionUniverseFeedback(){assert.fail('published before the next signed wake');}
+ };
+ const response=execute(claim,async()=>{calls.push('fresh');return inspection;},
+  (g,options)=>{assert.equal(options.expectedShiftId,shift);return g;},
+  async(_db,rpc,args)=>{
+   if(rpc==='reality_read_current_shift_execution_graph_v1')return graph;
+   assert.equal(rpc,'reality_record_employee_shift_worker_pulse_v1');
+   assert.equal(args.p_status,'WAKE_COMPLETED');assert.equal(args.p_shift_id,shift);
+   calls.push('pulse');return wake;
+  },db,wake,async g=>{assert.equal(g,graph);calls.push('witness');return {signedWorkerDurableReleaseWake:release};},
+  universe,delivery,run,lease,(pulse,id)=>pulse===wake&&id===shift,
+  async()=>{calls.push('attest');return true;},async()=>{calls.push('lease_release');return true;},
+  {status:(code)=>({json:(body)=>{calls.push('publish_receipt_only');return {code,body};}})});
+ try{return {result:await response,calls};}catch(error){return {error,calls};}
+}
+
 
 
 test('canonical Final Loop consumes current qualified next action without granting execution',async()=>{
@@ -524,6 +589,13 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  assert.equal(good.shared_continuity_guard.handoffs[0].qualifier_receipt_sha256,sha('9'));
  assert.deepEqual(good.shared_continuity_guard.handoffs[0].unresolved_proof_gates,
   ['CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED']);
+ const frontier=good.shared_continuity_guard.operational_positions[0];
+ assert.equal(frontier,good.shared_continuity_guard.handoffs[0].operational_position);
+ assert.equal(frontier.position,'OPEN_PENDING_PROOF');
+ assert.equal(frontier.source_ref,source);
+ assert.equal(frontier.original_work_id,work);
+ assert.equal(frontier.new_attempt_authorized,false);
+ assert.equal(frontier.learning_application_verified,false);
  // Exercise the actual bridge output, not a manually enriched recovery fixture.
  const pr='https://github.com/maloney2323/Reality/pull/307';
  const raw=rawGraph();
@@ -575,6 +647,11 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  const acceptedPartial=await observe(partial);
  assert.equal(acceptedPartial.status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
  assert.deepEqual(acceptedPartial.shared_continuity_guard.handoffs[0].execution_spine_readback,partial);
+ const uncertain=acceptedPartial.shared_continuity_guard.operational_positions[0];
+ assert.equal(uncertain.position,'PROVIDER_OUTCOME_UNKNOWN');
+ assert.equal(uncertain.original_obligation_open,true);
+ assert.equal(uncertain.reconcile_before_new_attempt,true);
+ assert.equal(uncertain.replay_authorized,false);
  assert.equal((await observe({...partial,canonical_return_committed:true,
   canonical_return_event_id:partial.historical_subset_return_event_id,
   canonical_return_head_sha256:partial.historical_subset_return_head_sha256})).status,
@@ -591,7 +668,19 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  const terminal={...partial,status:'SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN',
   signed_observation_count:2,observations:[historic,failed],
   historical_subset_return_event_id:null,historical_subset_return_head_sha256:null};
- assert.equal((await observe(terminal)).status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
+ const observedFailed=await observe(terminal);
+ assert.equal(observedFailed.status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
+ assert.equal(observedFailed.shared_continuity_guard.operational_positions[0].position,'PROVIDER_OUTCOME_UNKNOWN');
+ const observedCompleted=await observe({...terminal,fenced_count:1,signed_observation_count:1,observations:[historic]});
+ const pendingReturn=observedCompleted.shared_continuity_guard.operational_positions[0];
+ assert.equal(pendingReturn.position,'OBSERVATION_AWAITING_LEDGER_RETURN');
+ assert.equal(pendingReturn.independent_original_outcome_verified,false);
+ assert.equal(pendingReturn.reconcile_before_new_attempt,true);
+ const committed=await observe({...terminal,fenced_count:1,signed_observation_count:1,observations:[historic],
+  status:'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  canonical_return_event_id:partial.historical_subset_return_event_id,canonical_return_head_sha256:sha('e')});
+ assert.equal(committed.shared_continuity_guard.operational_positions[0].position,'OBSERVATION_RETURNED_ORIGINAL_OPEN');
+ assert.equal(committed.shared_continuity_guard.operational_positions[0].original_obligation_open,true);
  for(const bad of [{worker_failure_attested:false},{provider_outcome_unknown:false},
   {worker_failure_stage:'FOREIGN_STAGE'},{worker_completed:true},
   {model_artifact_recorded:true},{provider_outcome_verified:true},{replay_authorized:true}]){
@@ -604,6 +693,18 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
   'FINAL_LOOP_SHARED_CONTINUITY_EXECUTION_READBACK_CONFLICT');
  assert.equal(good.shared_continuity_guard.handoffs[0].universe_return_verified,false);
  assert.equal(good.executor_invoked,false);
+ const terminalLedger=async(reconciled)=>caller(async(db,name)=>name==='reality_read_final_loop_shared_continuity_guard_v1'?
+  {...guard,obligations:[{...guard.obligations[0],status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',
+   independent_original_outcome_verified:true,universe_return_verified:true,terminal_ledger_reconciled:reconciled,
+   next_qualified_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'}]}:load(db,name),{env:state});
+ const uncommitted=(await terminalLedger(false)).shared_continuity_guard.operational_positions[0];
+ assert.equal(uncommitted.position,'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN');
+ assert.equal(uncommitted.original_obligation_open,true);
+ const settled=(await terminalLedger(true)).shared_continuity_guard.operational_positions[0];
+ assert.equal(settled.position,'INDEPENDENTLY_SETTLED');
+ assert.equal(settled.original_obligation_open,false);
+ assert.equal(settled.next_qualified_action,null);
+ assert.equal(settled.learning_application_verified,false);
  for(const [mutation,expected] of [
   [{...guard,execution_authorized:true},
    'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID'],
@@ -658,44 +759,55 @@ test('shared guard is enforced by the existing checkpoint writer, not by a model
 });
 
 
-test('signed worker connects the same Continuity/verifier BEFORE its first operational executor and AFTER Universe return',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const boundary=readFileSync(new URL(
-  '../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- const i=worker.indexOf("workerStage='CONTINUOUS_QUALIFICATION_INBOX_RECONCILIATION'");
- const q=worker.indexOf("workerStage='CONTINUITY_QUALIFICATION_GOVERNED_ROUTE'");
- const gate=worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'");
- const effect=worker.indexOf("workerStage='EXACT_APPROVED_BUSINESS_EFFECT_SIGNED_HANDOFF'");
- const maintenance=worker.indexOf("workerStage='SIGNED_MAINTENANCE_REGISTERED_EXECUTOR_HANDOFF'");
- const universe=worker.indexOf("workerStage='SIGNED_MAINTENANCE_POSTINSTALL_UNIVERSE_RECONCILIATION'");
- const returnFence=worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'");
- const publish=worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",returnFence);
- const exactStart=worker.indexOf('if(claimedEvidenceCapability){');
- const exact=worker.slice(exactStart,i);
- assert.ok(exactStart>0&&exactStart<i);
- assert.match(exact,/suspensionEventId:governedWakeScope.event_id/);
- assert.match(exact,/reality_observe_final_loop_suspension_investigation_v1/);
- assert.match(exact,/return res.status\(200\).json/);
- assert.match(exact,/evidenceHandlers\.get\(mode.key\)/);
- assert.match(exact,/const outcome=await handler\(\)/);
- assert.ok(exact.indexOf('const witness=await shiftRpc')<exact.indexOf('const outcome=await handler()'));
- assert.ok(exact.indexOf('const outcome=await handler()')<exact.indexOf('const pulse=await shiftRpc'));
- assert.ok(exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult)')>exact.indexOf('const outcome=await handler()'));
- assert.ok(exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult)')<exact.indexOf('const pulse=await shiftRpc'));
- for(const name of ['reality_record_signed_worker_release_wake_v1','reality_record_employee_shift_worker_pulse_v1','reality_record_signed_worker_actual_run_v1','reality_release_governed_shift_worker_run_v1'])
-  assert.equal(exact.split(name).length-1,1);
- assert.ok(exact.indexOf('reality_release_governed_shift_worker_run_v1')<exact.indexOf('return res.status(200).json'));
+
+test('worker verifies the same Continuity root before dispatch and on return',async()=>{
+ const r=await currentWorkerFence({views:[ingressFixture(),ingressFixture(),ingressFixture(2,sha('a'))]});
+ const before=await r.requireFreshFinalLoopContinuity();
+ const after=await r.requireFreshFinalLoopContinuity();
+ assert.equal(before.shared_continuity_guard.continuity_root_id,after.shared_continuity_guard.continuity_root_id);
+ assert.equal(after.revision,2);assert.equal(after.continuity_head_sha256,sha('a'));
+ assert.deepEqual(r.seen,['graph','verified','graph','verified','graph','verified']);
+ const worker=thinWorkerSource();
+ const exact=worker.slice(worker.indexOf('if(claimedEvidenceCapability){'),worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'"));
+ const witness=exact.indexOf('const witness=await shiftRpc'), invoke=exact.indexOf('const outcome=await handler()');
+ const verified=exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult');
+ const close=exact.indexOf('const pulse=await shiftRpc');
+ assert.ok(witness>=0&&witness<invoke&&invoke<verified&&verified<close);
+ assert.match(exact,/Universe\.runClaimedSuspensionInvestigation\(\{db,claim:claimedEvidenceReceipt,/);
+ assert.match(exact,/delivery:governedWakeScope,release:signedEvidenceWitness,workerRunId:actualWorkerRunId/);
+ assert.doesNotMatch(exact,/reality_observe_final_loop_suspension_investigation_v1/);
+ const recoveredEvent='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee';
+ const workerRun='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeef';
+ const releaseSha='1'.repeat(40);
+ const noEffect={execution_authorized:false,original_job_completed:false,production_changed:false,
+  replay_authorized:false,new_attempt_authorized:false,installation_authorized:false};
+ const delivery={kind:'RESUME',event_id:recoveredEvent,shift_id:shift,owner_id:owner,release_sha:releaseSha};
+ const claim={...noEffect,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',investigation_only:true,
+  event_id:recoveredEvent,shift_id:shift,owner_id:owner,worker_run_id:workerRun};
+ const release={...noEffect,status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',
+  worker_run_id:workerRun,shift_id:shift,release_sha:releaseSha};
+ const receipt=sha('d');
+ const outcome=await Universe.runClaimedSuspensionInvestigation({db,delivery,claim,release,workerRunId:workerRun,
+  investigate:async input=>{
+   assert.equal(input.suspensionEventId,recoveredEvent);
+   return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',incident_id:recoveredEvent,investigation_receipt_sha256:receipt};
+  },
+  call:async(_db,rpc,args)=>{
+   assert.equal(rpc,'reality_observe_final_loop_suspension_investigation_v1');
+   assert.deepEqual(args,{p_shift_id:shift,p_event_id:recoveredEvent,p_worker_run_id:workerRun,
+    p_incident_id:recoveredEvent,p_receipt_sha256:receipt});
+   return {...noEffect,status:'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK',
+    event_id:recoveredEvent,worker_run_id:workerRun,incident_id:recoveredEvent,
+    investigation_receipt_sha256:receipt,previous_attempt_budget_preserved:true};
+  }});
+ assert.equal(outcome.safeResult,'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK');
  assert.doesNotMatch(exact,/claim_final_loop_child_review_v1|execute_signed_continuity_recovery_v1/);
- assert.ok(i>0&&i<q&&q<gate&&gate<effect&&effect<maintenance);
- assert.ok(universe>maintenance&&returnFence>universe&&publish>returnFence);
- assert.match(worker,/FINAL_LOOP_SHARED_CONTINUITY_PREEXECUTION_FENCE_REJECTED/);
- assert.match(worker,/FINAL_LOOP_SHARED_CONTINUITY_RETURN_FENCE_REJECTED/);
- assert.match(worker,/final_loop_continuity_ingress:finalLoopContinuityIngress/);
- assert.match(worker,/final_loop_continuity_return:finalLoopContinuityReturn/);
- assert.match(boundary,/read_final_loop_shared_continuity_guard_v1/);
- assert.match(boundary,/read_final_loop_event_resume_shadow_v1/);
- assert.doesNotMatch(worker,/strictContinuityCycle\s*\?\s*true/);
+ const fence=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const feedback=worker.indexOf('await Universe.readSignedPostActionUniverseFeedback({',fence);
+ const pulse=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",feedback);
+ assert.ok(fence>0&&feedback>fence&&pulse>feedback);
+ assert.match(worker.slice(fence,feedback),/await requireFreshFinalLoopContinuity\(\)/);
+ assert.match(worker.slice(feedback,pulse),/ingress:currentReviewContinuity.shared_continuity_guard/);
 });
 
 
@@ -727,7 +839,7 @@ test('signed cross-source recovery cannot relabel one original as another',()=>{
 });
 
 
-test('independent provider settlement returns to the ORIGINAL canonical Continuity workline without a second scheduler',()=>{
+test('independent provider settlement returns to the ORIGINAL canonical Continuity workline without a second scheduler',async()=>{
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const root=readFileSync(new URL(
@@ -741,11 +853,36 @@ test('independent provider settlement returns to the ORIGINAL canonical Continui
   import.meta.url),'utf8');
  assert.match(boundary,/reconcile_verified_parent_universe_return_v1/);
  assert.match(worker,/reality_reconcile_verified_parent_universe_return_v1/);
- const before=worker.indexOf("workerStage='FINAL_LOOP_INDEPENDENT_UNIVERSE_TO_CONTINUITY_RETURN'");
- assert.ok(before>worker.indexOf('advanceOneFinalLoopParentDelivery'));
- assert.ok(before<worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'"));
- assert.match(worker,/FINAL_LOOP_VERIFIED_CANONICAL_RETURN_RECEIPT_INVALID/);
- assert.match(worker,/final_loop_verified_canonical_return:finalLoopVerifiedCanonicalReturn/);
+ const start=worker.indexOf("if(parent.stage==='RETURN'){");
+ const end=worker.indexOf("throw Error('FINAL_LOOP_PARENT_UNKNOWN_STAGE')",start);
+ assert.ok(start>=0&&end>start);
+ const actualReturn=asyncFunction('parent','shiftRpc','db','wakeReceipt','actualWorkerRunId','governedWakeScope',
+  worker.slice(start,end));
+ const event='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee';
+ const parent={stage:'RETURN',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:source,
+  continuity_root_id:ledger.continuity_root_id,continuity_head_sha256:sha('e'),continuity_revision:1};
+ const receipt={...parent,status:'FINAL_LOOP_VERIFIED_PARENT_RETURN_DURABLY_RECONCILED',
+  signed_return_event_id:event,signed_return_worker_run_id:run,
+  prior_continuity_head_sha256:parent.continuity_head_sha256,prior_continuity_revision:parent.continuity_revision,
+  return_appended:true,same_original_independently_verified:true,new_effect_executed:false,new_authority_granted:false,
+  production_changed:false};
+ const invoke=result=>actualReturn(parent,async(_db,rpc,args)=>{
+  assert.equal(rpc,'reality_reconcile_verified_parent_universe_return_v1');
+  assert.deepEqual(args,{p_shift_id:shift,p_worker_run_id:run});
+  return result;
+ },db,wake,run,{event_id:event});
+ assert.equal((await invoke(receipt)).verified_parent_return,true);
+ for(const drift of [{original_work_id:'work:'+'f'.repeat(32)},{source_ref:source+'/other'},
+  {signed_return_event_id:shift},{signed_return_worker_run_id:shift},
+  {prior_continuity_head_sha256:sha('b')},{continuity_root_id:shift},
+  {prior_continuity_revision:2},{new_effect_executed:true},{new_authority_granted:true}])
+  await assert.rejects(invoke({...receipt,...drift}),/FINAL_LOOP_PARENT_CANONICAL_RETURN_UNVERIFIED/);
+ const installed=readFileSync(new URL('../sql/reality-final-loop-existing-parent-continuation-v1.sql',import.meta.url),'utf8');
+ const writer=installed.slice(installed.indexOf('CREATE OR REPLACE FUNCTION public.reality_reconcile_verified_parent_universe_return_v1'));
+ assert.match(writer,/reality_read_final_loop_claimed_parent_continuation_v1\(p_shift_id,v_return_event,p_worker_run_id\)/);
+ assert.match(writer,/delivery\.parent_original_work_id=v_scope->>'original_work_id'/);
+ assert.match(writer,/FOR UPDATE OF e,l/);
+ assert.doesNotMatch(writer.slice(0,writer.indexOf('END $function$')),/ORDER BY delivery\.settled_at/);
  assert.match(root,/FINAL_LOOP_CANONICAL_FIRST_SIGNAL_ROOT_UNVERIFIED/);
  assert.match(root,/event_kind='RAW_SIGNAL'/);
  assert.match(bridge,/source_universe_outcome_event_id/);
@@ -804,33 +941,32 @@ test('signed checkpoint acknowledges only independently rebounded event subscrip
  assert.match(writer,/continuity_revision=p_expected_revision\+1/);
  assert.match(writer,/event_subscriptions_rebound_to_next_revision/);
  assert.doesNotMatch(writer,/net\.http_post|cron\.unschedule/);
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true/);
+ // Worker closeout ordering is exercised through the exact dispatch branch
+ // with both acknowledged and refused database outcomes below.
 });
 
 
-test('effect-capable Final Loop cannot bypass shared Continuity or reuse stale ingress between executors',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/if\(finalLoopEffectsRequested&&!strictContinuityCycle\)\s*throw Error\('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE'\)/);
- const helper=worker.slice(worker.indexOf('const requireFreshFinalLoopContinuity=async(scopedGraph=null)=>'),worker.indexOf('// Existing signed worker performs ONLY independent readback before choosing'));
- assert.match(helper,/scopedGraph\?\?await shiftRpc\(db,'reality_read_current_shift_execution_graph_v1'/);
- assert.match(helper,/expectedShiftId:wakeReceipt\.shift_id/);
- assert.match(helper,/await inspectFinalLoopOnExistingSignedWorker/);
- assert.match(helper,/guard\.continuity_root_id!==prior\?\.continuity_root_id/);
- assert.match(helper,/fresh\.revision<prior\.revision/);
- assert.match(helper,/guard\.continuity_head_sha256!==fresh\.continuity_head_sha256/);
- assert.match(helper,/guard\.execution_authorized!==false/);
- assert.match(helper,/lastFinalLoopContinuity=fresh/);
- // Child routing now has an additional isolated accepted-goal guard.
- const child=worker.slice(worker.indexOf("if(process.env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true')"),worker.indexOf('// The same authorized signed worker handles bounded integration AFTER'));
- assert.match(child,/await requireFreshFinalLoopContinuity\(\);\s*try\{[\s\S]*?selectStagedRegisteredCapabilities\(\{[\s\S]*?graph:freshChildGraph,[\s\S]*?finalLoopChildReview=stagedReviewCapability\?await advanceOneFinalLoopChildReview\(/);
- assert.equal((child.match(/advanceOneFinalLoopChildReview\(/g)||[]).length,1);
- assert.match(child,/FINAL_LOOP_CHILD_CURRENT_APPROVED_ISOLATED_ROUTE_REQUIRED/);
- for(const call of ['finalLoopParentIntegration=\n     await advanceOneFinalLoopParentIntegration','finalLoopParentDelivery=await advanceOneFinalLoopParentDelivery']){
-  const at=worker.indexOf(call);
-  assert.ok(at>0,call);
-  assert.match(worker.slice(at-100,at),/await requireFreshFinalLoopContinuity\(\);\s*try\{\s*$/);
+
+test('effect-capable Final Loop refuses stale, foreign or authorizing Continuity after an independent read',async()=>{
+ await assert.rejects(currentWorkerFence({strict:false}),/EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE/);
+ const live=ingressFixture(2,sha('a'));
+ for(const view of [
+  ingressFixture(),ingressFixture(2,sha('b')),
+  {...live,shared_continuity_guard:{...live.shared_continuity_guard,continuity_root_id:shift}},
+  {...live,shared_continuity_guard:{...live.shared_continuity_guard,execution_authorized:true}}
+ ]){
+  const route=await currentWorkerFence({views:[live,view]});
+  await assert.rejects(route.requireFreshFinalLoopContinuity(),/INTERLAYER_CONTINUITY_FENCE_REJECTED/);
  }
+ const src=thinWorkerSource();
+ const start=src.indexOf('if(selectedEventHandler){'),end=src.indexOf('finalLoopChildReview=await selectedEventHandler();',start);
+ assert.ok(start>=0&&end>start);
+ const branch=src.slice(start,end);
+ assert.match(branch,/await requireFreshFinalLoopContinuity\(\)/);
+ assert.match(branch,/atDispatch\.revision!==currentReviewContinuity\.revision/);
+ assert.match(branch,/atDispatch\.continuity_head_sha256!==currentReviewContinuity\.continuity_head_sha256/);
+ assert.match(branch,/EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY/);
+ assert.match(src,/readCurrentContinuity:requireFreshFinalLoopContinuity/);
 });
 
 test('canonical observation return preserves event lineage and never replays stale work',()=>{
@@ -972,4 +1108,114 @@ test('registered evidence modes cannot mark a missing outcome as a successful wa
  assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('unknown',verified[0][1]),false);
  for(const status of ['SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN','PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED','PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'])
   assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',status),true);
+});
+
+test('signed exact checkpoint uses the second candidate only and preserves the database causal fence',async()=>{
+ const first=work,second='work:'+'2'.repeat(32);
+ const other='https://github.com/maloney2323/Reality/issues/302';
+ const event='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee',lease='ffffffff-ffff-4fff-ffff-ffffffffffff';
+ const root='cccccccc-cccc-4ccc-cccc-cccccccccccc',releaseSha='a'.repeat(40);
+ const strict={...checkpointEnv,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',VERCEL_GIT_COMMIT_SHA:releaseSha};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:sha('e'),revision:1,execution_authorized:false};
+ const scope={owner_id:owner,shift_id:shift,event_id:event,worker_run_id:run,lease_id:lease,original_work_id:second,
+  source_ref:other,continuity_root_id:root,continuity_head_sha256:sha('e'),continuity_revision:1,
+  frozen_shift_scope_sha256:sha('2'),decision:'REFRESH',reason_code:'CANONICAL_ACCEPTANCE_PENDING'};
+ const inspection={...expectedInspection,owner_id:owner,shared_continuity_guard:guard,checkpoint_candidates:[
+  {original_work_id:first,source_ref:source},{original_work_id:second,source_ref:other}]};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,worker_run_id:run,
+  execution_authorized:false,production_changed:false,exact_checkpoint_scope:scope};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
+  release_sha:releaseSha,release_activated:false};
+ const calls=[];
+ const invoke=(response,changes={})=>Universe.recordExactSignedFinalLoopCheckpoint({
+  db,wake,claim,release,inspection,delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:releaseSha},
+  runId:run,leaseId:lease,env:strict,call:async(_db,rpc,args)=>{
+   assert.equal(rpc,'reality_record_final_loop_evidence_checkpoint_v1');
+   assert.equal(args.p_original_work_id,second);assert.equal(args.p_expected_revision,1);
+   calls.push(args);return response;
+  },...changes});
+ const durable={...receipt,original_work_id:second,shared_continuity_guard_verified:true,
+  shared_continuity_observation_sha256:sha('e'),next_continuity_revision:2,event_subscriptions_rebound_to_next_revision:0};
+ for(const bad of [{leaseId:event},{claim:{...claim,event_id:lease}},
+  {claim:{...claim,exact_checkpoint_scope:{...scope,continuity_revision:2}}},
+  {claim:{...claim,exact_checkpoint_scope:{...scope,source_ref:source}}},
+  {inspection:{...inspection,checkpoint_candidates:[...inspection.checkpoint_candidates,inspection.checkpoint_candidates[1]]}}]){
+  const rejected=await invoke(durable,bad);
+  assert.notEqual(rejected.evidence_checkpoint_acknowledged,true);
+ }
+ assert.equal(calls.length,0);
+ const refused=await invoke({status:'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'});
+ assert.equal(refused.status,'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED');
+ assert.notEqual(refused.evidence_checkpoint_acknowledged,true);
+ const result=await invoke(durable);
+ assert.equal(calls.length,2);
+ assert.equal(result.original_work_id,second);
+ assert.equal(result.evidence_checkpoint_acknowledged,true);
+ assert.equal(result.event_subscriptions_rebound_to_next_revision,0);
+ assert.equal(result.successor_signed_wake_verified,false);
+ const unsigned=await record({db,wake,workerRunId:run,inspection,env:strict,call:async()=>assert.fail('unsigned checkpoint wrote')});
+ assert.equal(unsigned.status,'FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_REQUIRED');
+ const branch={inspection,claim,release,lease,env:strict,
+  delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:releaseSha}};
+ const close=await exerciseWorkerCheckpoint({...branch,dbResult:{...durable,event_subscriptions_rebound_to_next_revision:2}});
+ assert.ifError(close.error);
+ assert.deepEqual(close.calls,['fresh','witness','checkpoint','pulse','attest','lease_release','publish_receipt_only']);
+ assert.equal(close.result.code,200);
+ assert.equal(close.result.body.event_subscriptions_rebound_to_next_revision,2);
+ assert.equal(close.result.body.universe_publication_deferred_until_next_signed_wake,true);
+ assert.equal(close.result.body.successor_signed_wake_verified,false);
+ assert.equal(close.result.body.final_loop_universe_feedback,undefined);
+ assert.equal(close.result.body.final_loop_executive_brief,undefined);
+ for(const [dbResult,code] of [
+  [{status:'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'},'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'],
+  [{...durable,next_continuity_revision:3},'FINAL_LOOP_DURABLE_CHECKPOINT_SUBSCRIPTION_CAS_UNVERIFIED_NO_REPLAY']
+ ]){
+  const hold=await exerciseWorkerCheckpoint({...branch,dbResult});
+  assert.equal(hold.error?.message,code);
+  assert.deepEqual(hold.calls,['fresh','witness','checkpoint']);
+ }
+});
+
+test('Universe returns invocation evidence to the same original and same root before acknowledging it',async()=>{
+ const event='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee', runId='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeef';
+ const rootId='99999999-9999-4999-8999-999999999999';
+ const releaseSha='1'.repeat(40),head=sha('a'),nextHead=sha('b'),observationHash=sha('d');
+ const noEffect={execution_authorized:false,original_job_completed:false,production_changed:false,replay_authorized:false};
+ const delivery={kind:'RESUME',event_id:event,shift_id:shift,owner_id:owner,release_sha:releaseSha};
+ const claim={...noEffect,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',ledger_return_only:true,
+  event_id:event,shift_id:shift,owner_id:owner,worker_run_id:runId,original_work_id:work,source_ref:source,
+  continuity_head_sha256:head,continuity_revision:8,observation_sha256:observationHash};
+ const release={...noEffect,status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',
+  worker_run_id:runId,shift_id:shift,release_sha:releaseSha};
+ const obligation={original_work_id:work,source_ref:source,continuity_identity_verified:true,qualifier_digest_verified:true,
+  source_proof_verified:true,independent_original_outcome_verified:false,execution_spine_readback:{
+   status:'SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN',observation_sha256:observationHash,
+   provider_outcome_verified:false,replay_authorized:false}};
+ const guard={...noEffect,status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:owner,shift_id:shift,
+  continuity_root_id:rootId,continuity_head_sha256:head,revision:8,obligations:[obligation]};
+ const written={...noEffect,status:'FINAL_LOOP_SPINE_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  revision:9,event_id:event,continuity_head_sha256:nextHead,observation_sha256:observationHash};
+ const after={...guard,revision:9,continuity_head_sha256:nextHead,obligations:[{...obligation,execution_spine_readback:{
+  status:'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  canonical_return_event_id:event,canonical_return_head_sha256:nextHead,observation_sha256:observationHash}}]};
+ const input={db,claim,delivery,release,workerRunId:runId};
+ const runWith=(responses,calls)=>Universe.returnClaimedUniverseInvocationEvidence({...input,
+  call:async(_db,rpc,args)=>{
+   calls.push([rpc,args]);assert.ok(responses.length>0);return responses.shift();
+  }});
+ const accepted=[], denied=[],crossed=[];
+ const yes=await runWith([guard,written,after],accepted);
+ assert.equal(yes.safeResult,'LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN');
+ assert.deepEqual(accepted.map(x=>x[0]),['reality_read_final_loop_shared_continuity_guard_v1',
+  'reality_return_final_loop_invocation_observations_v1','reality_read_final_loop_shared_continuity_guard_v1']);
+ assert.equal(accepted[1][1].p_original_work_id,work);
+ assert.equal(accepted[1][1].p_expected_head_sha256,head);
+ await assert.rejects(runWith([{...guard,obligations:[{...obligation,original_work_id:'work:'+'9'.repeat(32)}]}],denied),
+  /LEDGER_RETURN_CURRENT_EVIDENCE_UNVERIFIED/);
+ assert.equal(denied.length,1);
+ assert.equal((await runWith([guard,written,{...after,continuity_root_id:event}],crossed)).safeResult,
+  'LEDGER_RETURN_UNVERIFIED_NO_REPLAY');
+ assert.equal(crossed.filter(x=>x[0]==='reality_return_final_loop_invocation_observations_v1').length,1);
 });

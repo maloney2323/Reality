@@ -6,12 +6,86 @@ on:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'test/reality-chat-verified-experience-approval-v1.test.js'
+      - 'src/reality-chat-verified-experience-approval-v1.js'
+      - 'scripts/qualify-reality-universe-relations-v1.mjs'
+      - 'src/reality-model-gateway-v0.1.js'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'src/reality-governed-auto-trigger-v1.0.js'
+      - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'src/reality-calendar-evidence-queue-binding-v1.js'
+      - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
+      - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
+      - 'src/reality-independent-external-outcome-readback-v1.js'
+      - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
+      - 'api/reality/universe-independent-outcome-queue.js'
+      - 'test/reality-independent-external-outcome-readback-v1.test.js'
+      - 'src/reality-independent-verifier-recheck-v1.js'
+      - 'test/reality-independent-verifier-recheck-v1.test.js'
+      - 'src/reality-external-universe-inquiry-queue-v1.js'
+      - 'src/reality-isolated-external-universe-host-v1.js'
+      - 'src/reality-isolated-exact-operation-ledger-v1.js'
+      - 'src/reality-github-actions-test-outcome-v1.js'
+      - 'test/reality-isolated-exact-operation-ledger-v1.test.js'
+      - 'test/reality-github-actions-test-outcome-v1.test.js'
+      - 'test/reality-isolated-external-universe-host-v1.test.js'
+      - 'api/reality/universe-external-evidence-queue.js'
+      - 'test/reality-external-universe-inquiry-queue-v1.test.js'
+      - 'test/reality-saved-work-fresh-evidence-v1.test.js'
+      - 'test/reality-chat-exact-reply-readback-v1.test.js'
+      - 'api/reality/personal-chat.js'
+      - 'src/reality-chat-universe-cognitive-projection-v1.js'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
+      - 'test/reality-calendar-evidence-feed-v1.test.js'
+      - 'test/reality-calendar-exact-read-v1.test.js'
+      - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
   pull_request:
     paths:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'test/reality-chat-verified-experience-approval-v1.test.js'
+      - 'src/reality-chat-verified-experience-approval-v1.js'
+      - 'scripts/qualify-reality-universe-relations-v1.mjs'
+      - 'src/reality-model-gateway-v0.1.js'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'src/reality-governed-auto-trigger-v1.0.js'
+      - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'src/reality-calendar-evidence-queue-binding-v1.js'
+      - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
+      - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
+      - 'src/reality-independent-external-outcome-readback-v1.js'
+      - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
+      - 'api/reality/universe-independent-outcome-queue.js'
+      - 'test/reality-independent-external-outcome-readback-v1.test.js'
+      - 'src/reality-independent-verifier-recheck-v1.js'
+      - 'test/reality-independent-verifier-recheck-v1.test.js'
+      - 'src/reality-external-universe-inquiry-queue-v1.js'
+      - 'src/reality-isolated-external-universe-host-v1.js'
+      - 'src/reality-isolated-exact-operation-ledger-v1.js'
+      - 'src/reality-github-actions-test-outcome-v1.js'
+      - 'test/reality-isolated-exact-operation-ledger-v1.test.js'
+      - 'test/reality-github-actions-test-outcome-v1.test.js'
+      - 'test/reality-isolated-external-universe-host-v1.test.js'
+      - 'api/reality/universe-external-evidence-queue.js'
+      - 'test/reality-external-universe-inquiry-queue-v1.test.js'
+      - 'test/reality-saved-work-fresh-evidence-v1.test.js'
+      - 'test/reality-chat-exact-reply-readback-v1.test.js'
+      - 'api/reality/personal-chat.js'
+      - 'src/reality-chat-universe-cognitive-projection-v1.js'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
+      - 'test/reality-calendar-evidence-feed-v1.test.js'
+      - 'test/reality-calendar-exact-read-v1.test.js'
+      - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
 
 jobs:
@@ -22,4 +96,83 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js
+      - run: node --test test/reality-independent-verifier-recheck-v1.test.js test/reality-chat-exact-reply-readback-v1.test.js test/reality-saved-work-fresh-evidence-v1.test.js test/reality-chat-verified-experience-approval-v1.test.js test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js test/reality-isolated-exact-operation-ledger-v1.test.js test/reality-github-actions-test-outcome-v1.test.js
+
+  calendar-evidence-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-qualification-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify durable Calendar receipts and cursor fences on PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/calendar-db"/{sql,test,supabase/migrations}
+          cp sql/reality-calendar-evidence-delivery-v1.sql sql/reality-external-universe-inquiry-v1.sql sql/reality-ppf-saved-request-deadlines-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
+          cp test/reality-calendar-evidence-delivery-v1.pg.sql test/reality-ppf-owner-time-observations-v1.sql "$RUNNER_TEMP/calendar-db/test/"
+          cp supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql "$RUNNER_TEMP/calendar-db/supabase/migrations/"
+          docker cp "$RUNNER_TEMP/calendar-db" "$POSTGRES_CONTAINER:/tmp/calendar-db"
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/calendar-db/test/reality-ppf-owner-time-observations-v1.sql
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/calendar-db/test/reality-calendar-evidence-delivery-v1.pg.sql
+
+  bounded-real-universe-reasoning:
+    needs: test
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/refactor/universe-thin-worker-20261208' &&
+      contains(github.event.head_commit.message, '[qualify-universe-relations]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Qualify original and additional fictional cases twice with bounded grading
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
+        run: node scripts/qualify-reality-universe-relations-v1.mjs
+
+  astra-universe-comparison:
+    needs: test
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/refactor/universe-thin-worker-20261208' &&
+      contains(github.event.head_commit.message, '[compare-universe-astra]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compare Astra on identical fictional cases using the unchanged Mini grader
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
+          REALITY_PPF_COMPARISON_MODEL: gpt-6.3-astra
+        run: node scripts/qualify-reality-universe-relations-v1.mjs
+

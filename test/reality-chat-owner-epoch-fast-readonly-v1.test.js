@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readPrivateChatGoalPublicationEpoch}
  from '../src/reality-private-chat-store-v0.1.js';
+import {Universe} from '../src/reality-universe-interface-v1.js';
+import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
+import {planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const conversation='9d5b6de1-ecf0-42d8-a86a-b9c5396a4139';
 const savedRequest='821e77db-9cba-44cd-9bfb-a7492291a7ac';
@@ -72,9 +75,8 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  assert.ok(readOnly.length>0);
  assert.match(readOnly,/publishPrivateConversationReply\(session/);
  // Preserve the old fast path and the bounded comprehensive assessment path.
- assert.match(readOnly,/const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection\(text,recent\)/);
- assert.match(readOnly,/const wantsContext=!routineSocial&&!designDiscussion&&/);
- assert.match(readOnly,/const evidenceBudgetMs=comprehensiveRead\?12000:5000/);
+ assert.match(readOnly,/const readNeeds=planAuthenticatedChatReads\(\{message:text,origin:originSignal,readPlan,/);
+ assert.match(readOnly,/wantsContext,comprehensiveRead,evidenceBudgetMs\}=readNeeds/);
  assert.match(readOnly,/timeoutMs:comprehensiveRead\?evidenceBudgetMs:1800/);
  assert.match(readOnly,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
  assert.match(readOnly,/AbortSignal\.timeout\(evidenceBudgetMs-500\)/);
@@ -92,4 +94,31 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  assert.match(api,/stage='ASSISTANT_DURABILITY_READBACK'/);
  assert.match(store,/reality_read_execution_epoch/);
  assert.doesNotMatch(store,/grant.*authorization|auto.*install/i);
+});
+
+
+test('server read routing keeps conversation bounded and cannot erase required Continuity proof',async()=>{
+ for(const [message,purpose,domains,budget] of [
+  ['Qué gusto verte','CONVERSATION',[],5000],
+  ['Was there any movement on what we left open?','STATUS',['SHIFT'],12000],
+  ['¿Hubo avances con lo pendiente?','STATUS',['SHIFT'],12000],
+  ['Could you show what tools are already available?','OWNER_CONTEXT',['CAPABILITIES'],12000],
+ ]){
+  const sourceRef='supabase:reality_chat_messages:'+savedRequest;
+  const origin=Universe.receiveAuthenticatedOrigin({message,sourceRef,requestId:savedRequest,observedAt:'2026-12-13T09:00:00Z'});
+  const readPlan=await interpretPrivateChatRead({message,sourceRef,requestId:savedRequest,
+   origin,apiKey:'test-only',model:'test-model',fetchImpl:async()=>Response.json({
+    status:'completed',output_text:JSON.stringify({purpose,domains,quote:message})
+   })});
+  assert.ok(readPlan);
+  const input={message,origin,readPlan};
+  const result=planAuthenticatedChatReads(input);
+  assert.equal(result.evidenceBudgetMs,budget);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.domain('SHIFT'),domains.includes('SHIFT'));
+  const strict=planAuthenticatedChatReads({...input,workInstruction:true});
+  assert.equal(strict.sourceRequired,true);
+  assert.equal(strict.evidenceBudgetMs,12000);
+  assert.throws(()=>planAuthenticatedChatReads({...input,readPlan:{...readPlan}}),/SCOPE_MISMATCH/);
+ }
 });

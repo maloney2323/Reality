@@ -6,7 +6,11 @@ import {selectBacklogSourceReviewCandidates,buildBacklogSourceReviewShift}
 import {buildRileyTaylorCombinedWorkOrders} from '../src/reality-riley-taylor-combined-work-orders-v1.js';
 const url=id=>'https://github.com/maloney2323/Reality/issues/'+id;
 const item=(id,category='bugs',score=95)=>({
- title:'Internal finding '+id,category,finding_id:'catalog:'+id.toString(16).padStart(32,'0'),
+ title:'Internal finding '+id,category,
+ source_category_ids:[category],source_label_ids:[{
+  bugs:'software_engineering',operations:'infrastructure_operations',
+  customer:'sales_customer_success',security:'quality_security_reliability'
+ }[category]],finding_id:'catalog:'+id.toString(16).padStart(32,'0'),
  finding_type:'OPEN_ISSUE',source:'github_issues',state:'TRACKED_NEEDS_REVIEW',
  evidence_refs:[url(id)],value_assessment:{triage_score:score}
 });
@@ -24,6 +28,13 @@ test('existing signed work order contains only reconciled Work sources and cover
  assert.deepEqual(combined.tasks.map(t=>t.source_ref),[url(2),url(35)]);
  assert.ok(combined.tasks.every(x=>x.current_source_review_done===false&&x.installation_authorized===false));
  assert.equal(combined.execution_started,false);
+});
+test('an unclassified or conflicting source cannot be promoted by its title or score',()=>{
+ const review=selectBacklogSourceReviewCandidates(catalog([
+  {...item(40,'operations'),source_category_ids:[],source_label_ids:[]},
+  {...item(41,'operations'),source_category_ids:['operations','bugs']},item(42,'operations')
+ ]),[]);
+ assert.deepEqual(review.shortlist.map(x=>x.evidence_refs[0]),[url(42)]);
 });
 test('no independently reconciled issue means no startable work batch',()=>{
  const review=selectBacklogSourceReviewCandidates(catalog([item(1)]),[]);

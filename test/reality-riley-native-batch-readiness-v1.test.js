@@ -151,11 +151,15 @@ test('Reality distinguishes eligible model selection from proven signed tool exe
  assert.equal(y.source_original_work_id,null);
  assert.equal(y.new_shift_required,false);
 });
-test('the actual worker reports capability self-diagnosis on each wake',()=>{
+test('an exact verified wake reports an unconnected capability rather than generic success',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/diagnoseRealityNativeCapabilityGap\(/);
- assert.match(worker,/native_capability_handoff_diagnosis:nativeCapabilityDiagnosis/);
- assert.match(worker,/RILEY_NATIVE_CAPABILITY_HANDOFF_NOT_CONNECTED/);
+ const stage=worker.indexOf("workerStage='EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED'");
+ const blocked=worker.slice(stage,worker.indexOf("throw Error('EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED')",stage));
+ assert.match(blocked,/canonicalWakeClaim\.event_id===governedWakeScope\.event_id/);
+ assert.match(blocked,/canonicalWakeClaim\.worker_run_id===actualWorkerRunId/);
+ assert.match(blocked,/adapter_invoked:false,execution_authorized:false,installation_authorized:false/);
+ assert.match(worker,/signed_capability_handoff_diagnosis:signedCapabilityHandoffDiagnosis/);
+ assert.doesNotMatch(blocked,/issues\/263|read_owner_market_repair_proofs/);
  assert.doesNotMatch(worker,/automaticallyInstallRileyWithoutOwnerApproval/);
 });

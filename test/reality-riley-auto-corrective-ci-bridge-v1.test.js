@@ -147,21 +147,48 @@ test('same registered corrective CI capability selects exact original or retry e
    {candidate:{...candidate,installation_authorized:true}},
    {candidate:{...candidate,original_job_completed:true}}
   ])assert.equal(selectCorrectiveCiCapability({...input,...invalid}),null);
+  // Mirror the real broker, which returns v2 scope from its selected
+  // Ledger row, not from the caller's expected_scope request.
+  const brokerRow={
+   attempt_id:candidate.attempt_id,attempt_number:candidate.attempt_number,
+   owner_id:candidate.owner_id,shift_id:candidate.shift_id,
+   source_commit_sha:candidate.source_commit_sha,proposed_sha256:candidate.proposed_sha256,
+   model_response_id:candidate.model_response_id
+  };
+  const providerReceipt={status:'CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI',
+   ...(selected.version===2?brokerRow:{}),
+   original_work_id:candidate.original_work_id,original_job_completed:false,
+   installation_authorized:false,production_changed:false};
   let calls=0;
-  const result=await continueRileyCorrectiveModelIntoIndependentCI({db,env,
+  const runReceipt=receipt=>continueRileyCorrectiveModelIntoIndependentCI({db,env,
    version:selected.version,expectedScope:selected.expectedScope,
    fetchImpl:async(_url,request)=>{
     calls++;
     assert.deepEqual(JSON.parse(request.body).expected_scope,selected.expectedScope);
-    return {ok:true,json:async()=>({status:'CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI',
-     original_work_id:base.original_work_id,original_job_completed:false,
-     installation_authorized:false,production_changed:false})};
+    return {ok:true,json:async()=>receipt};
    }});
+  const result=await runReceipt(providerReceipt);
   assert.equal(calls,1);
   assert.equal(result.status,'CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI');
+  if(selected.version===2){
+   for(const field of Object.keys(brokerRow)){
+    const incomplete={...providerReceipt};
+    delete incomplete[field];
+    const refused=await runReceipt(incomplete);
+    assert.equal(refused.status,'ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH',field);
+    assert.equal(refused.installation_authorized,false);
+   }
+   const refused=await runReceipt({...providerReceipt,attempt_number:candidate.attempt_number+1});
+   assert.equal(refused.status,'ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH');
+  }
  }
  const source=readFileSync(new URL('../supabase/functions/reality-riley-auto-corrective-ci-v1/index.ts',import.meta.url),'utf8');
  const fence=source.indexOf("refuse('SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT')");
- assert.ok(fence>source.lastIndexOf('validClaim(c,recovery);')&&fence<source.lastIndexOf('return await stageOrObserve('));
+ const selection=source.lastIndexOf('const c=await rpc(recovery?');
+ const terminal=source.lastIndexOf("if(recovery&&c.status==='SAME_ORIGINAL_RECOVERY_CI_TERMINAL_RECEIPT_READ_ONLY')");
+ const validate=source.lastIndexOf('validClaim(c,recovery);');
+ const brokerToken=source.lastIndexOf("const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')");
+ const dispatch=source.lastIndexOf('return await stageOrObserve(');
+ assert.ok(selection>=0&&selection<fence&&fence<terminal&&terminal<validate&&validate<brokerToken&&brokerToken<dispatch);
  assert.match(source,/fields.some\(k=>!Object.hasOwn\(expected,k\)\|\|expected\[k\]!==c\[k\]\)/);
 });

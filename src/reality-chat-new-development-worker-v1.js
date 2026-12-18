@@ -281,13 +281,25 @@ function excerpt(src,instruction){
 // genuine capability queue; its model output remains untrusted and uninstalled.
 export async function generateNextSignedChatDevelopmentDraft({
  db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc,
- ownerScope=null,recoveryMode=false
+ ownerScope=null,recoveryMode=false,expectedSignedWake=null,workerRunId=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||
     db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
     !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
     typeof fetchImpl!=='function'||typeof callRpc!=='function')
   return hold('CHAT_NEW_DEVELOPMENT_SIGNED_PREVIEW_REQUIRED');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ const exactOrdinary=!recoveryMode&&expectedSignedWake!==null&&
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
+ if(canonical&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT'&&!exactOrdinary)
+  return hold('EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_WAKE_REQUIRED');
+ if(exactOrdinary&&(ownerScope!==null||!WORK.test(expectedSignedWake.original_work_id||'')||
+    !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(expectedSignedWake.source_ref||'')))
+  return hold('EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_SCOPE_UNVERIFIED');
+ if((canonical&&recoveryMode&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||(!recoveryMode&&!exactOrdinary)||
+  !UUID.test(workerRunId||'')||!UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.lease_id||'')||
+  !UUID.test(expectedSignedWake.owner_id||'')||expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return hold('EXACT_SIGNED_CHAT_RECOVERY_DRAFT_WAKE_REQUIRED');
  const apiKey=String(env.REALITY_STANDALONE_OPENAI_API_KEY||
   env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-5.4');
@@ -303,7 +315,11 @@ export async function generateNextSignedChatDevelopmentDraft({
  const scoped=ownerScope!==null;
  if(recoveryMode&&scoped)
   return hold('SIGNED_CHAT_RECOVERY_SERVICE_ONLY_NO_OWNER_OVERRIDE');
- const claim=await callRpc(db,recoveryMode?
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha}:null;
+ const claim=exact?await callRpc(db,exactOrdinary?'reality_claim_exact_saved_chat_development_v1':
+  'reality_claim_exact_signed_chat_recovery_draft_v1',exact,{fetchImpl}):
+  await callRpc(db,recoveryMode?
    'reality_claim_next_signed_chat_recovery_candidate_v1':scoped?
    'reality_claim_chat_new_development_signed_v3':
    'reality_claim_chat_new_development_release_v2',
@@ -312,6 +328,11 @@ export async function generateNextSignedChatDevelopmentDraft({
      p_conversation_id:ownerScope.conversation_id,
      p_request_id:ownerScope.request_id}:{})},
   {fetchImpl});
+ if(exact&&(claim?.wake_event_id!==exact.p_event||claim.owner_id!==expectedSignedWake.owner_id))
+  return hold('EXACT_SIGNED_CHAT_RECOVERY_DRAFT_CLAIM_UNVERIFIED');
+ if(exactOrdinary&&(claim?.original_work_id!==expectedSignedWake.original_work_id||
+   claim.source_ref!==expectedSignedWake.source_ref))
+  return hold('EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CLAIM_UNVERIFIED');
  if(scoped&&claim?.status==='SIGNED_NEW_DEVELOPMENT_SOURCE_LEASED'&&
     (claim.owner_id!==ownerScope.owner_id||
      claim.conversation_id!==ownerScope.conversation_id||
@@ -650,4 +671,42 @@ export async function generateNextSignedChatDevelopmentDraft({
   return hold('CHAT_NEW_DEVELOPMENT_'+failure,{
    original_work_id:claim.original_work_id});
  }
+}
+
+
+// Called by the signed worker after the governed trigger chooses this exact
+// action. Keep model invocation in the existing builder, not in Universe.
+export async function runExactSavedChatDevelopmentWake({
+ db,env=process.env,delivery,claim,release,runId,leaseId,callRpc=shiftRpc,fetchImpl=fetch
+}={}){
+ const denied=()=>hold('EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_WAKE_UNVERIFIED_NO_REPLAY');
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT'||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !UUID.test(delivery?.event_id||'')||!UUID.test(delivery?.owner_id||'')||!UUID.test(leaseId||'')||
+  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
+  claim.shift_id!==delivery.shift_id||claim.worker_run_id!==runId||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==delivery.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false)
+  return denied();
+ try{
+  const draft=await generateNextSignedChatDevelopmentDraft({db,env,workerRunId:runId,
+   expectedSignedWake:{...delivery,lease_id:leaseId,original_work_id:claim.original_work_id,source_ref:claim.source_ref},
+   callRpc,fetchImpl});
+  if(draft?.status!=='CHAT_NEW_DEVELOPMENT_CODE_DRAFT_GENERATED'||draft.original_work_id!==claim.original_work_id||
+   !/^sha256:[a-f0-9]{64}$/.test(draft.candidate_sha256||'')||draft.independent_ci_verified!==false||
+   draft.original_job_completed!==false||draft.installation_authorized!==false||draft.production_changed!==false)
+   return denied();
+  const receipt=await callRpc(db,'reality_ack_exact_saved_chat_development_v1',{
+   p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha,p_candidate_sha256:draft.candidate_sha256
+  },{fetchImpl,timeoutMs:5000});
+  if(receipt?.status!=='EXACT_SAVED_CHAT_DEVELOPMENT_DRAFT_REOBSERVED'||receipt.owner_id!==delivery.owner_id||
+   receipt.shift_id!==delivery.shift_id||receipt.wake_event_id!==delivery.event_id||
+   receipt.original_work_id!==claim.original_work_id||receipt.candidate_sha256!==draft.candidate_sha256||
+   receipt.durable_chat_goal_receipt_reobserved!==true||receipt.independent_ci_verified!==false||
+   [receipt.execution_authorized,receipt.installation_authorized,receipt.original_job_completed,
+    receipt.production_changed,receipt.replay_authorized].some(v=>v!==false))return denied();
+  return Object.freeze({...receipt});
+ }catch{return denied();}
 }

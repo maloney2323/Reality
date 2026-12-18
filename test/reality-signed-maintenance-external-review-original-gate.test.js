@@ -131,13 +131,15 @@ test('SQL ties signed independent review and existing original to same owner, wa
  ]) assert.ok(sql.includes(s),s);
  assert.doesNotMatch(sql,/\bUPDATE reality_internal|\bDELETE FROM|cron\.schedule|net\.http_post/i);
 });
-test('existing signed worker uses review and original final gate without new shift or approval',()=>{
+test('the separate signed reviewer returns exact evidence without installing or settling',()=>{
  const s=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(s,/independentlyReviewOneStagedMaintenanceRegression\(/);
- assert.match(s,/workerRunId:actualWorkerRunId/);
- assert.match(s,/reality_read_same_original_postmaintenance_gate_v1/);
- assert.match(s,/signed_external_maintenance_review:signedExternalMaintenanceReview/);
- assert.match(s,/same_original_postmaintenance_gate:sameOriginalPostmaintenanceGate/);
+ const u=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(s,/Universe\.runClaimedContinuityIndependentReview\(/);
+ assert.match(s,/reviewEventId:governedWakeScope.event_id/);
+ assert.match(s,/Universe\.projectClaimedInvestigationReviewReturn\(/);
+ assert.match(s,/Universe\.hasVerifiedEvidenceCapabilityOutcome\(/);
+ assert.match(u,/HISTORICAL_SOURCE_REVIEWED_CURRENT_SOURCE_PENDING/);
+ assert.match(u,/PINNED_REVIEW_RECEIPT_SCOPE_UNVERIFIED_NO_REPLAY/);
  const b=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  assert.match(b,/read_next_signed_maintenance_external_review_v1/);
  assert.match(b,/record_signed_maintenance_external_review_v1/);

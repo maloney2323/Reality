@@ -48,8 +48,11 @@ test('real adapter paginates 175 messages and reorders them earliest first',asyn
   verifiedConversationTurns:got.turns,
  });
  assert.equal(c.source_message_count,175);
- assert.ok(c.older_user_conditions.some(x=>x.source_ref==='base44:PersonalMessage:msg-0001'&&
-  x.exact_user_text.includes('homeowner approves')),JSON.stringify(c.older_user_conditions));
+ assert.deepEqual(c.older_user_conditions,[]);
+ const originalPassage=c.older_user_source_passages.find(x=>x.source_ref==='base44:PersonalMessage:msg-0001');
+ assert.equal(originalPassage?.exact_user_text,original);
+ assert.equal(originalPassage?.kind,'PENDING_SEMANTIC_REVIEW');
+ assert.equal(originalPassage?.execution_authorized,false);
  assert.match(c.earliest_available_user_message.text,/construction estimate/);
  assert.ok(c.recent_turns.every(x=>x.source_ref!=='base44:PersonalMessage:msg-0001'));
 });

@@ -44,8 +44,11 @@ export function validateCandidate(output,source){
  // record. No model output is a command, authorization, or independent test.
  return Object.freeze({patch,proposed});
 }
-export async function sourceFromGitHub({commit,fetchImpl}){
- const url=BASE+'/contents/'+TARGET+'?ref='+commit;
+export async function sourceFromGitHub({commit,fetchImpl,sourcePath=TARGET,expectedBlob=null}){
+ if(!SHA.test(commit||'')||!/^src\/[A-Za-z0-9_./-]+[.]js$/.test(sourcePath||'')||
+    sourcePath.includes('..')||sourcePath.includes('//')||(sourcePath!==TARGET&&!SHA.test(expectedBlob||'')))
+  fail('EXACT_GIT_SOURCE_SCOPE_INVALID');
+ const url=BASE+'/contents/'+sourcePath+'?ref='+commit;
  let reply;
  try{reply=await fetchImpl(url,{
   method:'GET',cache:'no-store',redirect:'error',
@@ -56,7 +59,7 @@ export async function sourceFromGitHub({commit,fetchImpl}){
  })}catch{fail('EXACT_GITHUB_SOURCE_UNAVAILABLE')}
  if(!reply?.ok)fail('EXACT_GITHUB_SOURCE_UNVERIFIED');
  const value=await reply.json().catch(()=>null);
- if(value?.path!==TARGET||value.encoding!=='base64'||
+ if(value?.path!==sourcePath||value.encoding!=='base64'||(expectedBlob!==null&&value.sha!==expectedBlob)||
     typeof value.content!=='string'||!SHA.test(value.sha||'')||
     !Number.isSafeInteger(value.size)||value.size<400||
     value.size>55000)

@@ -203,6 +203,11 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
  <p id="rileyNextActionText">Reading the current owner shift and excluding previously settled source work from a new draft.</p>
  <button id="rileyHistoryToggle" type="button" aria-expanded="false" aria-controls="rileyLiveProgressPanel">Show previous shift's receipts and investigation</button>
 </details>
+<details id="realityCeoQualificationApproval" class="team-value section-fold" aria-live="polite" open hidden>
+ <summary>CEO review qualification</summary>
+ <p data-ceo-review-note></p>
+ <button type="button" hidden disabled>Approve one advisory review</button>
+</details>
 <details id="realityUnfinishedMaintenance" class="team-value section-fold" aria-label="Unfinished Reality internal maintenance work" aria-live="polite" hidden>
  <summary id="realityUnfinishedMaintenanceTitle">Unfinished maintenance from earlier shifts</summary>
  <div id="realityUnfinishedMaintenanceRows"></div>
@@ -293,6 +298,7 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
 <summary>Reality Chat · Expand conversation and message Reality</summary>
 <div id="thread" role="log" aria-live="polite" aria-label="Reality conversation"></div>
 <p id="status" class="status" role="status" aria-live="polite">Ready.</p>
+<p>Use <a href="/chat">Chat</a> to prepare and review a shift proposal, or the shift controls above for an exact verified work batch.</p>
 <form id="composer" class="composer">
 <textarea id="prompt" maxlength="6000" placeholder="Message Reality…" aria-label="Message Reality"></textarea>
 <button id="send" type="submit">Send</button>
@@ -302,7 +308,7 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
 <p id="startup" class="status" role="status">Checking your Reality session…</p>
 </div>
 <script type="module">
-import {interpretSignedInChatShiftCommand,safeShiftReadbackState}
+import {safeShiftReadbackState}
  from '/reality-owner-chat-shift-command-v1.js';
 (()=>{
 'use strict';
@@ -2254,7 +2260,34 @@ async function refreshShiftStatus(){
        'VERIFIED_CURRENT_OWNER_EXECUTION'&&
        data.shift_execution_graph?.shift_id===activeState.shift_id?
         data.shift_execution_graph:null;
-      if(currentBlocker==='RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED'){
+      const exactRepairUnverified=[
+       'WORKER_EXACT_SAME_ORIGINAL_RECOVERY_UNVERIFIED',
+       'WORKER_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_UNVERIFIED',
+       'WORKER_EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED_UNVERIFIED'
+      ].includes(currentBlocker);
+      const exactRepairAwaitingTest=[
+       'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED',
+       'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED'
+      ].includes(currentBlocker);
+      if(currentBlocker==='SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED'){
+       showRileyNextAction('OWNER WORK NOT VERIFIED · Keep the existing shift',
+        'Reality verified the source handoff, but has not verified the exact owner business job and what counts as completion. '+
+        'A maintenance repair does not settle that job. Do not start a duplicate shift.');
+      }else if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'){
+       showRileyNextAction('REPAIR REJECTED · Independent frozen test failed',
+        'The independent test reproduced the failure on the exact correction. This receipt does not approve installation. '+
+        'Any next correction must use the existing shift and its authorization; you do not need to authorize another batch.');
+      }else if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_OUTCOME_UNCONFIRMED'){
+       showRileyNextAction('REPAIR OUTCOME UNCONFIRMED · Reconciliation needed',
+        'Reality must reconcile the recorded outcome before it can retry. Do not start a duplicate shift.');
+      }else if(exactRepairUnverified){
+       showRileyNextAction('BLOCKED AT REPAIR EXECUTION · Your shift remains authorized',
+        'The latest signed worker could not verify this repair step. No successful repair or installation is confirmed by this receipt. '+
+        'Check the existing shift’s recovery evidence. Do not start a duplicate shift.');
+      }else if(exactRepairAwaitingTest){
+       showRileyNextAction('CORRECTION RECORDED · Independent test not confirmed',
+        'The signed worker recorded a candidate on the existing shift. This receipt does not prove the candidate passed testing or is approved for installation.');
+      }else if(currentBlocker==='RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED'){
        showRileyNextAction('REPAIR REJECTED · Independent owner-scope test failed',
         'Reality generated and tested a revised candidate for issue #263. '+
         'The independent original-job suite rejected it because an owner-identity mismatch '+
@@ -2300,9 +2333,13 @@ async function refreshShiftStatus(){
         briefing.verified_source_checks>=0&&briefing.verified_source_checks<=5?
         briefing.verified_source_checks:null;
       const block=activeState.status==='AWAITING_EXACT_ORIGINAL_WORK'?
-        (currentBlocker==='RILEY_REPAIR_CANDIDATE_AND_CANONICAL_QUEUE_NOT_READY'?
-         ' REPAIR EXECUTION BLOCKER: original #263 is admitted, but no tested model-written candidate is staged and no canonical capability job is eligible. This is not a verified code repair. The existing shift must continue without duplicate authorization.':
-         ' QUALIFICATION BLOCKER: source checks are complete but the exact canonical original-job execution is not yet independently eligible. This is NOT a completed repair. Do not start another shift.') :'';
+        (exactRepairUnverified?
+         ' REPAIR EXECUTION BLOCKER: the exact repair step was not verified. Do not start another shift.':
+         exactRepairAwaitingTest?
+         ' CORRECTION RECORDED: the worker receipt does not establish independent testing or installation.':
+         currentBlocker==='RILEY_REPAIR_CANDIDATE_AND_CANONICAL_QUEUE_NOT_READY'?
+         ' REPAIR EXECUTION BLOCKER: no tested repair is staged and no canonical capability job is eligible. This is not a verified repair. The existing shift remains authorized.':
+         ' QUALIFICATION BLOCKER: the exact canonical original-job execution was not independently confirmed. This is not a verified repair. Do not start another shift.') :'';
       node.textContent='Existing '+(activeState.completion_bound?
        'completion-bound job batch':'time-boxed '+activeState.duration_hours+'h shift')+' · '+activeState.status+
         ' · '+activeState.shift_id+' · '+
@@ -2519,6 +2556,192 @@ async function authorizeShiftFromChat(command){
       'original-job admission for consequential repairs. No installation or production change was authorized.'+batch
   };
 }
+function attachUniverseReadback(node,conversationId,requestId){
+  const button=textNode('button','Check current evidence');
+  const adviceButton=textNode('button','Ask Universe what to investigate');
+  const evidenceButton=textNode('button','Choose a verified outcome to share');
+  button.type=adviceButton.type=evidenceButton.type='button';
+  evidenceButton.hidden=true;
+  const evidencePanel=document.createElement('div');
+  evidencePanel.setAttribute('aria-live','polite');
+  const loadChoices=async()=>{
+    evidenceButton.disabled=true;
+    evidencePanel.textContent='Checking verified outcomes…';
+    try{
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        universe_verified_experience_choices:'1'});
+      const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
+      const digest=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         data.status!=='EXACT_CHAT_VERIFIED_EXPERIENCE_CHOICES'||data.provider_read_authorized!==false||
+         data.execution_authorized!==false||!digest(data.source_head_sha256)||
+         !Array.isArray(data.choices)||data.choices.length>5||
+         data.choices.some(c=>!uuid(c?.target_event_id)||!digest(c?.target_receipt_sha256)||
+           !digest(c?.verifier_receipt_sha256)||!['CONFIRMED','DISPROVEN'].includes(c?.disposition)||
+           typeof c.observation_preview!=='string'||typeof c.source_system!=='string'||
+           !(c.approval_id===null||uuid(c.approval_id))))throw Error('Universe choices unverified');
+      evidencePanel.replaceChildren(textNode('p',data.choices.length?
+        'Choose an independently verified outcome to share with this saved request and its deadline inquiries. This does not authorize new data collection or business actions.':
+        'No eligible verified outcomes are available to share for this request.'));
+      for(const item of data.choices){
+        const row=document.createElement('div');
+        const state=textNode('p',item.approval_id?'Shared with this request.':'Not shared with this request.');
+        const choice=textNode('button',item.approval_id?'Revoke sharing':'Share this outcome');
+        choice.type='button';
+        row.append(textNode('p',item.source_system+' · '+(item.disposition==='CONFIRMED'?'Confirmed':'Disproven')+
+          ': '+item.observation_preview),state,choice);
+        evidencePanel.append(row);
+        choice.addEventListener('click',async()=>{
+          if(choice.disabled)return;
+          choice.disabled=true;
+          const action=item.approval_id?'revoke':'approve';
+          const approvalId=item.approval_id||crypto.randomUUID();
+          try{
+            const result=await json(API,{method:'POST',signal:AbortSignal.timeout(10000),
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({conversation_id:conversationId,request_id:requestId,
+                universe_verified_experience_approval:{action,approval_id:approvalId,
+                 source_head_sha256:data.source_head_sha256,target_event_id:item.target_event_id,
+                 target_receipt_sha256:item.target_receipt_sha256,verifier_receipt_sha256:item.verifier_receipt_sha256}})});
+            if(result.conversation_id!==conversationId||result.request_id!==requestId||
+               result.approval_id!==approvalId||result.target_event_id!==item.target_event_id||
+               result.provider_read_authorized!==false||result.execution_authorized!==false||
+               result.status!==(action==='approve'?'EXACT_CHAT_VERIFIED_EXPERIENCE_APPROVED':'EXACT_CHAT_VERIFIED_EXPERIENCE_REVOKED'))
+              throw Error('Universe link receipt unconfirmed');
+            item.approval_id=action==='approve'?approvalId:null;
+            state.textContent=action==='approve'?'Shared with this request.':'Sharing revoked.';
+            if(action==='approve'){choice.textContent='Revoke sharing';choice.disabled=false;}
+          }catch{
+            state.textContent='The result could not be confirmed. Refresh the outcomes before trying again.';
+          }
+        });
+      }
+    }catch{
+      evidencePanel.textContent='Verified outcomes could not be read.';
+    }finally{evidenceButton.disabled=false;}
+  };
+  evidenceButton.addEventListener('click',loadChoices);
+  const freshButton=textNode('button','Manage one-time evidence reads');
+  freshButton.type='button';
+  freshButton.hidden=true;
+  const freshPanel=document.createElement('div');
+  freshPanel.setAttribute('aria-live','polite');
+  const loadFreshChoices=async()=>{
+    freshButton.disabled=true;
+    freshPanel.textContent='Checking saved inquiry and deadline choices…';
+    try{
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        universe_fresh_evidence_choices:'1'});
+      const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
+      const digest=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         data.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||data.provider_read_authorized!==false||
+         data.execution_authorized!==false||!digest(data.source_head_sha256)||
+         !Array.isArray(data.entries)||data.entries.length>6||!Array.isArray(data.targets)||data.targets.length>5)
+        throw Error('Evidence read choices unconfirmed');
+      freshPanel.replaceChildren(textNode('p','Allow one read of the selected Calendar record for this inquiry or deadline. This does not start work or authorize changes to Calendar.'));
+      if(!data.targets.length)freshPanel.append(textNode('p','No eligible records are available for a new read.'));
+      for(const entry of data.entries){
+        const inquiry=entry.entry_kind==='SAVED_CHAT_INQUIRY'&&entry.entry_id===requestId;
+        if(!inquiry&&entry.entry_kind!=='TEMPORAL_OBSERVATION')throw Error('Unconfirmed inquiry');
+        const title=inquiry?'This saved inquiry':'Deadline: '+new Date(entry.due_at).toLocaleString();
+        const row=document.createElement('div');
+        row.append(textNode('p',title));
+        freshPanel.append(row);
+        if(entry.state==='REVOKED'||entry.state==='CLOSED'){
+          row.append(textNode('p',entry.state==='REVOKED'?'Revoked. This approval cannot be reused.':'This deadline was already observed.'));
+          continue;
+        }
+        const revoke=entry.state==='APPROVED';
+        if(!revoke&&(entry.state!=='AVAILABLE'||!data.targets.length))continue;
+        const select=document.createElement('select');
+        select.setAttribute('aria-label','Calendar record for '+title);
+        const initial=textNode('option','Select a Calendar record');
+        initial.value='';
+        select.append(initial);
+        data.targets.forEach((item,i)=>{
+          const option=textNode('option',new Date(item.observed_at).toLocaleString()+' · '+item.observation_preview);
+          option.value=String(i);
+          select.append(option);
+        });
+        if(!revoke)row.append(select);
+        const actionButton=textNode('button',revoke?'Revoke this read approval':'Allow one read');
+        actionButton.type='button';
+        actionButton.disabled=!revoke;
+        select.addEventListener('change',()=>{actionButton.disabled=select.value==='';});
+        const state=textNode('p',revoke?'A read approval was recorded.':'');
+        row.append(actionButton,state);
+        actionButton.addEventListener('click',async()=>{
+          if(actionButton.disabled)return;
+          const target=revoke?entry:select.value!==''?data.targets[Number(select.value)]:null;
+          if(!target||!uuid(target.target_event_id)||!digest(target.target_receipt_sha256))return;
+          actionButton.disabled=select.disabled=true;
+          const approvalId=revoke?entry.approval_id:crypto.randomUUID();
+          try{
+            const r=await json(API,{method:'POST',signal:AbortSignal.timeout(10000),
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({conversation_id:conversationId,request_id:requestId,
+                universe_fresh_evidence_approval:{action:revoke?'revoke':'approve',approval_id:approvalId,
+                 entry_kind:entry.entry_kind,entry_id:entry.entry_id,source_head_sha256:data.source_head_sha256,
+                 target_event_id:target.target_event_id,target_receipt_sha256:target.target_receipt_sha256}})});
+            if(r.conversation_id!==conversationId||r.request_id!==requestId||r.approval_id!==approvalId||
+               r.entry_id!==entry.entry_id||r.entry_kind!==entry.entry_kind||r.target_event_id!==target.target_event_id||
+               r.execution_authorized!==false||
+               r.status!==(revoke?'EXACT_SAVED_WORK_FRESH_REVOKED':'EXACT_SAVED_WORK_FRESH_APPROVED'))
+              throw Error('Read approval receipt unconfirmed');
+            await loadFreshChoices();
+          }catch{
+            state.textContent='The result could not be confirmed. Refresh the choices before trying again.';
+          }
+        });
+      }
+    }catch{
+      freshPanel.textContent='Evidence read choices could not be confirmed.';
+    }finally{freshButton.disabled=false;}
+  };
+  freshButton.addEventListener('click',loadFreshChoices);
+  const report=document.createElement('div');
+  report.setAttribute('role','status');
+  const refresh=async(requestAdvice)=>{
+    button.disabled=adviceButton.disabled=true;
+    report.textContent='Checking Reality’s evidence…';
+    try{
+      const signal=AbortSignal.timeout(10000);
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        work_readback:'1',universe_readback:'1'});
+      const data=requestAdvice?await json(API,{method:'POST',signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({conversation_id:conversationId,request_id:requestId,saved_work_advisory:true})}):
+        await json(API+'?'+query,{signal});
+      const v=data.universe_readback;
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         v?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
+         v.execution_authorized!==false||v.installation_authorized!==false||
+         ![v.past,v.present].every(value=>typeof value==='string'&&value.trim()))
+        throw Error('Universe readback unavailable');
+      report.replaceChildren(textNode('p','Past: '+v.past),textNode('p','Present: '+v.present));
+      evidenceButton.hidden=data.verified_experience_approval_available!==true;
+      freshButton.hidden=data.fresh_evidence_approval_available!==true;
+      if(requestAdvice){
+        const advice=data.universe_advisory;
+        if(advice?.execution_authorized===false&&advice.installation_authorized===false&&advice.independently_verified===false&&
+           typeof advice.reason==='string'){
+          if(advice.status==='UNIVERSE_INQUIRY_SUGGESTED'&&typeof advice.next_step==='string')
+            report.append(textNode('p','Universe suggestion (not verified or authorized): '+advice.next_step),
+              textNode('p',advice.reason));
+          else if(advice.status==='UNIVERSE_REVIEW_DEFERRED'&&advice.next_step===null)
+            report.append(textNode('p','Universe deferred: '+advice.reason));
+          else report.append(textNode('p','Universe did not provide a recommendation.'));
+        }else report.append(textNode('p','Universe did not provide a recommendation.'));
+      }
+    }catch{
+      report.textContent='Current evidence could not be read. This does not establish that no work exists.';
+    }finally{button.disabled=adviceButton.disabled=false}
+  };
+  button.addEventListener('click',()=>refresh(false));
+  adviceButton.addEventListener('click',()=>refresh(true));
+  node.append(button,adviceButton,evidenceButton,report,evidencePanel,freshButton,freshPanel);
+}
 async function refreshHistory(id=active){
   if(pending)return;
   const seq=++sequence;
@@ -2526,7 +2749,13 @@ async function refreshHistory(id=active){
     const data=await json(API+'?conversation_id='+encodeURIComponent(id),{signal:AbortSignal.timeout(10000)});
     if(seq!==sequence||id!==active||pending)return;
     $('thread').replaceChildren();
-    for(const m of data.messages||[])bubble(m.role==='user'?'user':'assistant',m.text);
+    const messages=data.messages||[];
+    const replied=new Set(messages.filter(m=>m.role==='assistant').map(m=>m.request_id));
+    for(const m of messages){
+      const node=bubble(m.role==='user'?'user':'assistant',m.text);
+      if(m.role==='user'&&uuid(m.request_id)&&!replied.has(m.request_id))
+        attachUniverseReadback(node,id,m.request_id);
+    }
     status('Ready.');
   }catch(e){if(seq===sequence&&id===active)status('History unavailable. You can still type a message. '+e.message)}
 }
@@ -2696,11 +2925,8 @@ $('runFullShift').onclick=async()=>{
  // Direct owner click is the sole trigger. The model and passive page load
  // cannot authorize the shift. Reuses the existing signed-in endpoint.
  if(pending)return;
- const command=interpretSignedInChatShiftCommand(
-  'Start the jobs until complete');
- if(command?.intent!=='START_ONE_OWNER_AUTHORIZED_EMPLOYEE_SHIFT'||
-    command.completion_bound!==true||command.installation_authorized!==false)
-  return status('Exact completion-bound owner command could not be validated.');
+ const command=Object.freeze({duration_hours:8,completion_bound:true,
+  installation_authorized:false,production_changed:false});
  pending=true;$('runFullShift').disabled=true;$('send').disabled=true;
  showPendingStartRequest();
  const pendingResult=bubble('assistant',
@@ -2754,20 +2980,6 @@ $('composer').onsubmit=async(e)=>{
   elapsed=setInterval(showTime,1000);
   status('Message submitted. Waiting for a reply…');
   try{
-    const command=interpretSignedInChatShiftCommand(value,{
-      selectedHours:Number($('runShiftHours').value)
-    });
-    if(command){
-      const receipt=await authorizeShiftFromChat(command);
-      if(receipt.start_confirmation)
-       showDurableStartConfirmation(receipt.start_confirmation);
-      optimistic.classList.remove('pending');
-      waiting.classList.remove('pending');
-      waiting.lastChild.textContent=receipt.text;
-      status('Verified shift command receipt displayed. This action is not a model answer.');
-      void refreshShiftStatus();
-      return;
-    }
     const data=await json(API,{method:'POST',
       headers:{'content-type':'application/json'},
       body:JSON.stringify({conversation_id:id,request_id:requestId,message:value}),
@@ -2879,5 +3091,6 @@ void init();
 </script>
 <script type="module">import '/reality-native263-install-approval-ui-v1.js';</script>
 <script defer src="/reality-chat-conversation-export-v1.js"></script>
+<script type="module" src="/reality-ceo-qualification-approval-ui-v1.js"></script>
 </body>
 </html>

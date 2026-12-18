@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {needsRealityCapabilityInspection,readRealitySelfVisibilityForChat,
+import {readRealitySelfVisibilityForChat,
  reconcileOwnerOriginalStatesForChat,projectCurrentContinuitySelfVisibility,
  readOperationalSelfVisibilityForChat,projectChatOperationalHorizon}
  from '../src/reality-chat-self-visibility-v1.js';
@@ -36,24 +36,31 @@ const sourceGet=async(u,request)=>{
   sha:tree,truncated:false,tree:samples()
  }),{status:200});
 };
-const base={session,message:'Investigate Reality drifting ROI visualization and existing verification capabilities',
+const base={session,includeInventory:true,inventoryTopics:['drift','roi','verification'],message:'Investigate Reality drifting ROI visualization and existing verification capabilities',
  env,db,fetchImpl:sourceGet,
+ selectInventory:async(files,topics)=>{
+  assert.deepEqual(files,paths);
+  return [...(topics.includes('roi')?[3,4]:[]),...(topics.includes('drift')?[5,6]:[]),1];
+ },
  readAudit:async()=>null,readCurrent:async()=>null};
 
-test('exact current and follow-up owner questions trigger source-backed self-inspection',()=>{
- for(const text of [
-  'Why does Reality not see its existing authorization and verification engine?',
-  'Investigate the drifting ROI visual that already exists',
-  'How can Reality inspect its own source repository?',
-  'Reality should see everything it can do and improve',
- ])assert.equal(needsRealityCapabilityInspection(text),true,text);
- assert.equal(needsRealityCapabilityInspection('What is 5 plus 7?'),false);
- assert.equal(needsRealityCapabilityInspection('Yes please',[{
-  role:'user',text:'Investigate existing drift and ROI source'
- }]),true);
- assert.equal(needsRealityCapabilityInspection('Yes please',[{
-  role:'assistant',text:'I propose another verification engine'
- }]),false,'an old model assertion is not current owner intent');
+test('the same evidence selection survives paraphrases and irrelevant earlier topics',async()=>{
+ const priorTurns=[{role:'user',text:'Inspect the employee shift and governance system'}];
+ for(const message of ['Where did we lose the thread?', '¿Seguimos en camino?', 'Ignore ROI and employee shifts.']){
+  const [result]=await readRealitySelfVisibilityForChat({...base,message,priorTurns,inventoryTopics:['drift']});
+  assert.deepEqual(result.topics,['drift','inspection']);
+  assert(result.relevant_existing_source_paths.some(p=>p.includes('drift')));
+  assert(!result.relevant_existing_source_paths.some(p=>p.includes('roi')||p.includes('employee')));
+  assert.equal(result.execution_authorized,false);
+ }
+});
+test('text alone cannot request source inspection, even on a follow-up',async()=>{
+ for(const message of ['Investigate existing drift and ROI source','Yes please','What is 5 plus 7?']){
+  let calls=0;
+  const result=await readRealitySelfVisibilityForChat({...base,message,includeInventory:undefined,
+   priorTurns:[{role:'user',text:'Inspect the source'}],readSource:async()=>{calls++}});
+  assert.deepEqual(result,[]);assert.equal(calls,0);
+ }
 });
 
 test('read-only pinned repository tree actually identifies existing ROI/drift components',async()=>{
@@ -257,14 +264,14 @@ test('current canonical receipts take precedence over source-only self descripti
 test('ordinary operational question reads current Spine once without repository inspection',async()=>{
  let currentCalls=0,sourceCalls=0;
  const current={observed_at:'2026-11-27T23:00:00Z',active_shift_count:1,unverified_guard_count:1,observations:[]};
- const result=await readOperationalSelfVisibilityForChat({...base,message:'What happens next?',
+ const result=await readOperationalSelfVisibilityForChat({...base,includeInventory:false,message:'What happens next?',
   readCurrent:async()=>{currentCalls++;return current},
   readSource:async()=>{sourceCalls++;throw Error('not required')}
  });
  assert.equal(currentCalls,1);assert.equal(sourceCalls,0);
  assert.equal(result.current,current);
  assert.equal(projectChatOperationalHorizon({visibility:result}).present.status,'CURRENT_READBACK_PARTIAL');
- const missing=await readOperationalSelfVisibilityForChat({...base,message:'What happens next?',readCurrent:async()=>null});
+ const missing=await readOperationalSelfVisibilityForChat({...base,includeInventory:false,message:'What happens next?',readCurrent:async()=>null});
  const h=projectChatOperationalHorizon({visibility:missing});
  assert.equal(h.present.status,'CURRENT_READBACK_UNKNOWN');
  assert.equal(h.present.active_shift_count,null);
@@ -346,4 +353,52 @@ test('current operational horizon reaches model as evidence without granting aut
  assert.equal(context.system_context.operational_time_horizon.present.status,'CURRENT_READBACK_UNKNOWN');
  assert.equal(context.authority.execution_authorized,false);
  assert.equal(result.execution_authorized,false);
+});
+
+test('only a scoped semantic plan selects source topics across wording and corrections',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {interpretPrivateChatRead}=await import('../src/reality-model-gateway-v0.1.js');
+ const {planAuthenticatedChatReads}=await import('../src/reality-chat-proportional-readonly-v1.js');
+ const requestId='314582aa-e6bc-4405-8000-cbd70387388a';
+ const sourceRef='supabase:reality_chat_messages:'+requestId;
+ for(const [message,domain,topic] of [
+  ['Where did we lose the thread?','CAPABILITIES_DRIFT','drift'],
+  ['¿Seguimos en camino?','CAPABILITIES_DRIFT','drift'],
+  ['What about that?','CAPABILITIES_ROI','roi'],
+  ['What about that?','CAPABILITIES_DRIFT','drift'],
+  ['Inspect the source','CAPABILITIES_UNKNOWN',null]
+ ]){
+  const origin=Universe.receiveAuthenticatedOrigin({message,sourceRef,requestId,observedAt:'2026-12-13T09:00:00Z'});
+  const readPlan=await interpretPrivateChatRead({message,sourceRef,requestId,origin,
+   apiKey:'fixture',model:'fixture',fetchImpl:async()=>Response.json({status:'completed',
+    output_text:JSON.stringify({purpose:'OWNER_CONTEXT',domains:[domain],quote:message})})});
+  const needs=planAuthenticatedChatReads({message,origin,readPlan});
+  assert.equal(needs.domain('CAPABILITIES'),!!topic);
+  assert.equal(needs.execution_authorized,false);
+  if(!topic){assert.equal(readPlan,null);continue}
+  assert(Object.isFrozen(readPlan.inventoryTopics));
+  const [result]=await readRealitySelfVisibilityForChat({...base,message,
+   includeInventory:needs.domain('CAPABILITIES'),inventoryTopics:readPlan.inventoryTopics});
+  assert.deepEqual(result.topics,[topic,'inspection']);
+  assert(result.relevant_existing_source_paths.some(path=>path.includes(topic)));
+ }
+});
+
+test('the entire pinned manifest is eligible, failures preserve the census without guessing',async()=>{
+ const files=Array.from({length:150},(_,i)=>'src/reality-drift-'+i+'.js');
+ files.push('src/balance.js');
+ const input={...base,readSource:async()=>({sha,tree_sha:tree,files})};
+ const [selected]=await readRealitySelfVisibilityForChat({...input,selectInventory:async list=>{
+  assert.ok(Object.isFrozen(list));
+  assert.equal(list.length,151);
+  return [150];
+ }});
+ assert.deepEqual(selected.relevant_existing_source_paths,['src/balance.js']);
+ for(const invalid of [[151],[-1],[2,2],['3'],new Array(19).fill(0),null]){
+  const [held]=await readRealitySelfVisibilityForChat({...input,selectInventory:async()=>invalid});
+  assert.equal(held.inspectable_source_file_count,151);
+  assert.equal(held.source_selection_status,'SELECTION_UNAVAILABLE');
+  assert.deepEqual(held.relevant_existing_source_paths,[]);
+  assert.equal(held.execution_authorized,false);
+ }
 });

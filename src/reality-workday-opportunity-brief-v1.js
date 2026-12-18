@@ -38,6 +38,8 @@ function safeItem(w){
  return Object.freeze({
   finding_id:w.finding_id,title:bound(w.title,260),
   category:bound(w.category,32),finding_type:w.finding_type,
+  source_label_ids:Object.freeze(Array.isArray(w.source_label_ids)?w.source_label_ids.slice(0,100):[]),
+  source_category_ids:Object.freeze(Array.isArray(w.source_category_ids)?w.source_category_ids.slice(0,100):[]),
   state:w.state,proof_stage:task.stage,
   evidence_refs:w.evidence_refs.slice(),
   proof_description:task.proof,

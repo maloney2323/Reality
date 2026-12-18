@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isDurablyCompletedShiftWorkerPulse}
+import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake}
  from '../src/reality-shift-worker-durable-completion-v1.js';
 
 const SHIFT='9460cfff-937a-4105-9093-2e41ab39a950';
@@ -26,11 +26,14 @@ test('only an exact independently recorded completed shift pulse is a checkpoint
 test('worker preserves a durably completed wake when response publication fails',()=>{
  const source=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const checkpoint=source.indexOf('durableWorkerCompletion=completedPulse;');
+ const checkpoint=source.indexOf('durableWorkerCompletion=pulse;');
  const catchBlock=source.indexOf("if(durableWorkerCompletion){");
  const failedPulse=source.indexOf("p_status:'WAKE_FAILED'",catchBlock);
  assert.ok(checkpoint>0&&catchBlock>checkpoint&&failedPulse>catchBlock);
- assert.match(source,/DURABLE_SHIFT_WAKE_COMPLETED_RESPONSE_FALLBACK/);
+ const success=source.indexOf('DURABLE_SHIFT_WAKE_COMPLETED_RESPONSE_FALLBACK',catchBlock);
+ const hold=source.indexOf('DURABLE_SHIFT_WAKE_CLOSEOUT_UNVERIFIED_NO_REPLAY',catchBlock);
+ assert.ok(hold>catchBlock&&success>hold&&failedPulse>success);
+ assert.match(source.slice(catchBlock,hold),/mayAcknowledgeCompletedShiftWake\(durableWorkerCompletion,activePulseShiftId,\s*workerCompletionAttestedBeforeResponse,wakeLeaseReleasedBeforeResponse\)/);
  assert.match(source,/workerStage='WORKER_RESPONSE_PUBLICATION'/);
 });
 test('general readback keeps owner, source and independent-CI boundaries without historical issue pins',()=>{
@@ -62,4 +65,13 @@ test('real authenticated Chat-work result remains in scope for normal full worke
  assert.doesNotMatch(source.slice(checkpointBranch,response),
   /const chatWorkHandoff=await chatWorkPromise;/);
  assert.match(source,/chatWorkHandoff\?\.status==='AUTHENTICATED_CHAT_INSTRUCTION_INVESTIGATED_IN_EXISTING_SHIFT'/);
+});
+
+test('a saved pulse alone never acknowledges worker closeout',()=>{
+ assert.equal(mayAcknowledgeCompletedShiftWake(valid,SHIFT,true,true),true);
+ assert.equal(mayAcknowledgeCompletedShiftWake(valid,SHIFT,false,true),false);
+ assert.equal(mayAcknowledgeCompletedShiftWake(valid,SHIFT,true,false),false);
+ assert.equal(mayAcknowledgeCompletedShiftWake(valid,SHIFT,undefined,true),false);
+ assert.equal(mayAcknowledgeCompletedShiftWake({...valid,worker_status:'WAKE_FAILED'},SHIFT,true,true),false);
+ assert.equal(mayAcknowledgeCompletedShiftWake(valid,'00000000-0000-0000-0000-000000000001',true,true),false);
 });

@@ -220,8 +220,10 @@ test('only existing original proof ledger may mark current gap verified; schedul
  assert.match(cron,/owner_capability_employee_schedule_v1/);
  assert.match(cron,/cron\.alter_job/);
  assert.doesNotMatch(cron,/cron\.schedule\(/);
- assert.match(worker,/scheduleOneStandingCapability/);
- assert.match(worker,/runOneStandingEmployeeDiscovery/);
+ assert.doesNotMatch(worker,/scheduleOneStandingCapability|runOneStandingEmployeeDiscovery/);
+ assert.match(worker,/UNGOVERNED_PERIODIC_WAKE_IGNORED[^\n]*worker_started:false/);
+ assert.match(worker,/verifyCanonicalGovernedWakeDelivery\(governedWakeScope,process\.env\)/);
+ assert.match(worker,/governedWakeScope\.kind==='EMPLOYEE_INQUIRY'[\s\S]*?deliverSignedEmployeeInquiry\(/);
  assert.doesNotMatch(sql,/UPDATE reality_internal\.genuine_capability_queue_v1/i);
 });
 
@@ -238,4 +240,63 @@ test('capability schedule is the SAME ledger in the employee audit, not a new di
  assert.match(employees,/assigned capability investigation/);
  assert.match(employees,/independent_current_gap_proven/);
  assert.match(employees,/execution_authorized_by_schedule===false/);
+});
+
+test('the scheduler recovers an indeterminate commit reply with exact publication, not another model or triage',async()=>{
+ const st=stub();
+ const event_id='33333333-4444-4555-8666-777777777777';
+ const x=await schedule({db,env,invokeModel:st.invokeModel,async call(d,name,args){
+  const result=await st.call(d,name,args);
+  if(name==='reality_record_owner_capability_role_schedule_v1')throw Error('simulated committed response loss');
+  return result;
+ },async publishStandingInquiry(locator){
+  assert.deepEqual(locator,{owner_id:owner,claim_id:claimId,evidence_fingerprint:hash});
+  assert.equal(st.calls.at(-1).name,'reality_record_owner_capability_role_schedule_v1');
+  return {status:'STANDING_INQUIRY_DELIVERY_ACCEPTED',event_id,execution_authorized:false};
+ }});
+ assert.equal(x.status,'EMPLOYEE_CAPABILITY_INVESTIGATION_DELIVERY_RECOVERED');
+ assert.equal(x.standing_inquiry_delivery,'STANDING_INQUIRY_DELIVERY_ACCEPTED');
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.filter(c=>c.name==='reality_record_owner_capability_role_schedule_v1').length,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_block_owner_capability_role_schedule_v1'),false);
+});
+
+test('an unconfirmed queue response preserves the already committed schedule and does not block or replace it',async()=>{
+ const st=stub();
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async publishStandingInquiry(locator){
+  assert.equal(locator.claim_id,claimId);
+  throw Error('simulated queue timeout');
+ }});
+ assert.equal(x.status,'EMPLOYEE_CAPABILITY_INVESTIGATION_SCHEDULED');
+ assert.equal(x.standing_inquiry_delivery,'STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_block_owner_capability_role_schedule_v1'),false);
+});
+
+test('the configured standing writer queues durable work before it can save an eligible schedule',async()=>{
+ const st=stub();
+ const intent_id='33333333-4444-4555-8666-777777777777';
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async queueStandingSchedule(proposal){
+  assert.equal(proposal.p_owner_id,owner);
+  assert.equal(proposal.p_claim_id,claimId);
+  assert.equal(proposal.p_evidence_fingerprint,hash);
+  return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id,execution_authorized:false};
+ }});
+ assert.equal(x.status,'STANDING_SCHEDULE_COMMIT_ACCEPTED');
+ assert.equal(x.schedule_intent_id,intent_id);
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_record_owner_capability_role_schedule_v1'),false);
+});
+
+test('an unavailable parent queue cannot fall back to the direct eligible schedule write',async()=>{
+ const st=stub();
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async queueStandingSchedule(){
+  throw Error('parent send interrupted');
+ }});
+ assert.equal(x.status,'STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>/reality_(record|block)_owner_capability_role_schedule/.test(c.name)),false);
 });

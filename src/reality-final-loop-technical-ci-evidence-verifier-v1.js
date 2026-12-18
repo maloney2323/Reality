@@ -87,8 +87,12 @@ export async function verifySourceBoundTechnicalRecoveryCi({
   env.REALITY_BUILDER_DISPATCH_GITHUB_TOKEN||
   env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN||'').trim();
  const deployed=env.VERCEL_GIT_COMMIT_SHA;
- const brokerMode=terminal&&(env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'||
-  db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF);
+ // Terminal proof can feed the signed settlement path. Do not accept it
+ // from the legacy direct GitHub reader: only the broker rereads the exact
+ // incident, receipt, running release and lease before and after provider I/O.
+ const brokerMode=terminal&&env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER';
+ if(terminal&&!brokerMode)
+  return result('RECOVERY_TECHNICAL_CI_GOVERNED_BROKER_CONTEXT_REQUIRED',base);
  if((!brokerMode&&token.length<24)||!SHA.test(deployed||'')||
   env.VERCEL_GIT_COMMIT_REF!==BRANCH)
   return result('RECOVERY_TECHNICAL_CI_PREVIEW_SOURCE_OR_PROVIDER_AUTH_UNAVAILABLE',{

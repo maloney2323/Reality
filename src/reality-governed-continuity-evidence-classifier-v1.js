@@ -154,7 +154,7 @@ export function classifyRealityGovernedContinuityEvidence({
 // receipts: a model's diagnosis is never repair, execution or settlement.
 // This projects next-work evidence only; it does not invoke any handler.
 export function classifyRealityContinuityRecoveryHandoff({
- ownerId,shiftId,incidentsReadback,actionsReadback
+ ownerId,shiftId,incidentsReadback,actionsReadback,exactReviewedSource=null
 }={}){
  const base={
   schema:'reality-governed-continuity-recovery-handoff-v1',
@@ -251,6 +251,29 @@ export function classifyRealityContinuityRecoveryHandoff({
    owner_approval_granted_by_classification:false,
    original_job_completed:false,repair_verified_by_classification:false
   }));
+ }
+ if(exactReviewedSource!==null){
+  const e=exactReviewedSource;
+  const target=items.filter(i=>i.incident_id===e?.incident_id&&
+   i.continuity_state==='GOVERNED_ACTION_INDEPENDENTLY_REVIEWED_ORIGINAL_UNSETTLED'&&
+   i.investigation_receipt_sha256===e.investigation_receipt_sha256&&
+   i.independent_action_review_receipt_sha256===e.independent_review_receipt_sha256);
+  if(e?.status!=='EXACT_REVIEWED_RECOVERY_SOURCE_BOUND_READ_ONLY'||
+     e.owner_id!==ownerId||e.shift_id!==shiftId||e.execution_authorized!==false||
+     !WORK.test(e.original_work_id||'')||!UUID.test(e.continuity_root_id||'')||
+     !HASH.test(e.continuity_head_sha256||'')||
+     !HASH.test(e.investigation_receipt_sha256||'')||
+     !HASH.test(e.independent_review_receipt_sha256||'')||
+     typeof e.source_ref!=='string'||!e.source_ref||
+     items.length!==1||target.length!==1)
+   return finish('GOVERNED_RECOVERY_EXACT_SOURCE_BINDING_UNVERIFIED');
+  items[0]=Object.freeze({...target[0],reviewed_source_binding:Object.freeze({
+   original_work_id:e.original_work_id,source_ref:e.source_ref,
+   continuity_root_id:e.continuity_root_id,continuity_head_sha256:e.continuity_head_sha256,
+   investigation_receipt_sha256:e.investigation_receipt_sha256,
+   independent_review_receipt_sha256:e.independent_review_receipt_sha256,
+   execution_authorized:false
+  })});
  }
  return finish('GOVERNED_RECOVERY_DURABLE_HANDOFFS_CLASSIFIED',items);
 }

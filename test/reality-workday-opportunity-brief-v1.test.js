@@ -93,7 +93,7 @@ test('browser renders only independently checked source observations; adversaria
   slots[id]=element('div');
  const valid={ok:true,...buildRealityWorkdayOpportunityBrief(catalog())};
  let calls=0;
- const sandbox={document:{getElementById:id=>slots[id],
+ const sandbox={window:{location:{pathname:'/work'}},document:{getElementById:id=>slots[id],
   createElement:element},
  fetch:async(path,opts)=>{calls++;
   assert.equal(path,'/api/reality/workday-opportunities');
@@ -118,7 +118,7 @@ test('untrusted workday API payload produces no claimed opportunities or value',
   slots[id]=element('div');
  const invalid={ok:true,...buildRealityWorkdayOpportunityBrief(catalog())};
  invalid.items[0]={...invalid.items[0],verified_current_defect:true};
- vm.runInNewContext(browser,{document:{getElementById:id=>slots[id],
+ vm.runInNewContext(browser,{window:{location:{pathname:'/work'}},document:{getElementById:id=>slots[id],
   createElement:element},
  fetch:async()=>({ok:true,json:async()=>invalid})});
  await new Promise(resolve=>setImmediate(resolve));

@@ -5,6 +5,8 @@ import {authenticatedChatSession,privateChatConfig,assertSameOrigin}
 import {readPrivateChatRequest,readLatestPrivateChatUserTurn,recordPrivateMessage,validUuid}
  from '../../src/reality-private-chat-store-v0.1.js';
 
+import {verifyChatWorkIntake} from '../../src/reality-chat-durable-intake-boundary-v1.js';
+
 export const maxDuration=20;
 function fail(code,status=503){const e=new Error(code);e.status=status;throw e}
 export default async function handler(req,res){
@@ -27,6 +29,13 @@ export default async function handler(req,res){
    fail('CHAT_MESSAGE_INVALID',400);
   // Intake never interprets model text as owner authorization, and does not
   // apply or accept goal/installation/worker commands.
+  try{await verifyChatWorkIntake(session,conversationId)}catch{
+   // A save on this table would enter the work inbox. Report only that
+   // this attempt did not save; an older request may still exist.
+   return res.status(200).json({ok:true,saved:false,temporary_reply_only:true,
+    request_id:requestId,conversation_id:conversationId,
+    execution_authorized:false,installation_authorized:false});
+  }
   stage='EXACT_RLS_INTAKE_AND_SAVE';
   const result=await acceptDurableChatTurn({
    session,conversationId,requestId,message,

@@ -75,16 +75,19 @@ test('unverified broker replies and forged authority never become completion',()
  ])assert.equal(classifyCorrectiveProofTick({...result,...bad}).worker_status,
    'WAKE_FAILED');
 });
-test('bounded broker reconciliation executes ahead of all-in-one shift pipeline',()=>{
+test('corrective CI is reconciled through the exact signed lane, never the retired broad scan',()=>{
  const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
   import.meta.url),'utf8');
- const bounded=code.indexOf('if(isBoundedCorrectiveProofWake(wakeReceipt,boundedCorrectiveScope))');
- const entire=code.indexOf('await processGovernedEmployeeShiftTick(db,');
- const selected=code.indexOf("'reality_read_next_riley_auto_corrective_ci_v1',{}");
- assert.ok(selected>0&&bounded>selected&&entire>bounded);
- assert.match(code,/return res\.status\(classification\.http_status\)/);
- assert.match(code,/new_shift_started:false,installation_authorized:false/);
- assert.match(code,/WAKE_RECEIVED/);
+ const signed=code.indexOf('verifyCanonicalGovernedWakeDelivery(governedWakeScope,process.env)');
+ const claim=code.indexOf("'reality_claim_canonical_governed_wake_v1'");
+ const selected=code.indexOf('Universe.selectClaimedPreparedCiVerdict({');
+ const dispatch=code.indexOf('if(exactPreparedCiDirection){');
+ assert.ok(signed>0&&claim>signed&&selected>claim&&dispatch>selected);
+ assert.match(code.slice(signed,dispatch),/EXACT_PRIVATE_CORRECTIVE_VERDICT_SCOPE_UNVERIFIED_NO_REPLAY/);
+ assert.match(code.slice(dispatch),/inspectFinalLoopOnExistingSignedWorker[\s\S]*?EXACT_PREPARED_CI_DISPATCH_SCOPE_CHANGED_NO_REPLAY[\s\S]*?readSignedWorkerReleaseWitness[\s\S]*?Universe\.returnClaimedPreparedCiVerdict/);
+ assert.match(code.slice(dispatch),/EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY/);
+ assert.match(code,/UNGOVERNED_PERIODIC_WAKE_IGNORED[^\n]*worker_started:false/);
+ assert.doesNotMatch(code,/reality_read_next_riley_auto_corrective_ci_v1|processGovernedEmployeeShiftTick/);
 });
 
 test('exact frozen candidate job is a pending proof, not a failed worker or install approval',()=>{

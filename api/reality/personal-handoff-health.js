@@ -77,6 +77,27 @@ export function verifyOwnerSignedHandoffHealth(value,ownerId){
   return null;
  return Object.freeze(value);
 }
+// Optional worker readback after closeout. Use the same owner-scoped
+// projection, but only expose bounded counters and known states to the worker.
+export async function readClosedSignedWorkerHandoffHealth({db,ownerId,shiftId,call=shiftRpc}={}){
+ const unavailable=()=>Object.freeze({status:'SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED',read_only:true,
+  installation_authorized:false,original_job_completed:false,production_changed:false});
+ if(db?.strictSecrets!==true||!UUID.test(ownerId||'')||!UUID.test(shiftId||''))return unavailable();
+ try{
+  const raw=await call(db,'reality_read_owner_shift_handoff_health_v1',{p_owner_id:ownerId},{timeoutMs:1100});
+  const h=verifyOwnerSignedHandoffHealth(raw,ownerId);
+  if(h?.status==='SIGNED_OWNER_SHIFT_HANDOFF_HEALTH_READ_ONLY'&&h.shift_id===shiftId&&
+   h.installation_authorized===false&&h.original_job_completed===false&&h.production_changed===false)
+   return Object.freeze({status:h.status,owner_id:ownerId,shift_id:shiftId,checked_at:h.checked_at,
+    shift_status:h.shift_status,worker_status:h.worker_status,worker_wake_count:h.worker_wake_count,
+    maintenance_handoff_count:h.maintenance_handoffs.length,original_claim_count:h.original_claim_count,
+    original_independent_final_receipt_count:h.original_independent_final_receipt_count,
+    universe_verified_event_rows:h.universe_verified_event_rows,read_only:true,
+    installation_authorized:false,original_job_completed:false,production_changed:false});
+ }catch{/* Missing health is not a reason to fail completed work. */}
+ return unavailable();
+}
+
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');

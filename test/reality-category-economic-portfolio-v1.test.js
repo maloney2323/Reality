@@ -153,7 +153,7 @@ function fixture({signed=true,source=null,ownerSource=null}={}){
  vm.runInNewContext(browser,{
   document:{getElementById:id=>nodes[id],createElement:el,
    visibilityState:'visible',addEventListener(){}},
-  window:{addEventListener(){}},MutationObserver:Observer,
+  window:{location:{pathname:'/work'},addEventListener(){}},MutationObserver:Observer,
   setInterval:(fn,ms)=>{timers.push({fn,ms})},
   fetch:async(path,opt)=>{calls.push({path,opt});
    const data=map[path];

@@ -180,6 +180,22 @@ test('settlement SQL persists exact original and separate independent CI runs at
  assert.match(workflow,/test\/reality-riley-service-original-runtime-v1\.test\.js/);
  assert.match(workflow,/riley-live-original-shift-dispatch\.test\.js/);
  assert.match(workflow,/sha256sum --check/);
- assert.match(worker,/verifyNative263ApprovedInstallToOriginalReceipt/);
- assert.match(worker,/native_same_original_postinstall_receipt:nativePostinstallOriginalProof/);
+ // The signed worker now calls the generalized same-original settlement
+ // lane. The historic #263 SQL, verifier and frozen workflow above still
+ // qualify. The current release additionally exercises the signed SQL
+ // writer and distinct-run rejection in disposable PostgreSQL.
+ const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+ const lane=worker.slice(worker.indexOf('workerStage=repairCandidateLane?'),worker.indexOf("throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED')"));
+ assert.match(lane,/await Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ const readback=lane.indexOf('await Universe.verifySignedOriginalWorkerContinuityReturn');
+ assert.ok(readback>lane.indexOf('await Universe.runClaimedOriginalDeliveryWake(exact)'));
+ assert.ok(lane.indexOf('await attestCompletion(db)')>readback);
+ const edge=read('../supabase/functions/reality-governed-general-original-postinstall-verifier-v1/index.ts');
+ assert.match(edge,/original\.id===integrated\.id/);
+ assert.match(edge,/original\.id===context\.frozen_candidate_run_id/);
+ assert.match(edge,/saved\.original_work_id!==context\.original_work_id/);
+ assert.match(edge,/saved\.approval_receipt_id!==context\.approval_receipt_id/);
+ const gate=read('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml');
+ assert.match(gate,/Verify exact signed settlement and distinct provider runs/);
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
 });

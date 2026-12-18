@@ -12,6 +12,7 @@ on:
       - '.github/workflows/reality-account-primary-business-mission-proof-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'api/reality/personal-goals.js'
       - 'api/reality/personal-chat.js'
       - 'src/reality-personal-goal-readback-v0.1.js'

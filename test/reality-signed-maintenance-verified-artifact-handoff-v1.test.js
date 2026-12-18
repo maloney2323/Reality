@@ -76,3 +76,54 @@ test('provider transport failure is not proof of artifact or installation',async
  assert.equal(out.installation_authorized,false);
  assert.equal(out.original_job_completed,false);
 });
+
+const canonical={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+const expectedCi={owner_id:owner,shift_id:shift,maintenance_id:maintenance,
+ source_ref:good.source_ref,case_ci_receipt_sha256:hash,github_run_id:good.github_run_id};
+test('canonical artifact recorder sends only one exact CI identity and cannot return a neighbor',async()=>{
+ for(const changed of [{},{github_run_id:good.github_run_id+1},{maintenance_id:worker},
+  {case_ci_receipt_sha256:'sha256:'+'b'.repeat(64)},{owner_id:worker}]){
+  let posts=0;
+  const operation=reconcile({db,env:canonical,shiftId:shift,workerRunId:worker,expectedCi,
+   fetchImpl:async(_url,args)=>{
+    posts++;
+    assert.deepEqual(JSON.parse(args.body),{mode:'artifact',shift_id:shift,worker_run_id:worker,
+     release_sha:commit,expected_ci:expectedCi});
+    return {ok:true,json:async()=>({...good,...changed})};
+   }});
+  if(Object.keys(changed).length)await assert.rejects(operation,/EXACT_SIGNED_VERIFIED_REPAIR_ARTIFACT_INVALID/);
+  else assert.equal((await operation).verified_repair_artifact,true);
+  assert.equal(posts,1);
+ }
+ const denied=await reconcile({db,env:canonical,shiftId:shift,workerRunId:worker,
+  fetchImpl:()=>assert.fail('missing scope must never send a broker request')});
+ assert.equal(denied.status,'EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_REQUIRED');
+});
+test('Universe resolves a lost artifact acknowledgment against the Ledger without writing again',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const delivery={event_id:worker,shift_id:shift};
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',
+  event_id:worker,shift_id:shift,owner_id:owner,source_ref:good.source_ref};
+ const proof={status:'EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED',
+  case_specific_frozen_red_attested:true,code_regression_green_verified:true,
+  case_specific_ci_receipt_sha256:hash,maintenance_id:maintenance,github_run_id:good.github_run_id};
+ for(const alreadyRecorded of [false,true]){
+  const calls=[];
+  const receipt={status:'EXACT_MAINTENANCE_ARTIFACT_INDEPENDENT_RECEIPT_REOBSERVED',
+   installation_authorized:false};
+  const result=await Universe.runClaimedCaseCiEvidenceReturn({db,env:canonical,delivery,claim:delivery,wake:delivery,
+   workerRunId:worker,trigger,readGraph:async()=>({}),readContinuity:async()=>({}),
+   verify:async()=>proof,project:()=>({status:'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED'}),
+   readFeedback:async()=>({}),evaluate:async()=>({}),
+   readArtifact:async()=>{
+    calls.push('read');
+    return alreadyRecorded||calls.includes('record')?receipt:{status:'EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED'};
+   },
+   recordArtifact:async packet=>{
+    calls.push('record');assert.deepEqual(packet.expectedCi,expectedCi);throw Error('acknowledgment lost');
+   }
+  });
+  assert.deepEqual(calls,alreadyRecorded?['read']:['read','record','read']);
+  assert.equal(result.body.verified_maintenance_artifact_return,receipt);
+ }
+});

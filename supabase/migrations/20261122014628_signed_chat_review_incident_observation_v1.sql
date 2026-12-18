@@ -10,8 +10,8 @@ alter table reality_internal.owner_shift_continuity_incidents_v1
  'QUALIFIED_EVIDENCE_JOB_BLOCKED','EMPLOYEE_QUALIFICATION_HANDOFF_STALLED',
  'SIGNED_SHIFT_REPEATED_NO_PROGRESS','SIGNED_CHAT_RECOVERY_REVIEW_STALLED'));
 
-create or replace function public.reality_observe_signed_chat_review_incident_v1(
- p_shift_id uuid,p_worker_run_id uuid)
+create or replace function reality_internal.observe_signed_chat_review_incident_scoped_v1(
+ p_shift_id uuid,p_worker_run_id uuid,p_attempt uuid,p_failure text)
 returns jsonb language plpgsql set search_path='' as $body$
 declare sh record; q record; last_failure jsonb; prior_failure jsonb;
  evidence jsonb; h text; iid uuid; v_count int:=0;
@@ -52,6 +52,8 @@ begin
       pg_catalog.convert_to(msg.content,'UTF8')),'hex')
   where g.owner_id=sh.owner_id
    and g.source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY'
+   and (p_attempt is null or (g.trigger_id=p_attempt
+    and g.qualification_receipt->>'target_review_failure_receipt_sha256'=p_failure))
    and g.phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_UNVERIFIED'
    and g.quarantine_receipt_sha256 is null
    and g.qualification_receipt->>'target_review_retry_count'='2'
@@ -146,6 +148,15 @@ begin
   'new_shift_started',false,'execution_authorized',false,
   'installation_authorized',false,'original_job_completed',false,'production_changed',false);
 end $body$;
+revoke all on function reality_internal.observe_signed_chat_review_incident_scoped_v1(uuid,uuid,uuid,text)
+ from public,anon,authenticated;
+grant execute on function reality_internal.observe_signed_chat_review_incident_scoped_v1(uuid,uuid,uuid,text)
+ to service_role;
+
+create or replace function public.reality_observe_signed_chat_review_incident_v1(
+ p_shift_id uuid,p_worker_run_id uuid) returns jsonb language sql security invoker set search_path='' as $old$
+ select reality_internal.observe_signed_chat_review_incident_scoped_v1(p_shift_id,p_worker_run_id,NULL,NULL)
+$old$;
 revoke all on function public.reality_observe_signed_chat_review_incident_v1(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.reality_observe_signed_chat_review_incident_v1(uuid,uuid) to service_role;
 

@@ -282,17 +282,17 @@ DECLARE
  p jsonb; j jsonb; v_items jsonb:='[]'::jsonb; v_owner uuid; v_root uuid;
  v_head text; v_scope text; v_revision bigint;
  q reality_internal.owner_continuity_qualification_routes_v1%rowtype;
- qualifier_ok boolean; has_ci boolean; has_original boolean; has_final boolean;
+ qualifier_ok boolean; qualifier_snapshot_ok boolean; has_ci boolean; has_original boolean; has_final boolean;
  has_universe boolean; has_pending_event boolean; has_checkpoint boolean;
  terminal_reconciled boolean;
- v_action text;v_verifier_receipt text;v_qualifier_receipt text;v_gates jsonb;
+ v_action text;v_verifier_receipt text;v_qualifier_receipt text;v_gates jsonb;v_prepared_ci_admission jsonb;
  v_observation jsonb;v_fingerprint text;v_mismatches integer:=0;
 
  v_signal_count integer;v_verification_count integer;v_authority_count integer;
  v_broken_links integer;v_worldline_count integer;v_work_event boolean;
  v_work text;v_source text;v_qual_next text;
  v_fenced_count integer;v_observations jsonb;v_observation_count integer;
- v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb; v_terminal_return_application jsonb;
+ v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb; v_terminal_return_application jsonb; v_exact_general_return jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY';END IF;
  IF p_shift_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
@@ -380,8 +380,8 @@ BEGIN
     AND r.reconciliation_snapshot->>'original_candidate_work_id'=v_work
    ORDER BY r.reconciliation_checked_at DESC NULLS LAST,r.intake_key
    LIMIT 1;
-   qualifier_ok:=FOUND;
-   qualifier_ok:=qualifier_ok
+   qualifier_snapshot_ok:=FOUND;
+   qualifier_snapshot_ok:=qualifier_snapshot_ok
     AND q.reconciliation_checked_at>=pg_catalog.clock_timestamp()-interval '30 minutes'
     AND q.reconciliation_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$'
     AND q.reconciliation_receipt_sha256=
@@ -391,42 +391,53 @@ BEGIN
       'reality-governed-qualifier-cross-layer-proof-v1'
     AND q.reconciliation_snapshot->>'source_ref'=v_source
     AND q.reconciliation_snapshot->>'next_action'=q.reconciliation_next_action
-    AND q.reconciliation_snapshot->>'source_proof_bound'='true'
-    AND q.reconciliation_snapshot->>'lineage_packet_found'='true';
-   qualifier_ok:=coalesce(qualifier_ok,false);
+    AND q.reconciliation_snapshot->>'source_proof_bound'='true';
+   qualifier_ok:=coalesce(qualifier_snapshot_ok AND q.reconciliation_snapshot->>'lineage_packet_found'='true',false);
    v_action:=CASE WHEN qualifier_ok THEN q.reconciliation_next_action ELSE null END;
    v_qualifier_receipt:=CASE WHEN qualifier_ok THEN q.reconciliation_receipt_sha256 ELSE null END;
    v_gates:=CASE WHEN qualifier_ok THEN
     coalesce(q.reconciliation_snapshot->'unsatisfied_gates','[]'::jsonb)
     ELSE '["QUALIFIER_PROOF_UNVERIFIED"]'::jsonb END;
-   SELECT EXISTS(
-      SELECT 1 FROM reality_internal.owner_maintenance_independent_case_ci_v1 ci
-      JOIN reality_internal.owner_internal_maintenance_jobs_v1 m
-       ON m.incident_id=ci.maintenance_id AND m.owner_id=ci.owner_id
-        AND m.claimed_shift_id=ci.shift_id AND m.source_ref=ci.source_ref
-      WHERE ci.shift_id=p_shift_id AND ci.owner_id=v_owner AND ci.source_ref=v_source
-        AND ci.source_epoch_frozen_red_verified=true
-        AND ci.code_correction_green_verified=true
-        AND ci.original_customer_job_completed=false
-        AND ci.artifact_installation_authorized=false
-        AND ci.production_changed=false
-        AND ci.case_specific_ci_receipt_sha256~'^sha256:[a-f0-9]{64}$'
-        AND ci.github_artifact_digest~'^sha256:[a-f0-9]{64}$'
-        AND ci.independently_reviewing_worker_run_id IS DISTINCT FROM
-          (SELECT c.worker_run_id
-           FROM reality_internal.signed_maintenance_executor_claims_v1 c
-           WHERE c.maintenance_id=ci.maintenance_id LIMIT 1)
-   ) INTO has_ci;
-   SELECT ci.case_specific_ci_receipt_sha256 INTO v_verifier_receipt
+   -- The proof of existence and the returned digest must come from the
+   -- SAME incident, original, signed dispatch and distinct verifier.
+   SELECT CASE WHEN count(*)=1 THEN min(ci.case_specific_ci_receipt_sha256) END
+   INTO v_verifier_receipt
    FROM reality_internal.owner_maintenance_independent_case_ci_v1 ci
-   WHERE has_ci=true AND ci.shift_id=p_shift_id AND ci.owner_id=v_owner
-    AND ci.source_ref=v_source AND ci.source_epoch_frozen_red_verified=true
-    AND ci.code_correction_green_verified=true
-    AND ci.original_customer_job_completed=false
-    AND ci.artifact_installation_authorized=false
-    AND ci.production_changed=false
-   ORDER BY ci.reviewed_at DESC LIMIT 1;
-
+   JOIN reality_internal.owner_maintenance_signed_repair_handoffs_v1 h
+    ON h.maintenance_id=ci.maintenance_id AND h.owner_id=ci.owner_id AND h.shift_id=ci.shift_id
+    AND h.source_ref=ci.source_ref AND h.existing_original_work_id=v_work
+    AND h.handoff_receipt_sha256=ci.signed_repair_handoff_receipt_sha256
+    AND h.source_epoch_receipt_sha256=ci.source_epoch_receipt_sha256
+   JOIN reality_internal.owner_internal_maintenance_jobs_v1 m
+    ON m.incident_id=ci.maintenance_id AND m.owner_id=ci.owner_id AND m.claimed_shift_id=ci.shift_id
+    AND m.source_ref=ci.source_ref
+    AND m.independent_frozen_test_receipt_sha256=ci.case_specific_ci_receipt_sha256
+   WHERE ci.shift_id=p_shift_id AND ci.owner_id=v_owner AND ci.source_ref=v_source
+    AND ci.source_epoch_frozen_red_verified AND ci.code_correction_green_verified
+    AND NOT ci.original_customer_job_completed AND NOT ci.artifact_installation_authorized
+    AND NOT ci.production_changed
+    AND ci.case_specific_ci_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+    AND ci.github_artifact_digest~'^sha256:[a-f0-9]{64}$'
+    AND EXISTS(SELECT 1 FROM reality_internal.signed_maintenance_executor_claims_v1 dispatch
+     WHERE dispatch.maintenance_id=ci.maintenance_id AND dispatch.owner_id=ci.owner_id
+      AND dispatch.shift_id=ci.shift_id AND dispatch.source_ref=ci.source_ref
+      AND dispatch.state='COMPLETED' AND dispatch.worker_run_id<>ci.independently_reviewing_worker_run_id);
+   has_ci:=v_verifier_receipt IS NOT NULL;
+   v_prepared_ci_admission:=NULL;
+   IF qualifier_snapshot_ok AND NOT has_ci
+    AND q.reconciliation_snapshot->'prepared_frozen_ci_admission' @> pg_catalog.jsonb_build_object(
+     'status','EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+     'next_qualified_action','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+     'owner_id',v_owner,'shift_id',p_shift_id,'original_work_id',v_work,'source_ref',v_source,
+     'continuity_root_id',v_root,'continuity_head_sha256',v_head,'continuity_revision',v_revision,
+     'source_proof_sha256',j->>'source_proof_sha256',
+     'read_only',true,'independent_admission_verified',false,'historical_dispatch_permitted',false,
+     'ci_provider_dispatch_authorized',false,'execution_authorized',false,'replay_authorized',false,
+     'external_publication_authorized',false,'installation_authorized',false,
+     'original_job_completed',false,'production_changed',false)
+   THEN
+    v_prepared_ci_admission:=q.reconciliation_snapshot->'prepared_frozen_ci_admission';
+   END IF;
    SELECT EXISTS(
     SELECT 1 FROM public.universe_events ev
      WHERE ev.continuity_root_id=v_root AND ev.event_kind='WORK'
@@ -535,8 +546,19 @@ BEGIN
       AND d.owner_publication_receipt_sha256~'^sha256:[a-f0-9]{64}$'
       AND d.cross_scope_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    ) INTO has_universe;
-   -- A properly settled native parent is independently verified original
-   -- work. Never infer original completion from a maintenance diagnostic.
+   -- Exact general repair returns have no provider comment. Verify their
+   -- native final receipt and same-worldline event as a distinct source.
+   v_exact_general_return:=NULL;
+   IF NOT has_universe AND pg_catalog.to_regprocedure(
+     'reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+    v_exact_general_return:=reality_internal.read_exact_general_original_return_for_qualification_v1(v_owner,p_shift_id,v_work,v_source);
+    has_universe:=coalesce(v_exact_general_return @> pg_catalog.jsonb_build_object(
+     'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+     'receipt_kind','INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT','continuity_root_id',v_root,
+     'continuity_head_sha256',v_head,'continuity_revision',v_revision,'replay_authorized',false,'execution_authorized',false),false);
+    IF NOT has_universe THEN v_exact_general_return:=NULL;END IF;
+   END IF;
+   -- Technical CI or raw diagnostic evidence cannot be original settlement.
    has_final:=has_final OR has_universe;
    SELECT EXISTS(
      SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
@@ -661,8 +683,8 @@ BEGIN
    ORDER BY u.assertion_time DESC,u.event_id DESC LIMIT 1;
    terminal_reconciled:=coalesce(has_final AND has_universe AND v_work_event
      AND j->>'independent_source_proof_verified'='true'
-     AND reality_internal.has_reconciled_final_loop_terminal_return_v1(
-       p_shift_id,v_owner,v_work,v_source,v_root,v_scope,v_revision),false);
+     AND (v_exact_general_return IS NOT NULL OR reality_internal.has_reconciled_final_loop_terminal_return_v1(
+       p_shift_id,v_owner,v_work,v_source,v_root,v_scope,v_revision)),false);
    -- Distinguish a stored learning delta from evidence that the next
    -- qualifier actually used that exact prior return on this Continuity.
    v_learning_application:=NULL;
@@ -734,11 +756,14 @@ BEGIN
      'qualifier_receipt_sha256',v_qualifier_receipt,
      'verified_learning_application',v_learning_application,
      'verified_terminal_return_application',v_terminal_return_application,
+     'exact_general_terminal_receipt',v_exact_general_return,
      'terminal_ledger_reconciled',terminal_reconciled,
      'next_qualified_action',v_action,
      'unresolved_proof_gates',v_gates,
      'internal_maintenance_independent_frozen_ci_verified',has_ci,
      'internal_maintenance_verifier_receipt_sha256',v_verifier_receipt,
+     'prepared_frozen_ci_admission',CASE WHEN NOT has_final AND NOT terminal_reconciled
+      THEN v_prepared_ci_admission ELSE NULL END,
      'original_claim_admitted',has_original,
      'independent_original_outcome_verified',has_final,
      'universe_return_verified',has_universe,

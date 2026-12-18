@@ -11,6 +11,7 @@ on:
       - '.github/workflows/reality-durable-capability-shift-20261031.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-shift-capability-audit-v1.js'
       - 'src/reality-system-discovery-v0.1.js'
       - 'api/reality/shift.js'

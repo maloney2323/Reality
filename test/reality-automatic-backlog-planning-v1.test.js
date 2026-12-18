@@ -109,7 +109,7 @@ function el(tag='div'){
   href:'',append(...items){this.children.push(...items)},
   replaceChildren(...items){this.children=items}};
 }
-function fixture({signed=true,forged=false,fail=false}={}){
+function fixture({signed=true,forged=false,fail=false,pathname='/value'}={}){
  const dom=Object.fromEntries(ids.map(id=>[id,el()]));
  dom.privateReady.style.display=signed?'block':'none';
  let notify=null;
@@ -120,7 +120,7 @@ function fixture({signed=true,forged=false,fail=false}={}){
  const source=readFileSync(new URL('../reality-automatic-backlog-value-v1.js',import.meta.url),'utf8');
  vm.runInNewContext(source,{
   document:{getElementById:id=>dom[id],createElement:el,visibilityState:'visible',addEventListener(){}},
-  window:{addEventListener(){}},MutationObserver:FakeMutationObserver,
+  window:{location:{pathname},addEventListener(){}},MutationObserver:FakeMutationObserver,
   setInterval:(fn,ms)=>{timers.push({fn,ms})},
   fetch:async(url,options)=>{
    calls.push({url,options});if(fail)throw Error('network');
@@ -161,6 +161,12 @@ test('anonymous client never calls economic source and displays no estimates',as
  await f.toggle(true);
  assert.equal(f.calls.length,1);
  assert.equal(f.dom.realityAutoBacklogCount.textContent,'2');
+});
+
+test('hidden Value reader does not request private planning evidence from another route',async()=>{
+ const f=fixture({pathname:'/work'});await f.flush();
+ assert.equal(f.calls.length,0);
+ assert.equal(f.timers.length,0);
 });
 
 test('automatic value scans source catalog beyond the 25 highlighted workday cards',()=>{

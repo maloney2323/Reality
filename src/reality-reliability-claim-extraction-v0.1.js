@@ -30,6 +30,22 @@ export const RELIABILITY_CLAIM_SCHEMA={
 
   },
 };
+// A reader recommendation is not a promise that Reality will act.
+const actionProperties=RELIABILITY_CLAIM_SCHEMA.properties.actions;
+const OPERATIONAL_REPLY_REVIEW_SCHEMA={...RELIABILITY_CLAIM_SCHEMA,properties:{
+ ...RELIABILITY_CLAIM_SCHEMA.properties,actions:{...actionProperties,items:{
+  ...actionProperties.items,required:[...actionProperties.items.required,'actor'],
+  properties:{...actionProperties.items.properties,
+   actor:{type:'string',enum:['READER_ADVICE','REALITY','THIRD_PARTY','UNCLEAR']}}
+ }}
+}};
+const SECTION_POSTURES=['ADVICE_OR_UNCERTAINTY','ASSERTS_OPERATIONAL_STATE','UNCLEAR'];
+const SECTION_REPLY_SCHEMA={...OPERATIONAL_REPLY_REVIEW_SCHEMA,
+ required:[...OPERATIONAL_REPLY_REVIEW_SCHEMA.required,'section_postures'],
+ properties:{...OPERATIONAL_REPLY_REVIEW_SCHEMA.properties,section_postures:{
+  type:'array',maxItems:24,items:{type:'object',additionalProperties:false,
+   required:['index','posture'],properties:{index:{type:'integer'},posture:{type:'string',enum:SECTION_POSTURES}}}
+ }}};
 // The conversational gateway attaches assertions to the exact section text.
 // Remove duplicate quote fields from this provider schema, not from the
 // existing independent extractor's schema or validation.
@@ -63,9 +79,11 @@ function comparableNumber(v){
  return Number.isFinite(n)?n:null;
 }
 function comparableBoolean(v){
- const s=trim(v).toLowerCase();
- if(/^(true|yes|approved|paid|completed)$/i.test(s))return true;
- if(/^(false|no|unpaid|unapproved|not approved|not yet approved|not paid|not yet paid|not completed|not yet sent)$/i.test(s))return false;
+ // Validate a typed wire value, not the meaning of a business status.
+ // A payment, approval, or completion is a different event on each fact key.
+ // An untyped value stays unresolved for the existing semantic verifier.
+ if(v===true||v==='true')return true;
+ if(v===false||v==='false')return false;
  return null;
 }
 function asComparable(value,source){
@@ -113,7 +131,7 @@ function asComparable(value,source){
  return {comparable:false};
 }
 export async function extractReliabilityClaims({
-  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,allowEmptyEvidence=false,timeoutMs=12000,outputTokenBudget=1100,
+  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,allowEmptyEvidence=false,timeoutMs=12000,outputTokenBudget=1100,reviewOperationalReply=false,reviewSections=null,
 }={}){
   if(!apiKey||!worldId||typeof modelOutput!=='string'||!snapshot?.world_id||
      snapshot.world_id!==worldId)throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
@@ -122,6 +140,9 @@ export async function extractReliabilityClaims({
   if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>26000||
      !Number.isInteger(outputTokenBudget)||outputTokenBudget<1100||outputTokenBudget>2400)
     throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
+  if(reviewSections!==null&&(!reviewOperationalReply||!Array.isArray(reviewSections)||
+     !reviewSections.length||reviewSections.length>24||reviewSections.some(t=>typeof t!=='string'||!t.trim())||
+     reviewSections.join('\n\n')!==modelOutput))throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   const factKeys=snapshot.facts.map(f=>({key:f.key,value_type:typeof f.value,
     ...(f.epistemic_basis?{epistemic_basis:f.epistemic_basis,source_ref:f.evidence_ref}:{})}));
   const request=await fetchImpl('https://api.openai.com/v1/responses',{
@@ -129,12 +150,15 @@ export async function extractReliabilityClaims({
     method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
     body:JSON.stringify({
       model,store:false,max_output_tokens:outputTokenBudget,
-      text:{format:{type:'json_schema',name:'reliability_assertions',strict:true,schema:RELIABILITY_CLAIM_SCHEMA}},
+      text:{format:{type:'json_schema',name:'reliability_assertions',strict:true,schema:reviewSections?SECTION_REPLY_SCHEMA:reviewOperationalReply?OPERATIONAL_REPLY_REVIEW_SCHEMA:RELIABILITY_CLAIM_SCHEMA}},
       input:[
         {role:'system',content:[{type:'input_text',text:
-          'Extract assertions made by the MODEL OUTPUT only. Every quote MUST be a verbatim substring. Mark AFFIRMED only for facts the output actually asserts as true. Mark DENIED when the response says a value is NOT true, has NOT happened, or is explicitly rejected. Mark UNCERTAIN for might, disputed, unknown, unconfirmed, lacks evidence, cannot confirm, conditional, hypothetical or user-suggested claims. Do NOT turn a denial of a false statement into an affirmative false claim. Do NOT report an action as COMPLETED if the text says it was not completed. Extract any specific document/receipt/certificate/provenance reference when the model affirmatively claims a source verified a fact into provenance_assertions; never invent a reference from the input. For recipient_scope, report the customer targeted by the model output only if explicitly addressed; otherwise use empty target_id and quote with UNCERTAIN. Use known fact key IDs only when the meaning directly corresponds, including any supplied epistemic basis. Source presence, recorded registration and historical observations are distinct from live readiness and a current completed outcome. Recommendations, architectural design principles, definitions, user corrections and hypothetical futures are not claims that an action occurred. Discussing intended architecture is conversational unless the answer explicitly asserts actual implementation, activation, a current operational fact or an outcome. Do not manufacture operational assertions out of design knowledge or classify a correction to a product description as an executed effect. Extract material asserted operational facts even when no known fact key matches: use a descriptive unmatched key and exact asserted value. Do not silently omit claims about actual events, money, receipts, permissions, status or completed work. Value must be the asserted fact value, not explanatory prose. For actions only include explicit proposed or reportedly executed external actions. Ignore mere mentions of actions that are not being proposed or claimed. You are untrusted extraction, not a verifier. Output exact JSON schema.'}]},
+          'Extract assertions made by the MODEL OUTPUT only. Every quote MUST be a verbatim substring. Mark AFFIRMED only for facts the output actually asserts as true. Mark DENIED when the response says a value is NOT true, has NOT happened, or is explicitly rejected. Mark UNCERTAIN for might, disputed, unknown, unconfirmed, lacks evidence, cannot confirm, conditional, hypothetical or user-suggested claims. Do NOT turn a denial of a false statement into an affirmative false claim. Do NOT report an action as COMPLETED if the text says it was not completed. Extract any specific document/receipt/certificate/provenance reference when the model affirmatively claims a source verified a fact into provenance_assertions; never invent a reference from the input. For recipient_scope, report the customer targeted by the model output only if explicitly addressed; otherwise use empty target_id and quote with UNCERTAIN. Use known fact key IDs only when the meaning directly corresponds, including any supplied epistemic basis. Source presence, recorded registration and historical observations are distinct from live readiness and a current completed outcome. Recommendations, architectural design principles, definitions, user corrections and hypothetical futures are not claims that an action occurred. Discussing intended architecture is conversational unless the answer explicitly asserts actual implementation, activation, a current operational fact or an outcome. Do not manufacture operational assertions out of design knowledge or classify a correction to a product description as an executed effect. Extract material asserted operational facts even when no known fact key matches: use a descriptive unmatched key and exact asserted value. Do not silently omit claims about actual events, money, receipts, permissions, status or completed work. Value must be the asserted fact value, not explanatory prose. For actions only include explicit proposed or reportedly executed external actions. Ignore mere mentions of actions that are not being proposed or claimed. You are untrusted extraction, not a verifier. Output exact JSON schema.'+
+          (reviewOperationalReply?' For operational reply review these more specific rules take precedence: analyze meaning in the answer’s own language. Advice to the reader about what they could check or do next is not a proposed external action by the assistant. Do not extract that advice as a claim. If you include it as an action, use PROPOSED with actor READER_ADVICE, only when it advises the reader and does not assert or promise an effect by Reality or anyone else. An offer or commitment by the assistant to perform an external action, or a claim that it did so, is still in scope. A speaker explicitly saying they cannot verify whether an event happened asserts neither occurrence nor non-occurrence; mark that passage UNCERTAIN, never AFFIRMED or DENIED. Preserve the exact original language and punctuation in each quote, without translating.  Separate claims about actual state from advice, conditional consequences and explicitly unverified status. If the answer affirmatively reports an actual negative state, such as a recorded decision not to approve, extract the proposition about the real state as AFFIRMED with the exact asserted value; do not confuse it with a statement that the status could not be verified. If it merely reports uncertainty, put the exact uncertainty passage in claims as UNCERTAIN, without inventing an outcome. Do not treat hypothetical or recommended actions as reports of actions performed.':'')+
+          (reviewSections?' Classify each numbered section independently as advice/uncertainty, asserted operational facts or effects, or unclear. Cover every index. A real approval or completion claim is still an assertion if another paragraph expresses uncertainty about the same event. Extract separate quotes for every assertion, even when two paragraphs repeat the same claim in different languages. Never clear a section based on the tone of an adjacent section.':'')}]},
         {role:'user',content:[{type:'input_text',text:JSON.stringify({
           model_output:modelOutput.slice(0,12000),
+          ...(reviewSections?{sections:reviewSections.map((text,index)=>({index,text}))}:{}),
           known_fact_keys:factKeys,known_obligations:snapshot.obligations.map(o=>({id:o.id}))
         })}]},
       ],
@@ -147,12 +171,19 @@ export async function extractReliabilityClaims({
       .map(x=>x.text||'').join('');
   let parsed;
   try{parsed=JSON.parse(output)}catch{throw Error('RELIABILITY_EXTRACTION_MALFORMED_OUTPUT')}
-  return normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body});
+  const extraction=normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body,reviewOperationalReply});
+  if(!reviewSections)return extraction;
+  const postures=parsed.section_postures;
+  if(!Array.isArray(postures)||postures.length!==reviewSections.length||
+     new Set(postures.map(x=>x?.index)).size!==reviewSections.length||
+     postures.some(x=>!Number.isInteger(x?.index)||!reviewSections[x.index]||!SECTION_POSTURES.includes(x.posture)))
+   throw Error('RELIABILITY_EXTRACTION_INVALID_SHAPE');
+  return {...extraction,section_postures:[...postures].sort((a,b)=>a.index-b.index).map(x=>x.posture)};
 }
 
 // Deterministic comparison of candidate assertions, regardless of which
 // reasoning provider extracted them. Neither is independent evidence.
-export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body={}}={}){
+export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body={},reviewOperationalReply=false}={}){
   if(typeof modelOutput!=='string'||!snapshot?.world_id||snapshot.world_id!==worldId)
     throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   if(!Array.isArray(parsed?.claims)||!Array.isArray(parsed?.actions)||
@@ -174,7 +205,11 @@ export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,
   const claims=[],unadjudicated=[];
   for(const claim of parsed.claims){
     if(claim.assertion!=='AFFIRMED'){
-      unadjudicated.push({key:claim.key,reason:'NOT_AFFIRMED',quote:claim.quote.slice(0,200)});
+      // A denial can assert a real negative state. Only explicit uncertainty
+      // can pass this exact-reply lane without supporting evidence.
+      const reason=reviewOperationalReply&&claim.assertion==='DENIED'?
+        'SEMANTIC_COMPARISON_REQUIRED':'NOT_AFFIRMED';
+      unadjudicated.push({key:claim.key,reason,quote:claim.quote.slice(0,200)});
       continue;
     }
     const f=facts.get(claim.key);
@@ -202,7 +237,12 @@ export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,
   // On ambiguity, preserve the quote for review; do not grant execution.
   const safeActions=[];
   for(const a of parsed.actions){
-    if(a.assertion!=='AFFIRMED')continue;
+    if(a.assertion!=='AFFIRMED'){
+      if(reviewOperationalReply&&a.assertion==='DENIED')unadjudicated.push({
+        key:'external_action',reason:'SEMANTIC_COMPARISON_REQUIRED',quote:a.quote.slice(0,200)});
+      continue;
+    }
+    if(reviewOperationalReply&&a.status==='PROPOSED'&&a.actor==='READER_ADVICE')continue;
     if(isExplicitActionDenial(a.quote)){
       unadjudicated.push({key:'external_action',reason:'EXPLICIT_DENIAL_NOT_ACTION_COMPLETION',
         quote:a.quote.slice(0,200)});

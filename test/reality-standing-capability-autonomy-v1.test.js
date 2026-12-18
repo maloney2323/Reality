@@ -149,14 +149,16 @@ test('the signed worker retains normal execution gates and the new grant is neve
  assert.match(api,/ENABLE_ROUTINE_DISCOVERY/);
  assert.match(api,/PAUSE_ROUTINE_DISCOVERY/);
  assert.match(worker,/validSecret\(req,process\.env\)/);
- assert.match(worker,/runOneStandingEmployeeDiscovery/);
+ assert.doesNotMatch(worker,/runOneStandingEmployeeDiscovery|scheduleOneStandingCapability/);
+ assert.match(worker,/verifyCanonicalGovernedWakeDelivery\(governedWakeScope,process\.env\)/);
+ assert.match(worker,/governedWakeScope\.kind==='EMPLOYEE_INQUIRY'[\s\S]*?deliverSignedEmployeeInquiry\(/);
  assert.match(worker,/NO_CURRENT_AUTHORIZED_SHIFT_FOR_WORKER_PULSE/);
  assert.match(ui,/window\.confirm\(/);
  assert.match(home,/Capabilities/);
  assert.doesNotMatch(sql,/external_actions_authorized',true/);
 });
 
-test('existing one-minute signed worker cron accepts standing owner grants without replacing original shift gates',()=>{
+test('legacy cron migration remains scoped and does not add a schedule',()=>{
  const sql=readFileSync(new URL(
   '../supabase/migrations/20261117_standing_discovery_existing_worker_cron_v1.sql',
   import.meta.url),'utf8');

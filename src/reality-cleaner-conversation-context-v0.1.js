@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {buildGovernedChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const digest=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 
@@ -34,12 +34,15 @@ export function buildCleanerConversationContext({governedSignal,priorTurns=[],au
   for(const t of priorTurns){
    if(!['user','assistant'].includes(t?.role)||typeof t.text!=='string'||!t.source_ref)
     throw Error('CONVERSATION_TYPED_HISTORY_PROVENANCE_INVALID');
-   if(t.role==='user')history.push(project(buildGovernedChatSignal({message:t.text,observedAt:governedSignal.packet.observed_at}),
-    t.source_ref,'AUTHENTICATED_USER_TEXT_REINTERPRETED'));
+   if(t.role==='user'){
+    const input={message:t.text,observedAt:governedSignal.packet.observed_at};
+    const historySignal=cleanFragmentedSignal({packet:createRawSignalPacket({...input,source:'AUTHENTICATED_SAVED_USER_MESSAGE'})});
+    history.push(project(historySignal,t.source_ref,'AUTHENTICATED_USER_SOURCE_PRESERVED'));
+   }
   }
  }
  return freeze({version:'cleaner-conversation-context-v0.1',current,history,
   status:'SOURCE_LINKED_INTERPRETATION_CANDIDATES',
   history_source:authenticatedHistory?'AUTHENTICATED_CONVERSATION_MESSAGES':'NOT_ATTESTED',
-  historical_interpretation_recomputed:true,external_truth_established:false,execution_authorized:false});
+  historical_interpretation_recomputed:false,external_truth_established:false,execution_authorized:false});
 }

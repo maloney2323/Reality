@@ -89,18 +89,17 @@ test('missing broker token preserves prepared original without new provider writ
  assert.match(edge,/PROVIDER_EFFECTS_RECONCILIATION_REQUIRED/);
  assert.match(edge,/independent_provider_readback_verified/);
  assert.match(edge,/original_job_completed:false/);
- assert.match(worker,/executeExactlyPreparedRileyReviewViaReality/);
- assert.match(worker,/riley_governed_pr_write_broker/);
+ assert.match(worker,/advanceOneFinalLoopParentDelivery/);
+ assert.match(edge,/advanceBrokerFinalLoopParentDelivery/);
  assert.doesNotMatch(edge,/eval\(|new Function\(|Deno\.env\.get\('REALITY_GITHUB_TOKEN'\)/);
 });
 
 test('uncertain GitHub publication remains Reality-broker readback-only on future wakes',async()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const code=worker.slice(worker.indexOf('let governedPrProvider'),worker.indexOf('// Admit the ACTUAL'));
- assert.match(code,/PR_REVIEW_GITHUB_WRITER_CREDENTIAL_MISSING/);
- assert.match(code,/PR_REVIEW_PUBLISH_EFFECT_UNCERTAIN_READBACK_ONLY/);
- assert.match(code,/executeExactlyPreparedRileyReviewViaReality/);
+ const code=readFileSync(new URL(
+  '../src/reality-final-loop-parent-delivery-worker-v1.js',import.meta.url),'utf8');
+ assert.match(code,/FINAL_LOOP_PARENT_BROKER_CREDENTIAL_OR_SCOPE_UNAVAILABLE_NO_RESERVATION/);
+ assert.match(code,/FINAL_LOOP_PARENT_PROVIDER_EFFECT_UNCERTAIN_NO_REPOST/);
+ assert.match(code,/reality_read_final_loop_claimed_parent_continuation_v1/);
  const f=fixture({status:'PUBLISHING_WITH_UNKNOWN_EFFECT_READBACK_ONLY',
   installation_authorized:false,original_job_completed:false,
   production_changed:false,new_shift_created:false,code_installed:false});

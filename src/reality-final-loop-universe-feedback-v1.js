@@ -114,6 +114,7 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
   rows.push(Object.freeze({source_ref:source,original_work_id:e.original_work_id,
    source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
    disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false,
+   known_at:typeof e.assertion_time==='string'&&Number.isFinite(Date.parse(e.assertion_time))?e.assertion_time:null,
    // Reconstruct only from this exact guarded settlement; a supplied forecast
    // assertion cannot promote the result to an independent comparison.
    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),
@@ -227,14 +228,26 @@ export function projectFinalLoopUniverseFeedback({
    ph.receipt?.original_work_id===p.original_work_id&&ph.receipt?.source_ref===p.source_ref&&p.verified_provider_comment_url==null&&
    p.verified_experience!=null&&ph.receipt?.independent_verifier_worker_run_id===p.verified_experience.independent_verifier_worker_run_id&&
    ph.independent_original_outcome_verified===true&&ph.universe_return_verified===true&&ph.execution_authorized===false;
+  const general=Object.hasOwn(p??{},'general_return_event_id');
+  const gen=general?sharedContinuityGuard?.handoffs?.find(h=>h.original_work_id===p.original_work_id&&h.source_ref===p.source_ref)?.exact_general_terminal_receipt:null;
+  const generalVerified=general&&!connector&&settled&&gen?.status==='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'&&
+   gen.receipt_kind==='INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT'&&gen.owner_id===i.owner_id&&gen.shift_id===i.shift_id&&
+   gen.continuity_root_id===i.continuity_root_id&&gen.continuity_head_sha256===i.continuity_head_sha256&&gen.continuity_revision===i.revision&&
+   gen.original_work_id===p.original_work_id&&gen.source_ref===p.source_ref&&
+   HASH.test(p.source_proof_sha256||'')&&gen.source_proof_sha256===p.source_proof_sha256&&
+   HASH.test(p.general_settlement_sha256||'')&&gen.final_receipt_sha256===p.general_settlement_sha256&&
+   gen.final_receipt_id===p.parent_settlement_receipt_id&&gen.universe_return_event_id===p.general_return_event_id&&
+   (gen.verified_experience?.source_outcome_event_id??gen.universe_return_event_id)===p.verified_universe_outcome_event_id&&
+   gen.read_only===true&&gen.execution_authorized===false&&gen.replay_authorized===false&&gen.production_changed===false&&
+   p.verified_provider_comment_url==null;
   if(!matched||!WORK.test(p.original_work_id||'')||
-     !(connector?providerVerified:REF.test(p.source_ref||'')&&HASH.test(p.source_manifest_sha256||''))||seen.has(p.original_work_id)||
+     !(connector?providerVerified:general?generalVerified:REF.test(p.source_ref||'')&&HASH.test(p.source_manifest_sha256||''))||seen.has(p.original_work_id)||
      p.independent_universe_verified!==settled||
      p.original_job_completed!==settled||
      (settled&&![
        UUID.test(p.verified_universe_outcome_event_id||''),
        UUID.test(p.parent_settlement_receipt_id||''),
-       connector?providerVerified:COMMENT.test(p.verified_provider_comment_url||'')
+       connector?providerVerified:general?generalVerified:COMMENT.test(p.verified_provider_comment_url||'')
       ].every(Boolean))||
      (!settled&&(p.status!=='PARENT_DELIVERY_UNFINISHED_PRESENT'||
       p.verified_provider_comment_url!=null||
@@ -260,6 +273,14 @@ export function projectFinalLoopUniverseFeedback({
   }
   if(p.verified_experience!=null){
    const e=p.verified_experience;
+   if(general&&(!gen.verified_experience||!gen.verified_experience_anchor||
+      gen.verified_experience.independent_verifier_worker_run_id!==e.independent_verifier_worker_run_id||
+      gen.verified_experience_anchor.parent_event_id!==e.source_outcome_event_id||
+      p.verified_experience_anchor?.parent_event_id!==e.source_outcome_event_id||
+      gen.verified_experience_anchor.return_event_id!==p.verified_experience_anchor?.return_event_id||
+      gen.verified_experience_anchor.content_sha256!==p.verified_experience_anchor?.content_sha256||
+      gen.verified_experience_anchor.lineage_sha256!==p.verified_experience_anchor?.lineage_sha256))
+    return output('FINAL_LOOP_UNIVERSE_EXACT_GENERAL_LEARNING_SCOPE_CONFLICT');
    if(!settled||sharedContinuityGuard===null||
       e.schema!=='reality-final-loop-verified-experience-v1'||
       e.owner_id!==i.owner_id||e.shift_id!==i.shift_id||
@@ -386,7 +407,15 @@ export function projectFinalLoopUniverseFeedback({
    event_kind:'owner_independent_original_job_final_receipt',
    source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
    source_ref:x.source_ref,original_work_id:x.original_work_id,
+   settlement_receipt_id:x.parent_settlement_receipt_id,
+   settlement_outcome_event_id:x.universe_outcome_event_id,
    independent_original_settlement_verified:true,
+   // Carry knowledge time only from the exact persisted outcome. The
+   // independently observed external effective time may still be unknown.
+   assertion_time:experiences.find(e=>e.original_work_id===x.original_work_id&&
+    e.source_ref===x.source_ref&&e.source_outcome_event_id===x.universe_outcome_event_id)
+     ?.verified_experience_anchor?.assertion_time??null,
+   effective_time:null,
    // Carry the already crosschecked learning evidence on this same receipt;
    // do not create a second observation or imply an improved capability.
    verified_experience:experiences.find(e=>e.original_work_id===x.original_work_id&&

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {projectOwnerRealityUniverseForChat}
  from '../src/reality-chat-universe-cognitive-projection-v1.js';
-import {needsRealityCapabilityInspection}
- from '../src/reality-chat-self-visibility-v1.js';
+import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
+import {planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 
 const ownerRoot='a61c7791-9d0d-4969-881b-05af149e37ae';
 const world='personal:chat:'+'f'.repeat(64);
@@ -42,12 +42,27 @@ const selfAudit={
  execution_authorized:false
 };
 
-test('underlying LLM Universe awareness is an owner source-inspection request',()=>{
+test('Universe inspection follows the authenticated evidence plan across different requests',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
  for(const q of [
   'The Universe should carry all this stuff and be available to underlying LLMs',
   'Can Reality use its Universe to see its capabilities?',
   'Why is the Universe not connected to the Chat context?'
- ])assert.equal(needsRealityCapabilityInspection(q),true,q);
+ ]){
+  const requestId=ownerRoot,sourceRef='supabase:reality_chat_messages:'+requestId;
+  const origin=Universe.receiveAuthenticatedOrigin({message:q,requestId,sourceRef,observedAt:'2026-12-13T09:00:00Z'});
+  for(const inspect of [true,false]){
+   const readPlan=await interpretPrivateChatRead({message:q,requestId,sourceRef,origin,
+    apiKey:'fixture',model:'fixture',fetchImpl:async()=>Response.json({status:'completed',
+     output_text:JSON.stringify({purpose:inspect?'OWNER_CONTEXT':'CONVERSATION',
+      domains:inspect?['CAPABILITIES_UNIVERSE']:[],quote:q})})});
+   assert.ok(readPlan);
+   const needs=planAuthenticatedChatReads({message:q,origin,readPlan});
+   assert.equal(needs.domain('CAPABILITIES'),inspect,q);
+   assert.deepEqual(readPlan.inventoryTopics,inspect?['universe']:[]);
+   assert.equal(needs.execution_authorized,false);
+  }
+ }
 });
 test('existing Universe cognition classifies source-present abilities without inventing execution',()=>{
  const result=projectOwnerRealityUniverseForChat({
@@ -318,7 +333,8 @@ test('saved paired signal, discrepancy warrant and recurrence use the existing C
   const answer='We will deploy production code now.';
   const originSignal=Universe.receiveAuthenticatedOrigin({message:userText,requestId,sourceRef,observedAt});
   const finalSignal=Universe.inspectConversationReturn({message:userText,answer,requestId,sourceRef,originSignal});
-  const discrepancy=Universe.assessOutgoingSignalConstraints({origin:originSignal,sourceRef,requestId,answer,continuityRootId:world});
+  const discrepancy=Universe.assessOutgoingSignalConstraints({origin:originSignal,sourceRef,requestId,answer,continuityRootId:world,
+   separateSemanticReview:[{kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:userText,answer_quote:answer}],separateReviewRequired:true});
   return {scopedRoot:world,conversationId,requestId,sourceRef,assistantRef,userText,answer,originSignal,finalSignal,discrepancy,persistence,
    exactReadback:{status:'AUTHENTICATED_EXACT_REQUEST_RLS_READBACK',conversation_id:conversationId,request_id:requestId,
     messages:[{role:'user',request_id:requestId,source_ref:sourceRef,text:userText,created_at:observedAt},
@@ -404,4 +420,287 @@ test('ordinary authenticated user turns enter Universe as optional, unresolved g
  assert.match(api,/verifiedPriorTurns:recent,provisionalGoalEvidence/);
  assert.match(lane,/provisional_customer_goal_evidence:provisionalGoalEvidence/);
  assert.match(gateway,/PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY/);
+});
+
+
+test('verified receipt time does not fill in unknown event time or overwrite an earlier effective time',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const observedAt='2026-12-14T22:45:00Z', effectiveAt='2026-12-14T22:15:00Z';
+ const sourceRef='supabase:genuine_independent_final_receipts_v1:'+ownerRoot;
+ const receipt={
+  entry_id:'owner:verified-original:'+workId+':'+ownerRoot,
+  event_kind:'owner_independent_original_job_final_receipt',
+  source_kind:'SERVICE_VERIFIED_OWNER_SCOPED_EXISTING_FINAL_RECEIPT_LEDGER',
+  epistemic_status:'INDEPENDENT_ORIGINAL_JOB_SETTLEMENT_VERIFIED',
+  source_ref:sourceRef,independent_settlement_event_id:ownerRoot,
+  installed_commit_sha:sourceSha,original_work_id:workId,original_job_completed:true,
+  assertion_time:observedAt,summary:'Independent review confirmed the original outcome.',
+  execution_authorized:false,installation_authorized:false,production_changed:false
+ };
+ const universe=createUniverseInterface(base);
+ for(const [supplied,expected] of [
+  [undefined,null],['unknown',null],[effectiveAt,effectiveAt]
+ ]){
+  const view=universe.observe({continuityHistory:[],currentObservations:[{...receipt,effective_time:supplied}]});
+  const row=view.universe_envelope.epistemic_frame.find(x=>x.source_ref===sourceRef);
+  assert.equal(row.status,'ATTESTED');
+  assert.equal(row.known_at,observedAt);
+  assert.equal(row.valid_time,expected);
+  assert.equal(row.execution_authorized,false);
+  const outcome=view.cognition_context.verified_outcomes.find(x=>x.source_refs.includes(sourceRef));
+  assert.equal(outcome.effective_time,expected);
+  assert.equal(outcome.assertion_time,observedAt);
+  assert.equal(outcome.execution_authorized,false);
+ }
+});
+
+test('an unavailable capability registry does not establish absence or authority',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:[visibility]});
+ const coverage=view.cognition_context.capability_registry_evidence;
+ assert.equal(coverage.status,'UNAVAILABLE_NOT_ABSENCE');
+ assert.equal(coverage.source_ref,null);
+ assert.equal(coverage.returned_registration_count,null);
+ assert.equal(coverage.implementation_absence_proven,false);
+ assert.equal(coverage.execution_authorized,false);
+ assert.ok(view.cognition_context.existing_capabilities.length>0);
+});
+
+test('a successfully read empty registry is only zero scoped registrations',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const {projectOwnerCapabilityRegistry}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const records=projectOwnerCapabilityRegistry({
+  status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:[],
+  coverage:'OWNER_SCOPED',execution_authorized:false
+ });
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:records});
+ const coverage=view.cognition_context.capability_registry_evidence;
+ assert.equal(coverage.status,'OWNER_SCOPED_REGISTRATION_READBACK');
+ assert.equal(coverage.source_ref,'supabase:universe_capabilities:owner-scoped');
+ assert.equal(coverage.returned_registration_count,0);
+ assert.equal(coverage.implementation_absence_proven,false);
+ assert.equal(coverage.execution_authorized,false);
+});
+
+test('bounded registry coverage reaches the reasoning context without implying absence',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const {projectOwnerCapabilityRegistry}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const records=projectOwnerCapabilityRegistry({
+  status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:[],
+  coverage:'BOUNDED_MORE_REGISTRATIONS_EXIST',execution_authorized:false
+ });
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:records});
+ const evidence=view.cognition_context.capability_registry_evidence;
+ assert.equal(evidence.coverage,'BOUNDED_MORE_REGISTRATIONS_EXIST');
+ assert.equal(evidence.implementation_absence_proven,false);
+ assert.equal(evidence.execution_authorized,false);
+});
+
+test('saved-work model input distinguishes unreadable, empty, and partially available memory',async()=>{
+ const {projectSavedWorkMemory,reasonAboutSavedWork}=
+  await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const scope={rootId:ownerRoot,worldlineId:ownerRoot,knownAt:'2026-12-15T18:00:00Z'};
+ const source={role:'user',request_id:ownerRoot,source_ref:'saved:exact',text:'Find the missing confirmation.'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const cases=[
+  [null,null,'UNAVAILABLE','UNAVAILABLE'],
+  [[],null,'BOUNDED_READ','UNAVAILABLE'],
+  [[{continuity_root_id:'foreign'}],
+   {status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',execution_authorized:false,verified_experiences:[]},
+   'UNAVAILABLE','BOUNDED_READ']
+ ];
+ for(const [continuityHistory,outcomes,continuity,verified_outcomes] of cases){
+  const memory=projectSavedWorkMemory({...scope,continuityHistory,outcomes});
+  assert.deepEqual(memory.entries,[]);
+  let delivered;
+  const decision=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,memory,
+   review:input=>reviewSavedWorkInquiry({...input,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    const request=JSON.parse(opts.body);
+    delivered=JSON.parse(request.input[1].content);
+    assert.equal(request.store,false);
+    assert.equal(request.tools,undefined);
+    assert.deepEqual(request.text.format.schema.properties.evidence_ids.items.enum,
+     ['evidence_1','evidence_2']);
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
+     reason:'Current evidence is insufficient.',evidence_ids:['evidence_1'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_1']}})})};
+   }})});
+  assert.deepEqual(delivered.saved_work_context.history_coverage,{continuity,verified_outcomes});
+  assert.equal(delivered.saved_work_context.objective,source.text);
+  assert.equal(delivered.evidence.length,2);
+  assert.deepEqual(decision?.evidence_ids,['handoff']);
+  assert.equal(decision?.status,'UNIVERSE_REVIEW_DEFERRED');
+  assert.equal(decision?.independently_verified,false);
+  assert.equal(decision?.execution_authorized,false);
+ }
+});
+
+test('exact saved Chat advisory reads the same due observation as the deadline path without adopting a stale or unrelated observation',async()=>{
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const {projectOwnerUniverseTimeObservations}=await import('../src/reality-ppf-deadline-delivery-adapter-v1.js');
+ const due='2026-12-16T17:00:00.000Z',known='2026-12-16T17:00:01.000Z';
+ const now=()=>Date.parse('2026-12-16T17:05:00.000Z');
+ const hash='sha256:'+'b'.repeat(64), receipt='sha256:'+'c'.repeat(64);
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Wait for the independent confirmation.'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const base={owner_id:ownerRoot,source_id:ownerRoot,
+  expectation_id:'99999999-9999-4999-8999-999999999999',source_head_sha256:hash,
+  expectation_receipt_sha256:hash,observation_receipt_sha256:receipt,due_at:due,known_at:known,source_current:true};
+ const observations=[base,
+  {...base,expectation_id:'88888888-8888-4888-8888-888888888888',source_current:false,known_at:'2026-12-16T17:03:00.000Z'},
+  {...base,expectation_id:'77777777-7777-4777-8777-777777777777',
+   source_id:'66666666-6666-4666-8666-666666666666',known_at:'2026-12-16T17:04:00.000Z'}];
+ const timeObservations=projectOwnerUniverseTimeObservations({
+  status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',owner_id:ownerRoot,
+  execution_authorized:false,model_inquiry_authorized:false,observations
+ },{ownerId:ownerRoot,now:now()});
+ let sent;
+ const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,timeObservations,
+  review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+   sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+   const answer={reason:'The deadline elapsed; the actual outcome is unknown.',evidence_ids:['evidence_3'],
+    materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+    check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+     if_not_confirmed:'',evidence_ids:['evidence_3']}};
+   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+  }})});
+ assert.equal(sent.evidence.length,3);
+ const seen=JSON.parse(sent.evidence[2].source.untrusted_observation);
+ assert.equal(seen.expectation_id,base.expectation_id);
+ assert.equal(seen.observation_receipt_sha256,receipt);
+ assert.equal(seen.non_occurrence_verified,false);
+ assert.equal(seen.outcome_status,'UNKNOWN');
+ assert.deepEqual(result?.evidence_ids,['deadline_observation']);
+ assert.equal(result?.execution_authorized,false);
+});
+
+test('authenticated manual inquiry reconsiders the exact autonomous wake advisory, not another owner or stale source',async()=>{
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {projectOwnerUniverseTimeObservations}=await import('../src/reality-ppf-deadline-delivery-adapter-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const due='2026-12-16T17:00:00.000Z',known='2026-12-16T17:00:01.000Z',seen='2026-12-16T17:00:02.000Z';
+ const now=()=>Date.parse('2026-12-16T17:05:00.000Z');
+ const sha=c=>'sha256:'+c.repeat(64);
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Wait for confirmation.'};
+ const anchor={owner_id:ownerRoot,source_id:ownerRoot,
+  expectation_id:'99999999-9999-4999-8999-999999999999',source_head_sha256:sha('a'),
+  expectation_receipt_sha256:sha('b'),observation_receipt_sha256:sha('c'),due_at:due,known_at:known,source_current:true};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const timeObservations=projectOwnerUniverseTimeObservations({
+  status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',owner_id:ownerRoot,
+  execution_authorized:false,model_inquiry_authorized:false,observations:[anchor]
+ },{ownerId:ownerRoot,now:now()});
+ const advisory={event_id:anchor.expectation_id,observation_receipt_sha256:sha('c'),decision_receipt_sha256:sha('d'),
+  known_at:seen,findings:[{kind:'MATERIAL_UNCERTAINTY',finding:'An earlier wake did not observe acceptance.',
+   reconsider_if:'A separate source confirms receipt.',evidence_ids:['evidence_1'],
+   temporal_links:[{from:'PRESENT',to:'FUTURE',assessment:'Acceptance is open.',evidence_ids:['evidence_1']}]}]};
+ const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerRoot,source_id:ownerRoot,
+  read_only:true,execution_authorized:false,advisories:[advisory]};
+ const foreign={...packet,owner_id:'66666666-6666-4666-8666-666666666666'};
+ const mismatched={...packet,advisories:[{...advisory,observation_receipt_sha256:sha('e')}]};
+ for(const [initial,fresh,expectsPrior,expectsResult] of [
+  [packet,packet,true,true],[packet,mismatched,true,false],[foreign,packet,false,true],
+  [mismatched,packet,false,true],[{...packet,advisories:[advisory,advisory]},packet,false,true]
+ ]){
+  let reviewed=0,rereads=0;
+  const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,timeObservations,now,
+   deadlineAdvisories:initial,rereadDeadlineAdvisories:async()=>{rereads++;return fresh;},
+   review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    reviewed++;
+    const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+    assert.equal(sent.evidence.length,expectsPrior?4:3);
+    if(expectsPrior){
+     const prior=JSON.parse(sent.evidence[3].source.untrusted_observation);
+     assert.equal(prior.kind,'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED');
+     assert.equal(prior.current_applicability_verified,false);
+     assert.equal(prior.decision_receipt_sha256,sha('d'));
+     assert.equal('evidence_ids' in prior.findings[0].temporal_links[0],false);
+    }
+    const answer={reason:'The deadline elapsed; the actual outcome is unknown.',evidence_ids:['evidence_3'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_3']}};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }})});
+  assert.equal(reviewed,1);
+  assert.equal(rereads,expectsPrior?1:0);
+  assert.equal(Boolean(result),expectsResult);
+  if(result)assert.equal(result.independently_verified,false);
+ }
+});
+
+test('manual PPF accepts an exact independently verified outcome without requiring an irrelevant citation',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const sha=c=>'sha256:'+c.repeat(64);
+ const known='2026-12-16T17:01:00.000Z',verified='2026-12-16T17:02:00.000Z';
+ const now=()=>Date.parse('2026-12-16T17:03:00.000Z');
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Has the warehouse accepted the delivery?'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'The new receiving process checks a different acceptance condition.',detail:null}]};
+ const observation={owner_id:ownerRoot,observation_id:'11111111-1111-4111-8111-111111111111',
+  source_ref:'fixture:receiving-event',receipt_sha256:sha('a'),source_read_authorized:true,
+  claim:'The warehouse reported accepting the delivery.',known_at:known};
+ const verification={owner_id:ownerRoot,verification_id:'22222222-2222-4222-8222-222222222222',
+  target_observation_id:observation.observation_id,target_receipt_sha256:observation.receipt_sha256,
+  source_ref:'fixture:independent-acceptance',receipt_sha256:sha('b'),source_read_authorized:true,
+  target_claim_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(observation.claim)).digest('hex'),
+  schema:'reality-independent-external-outcome-readback-v1',read_only:true,execution_authorized:false,
+  standing:'CURRENT_VERIFIED',disposition:'CONFIRMED',verified_at:verified};
+ const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerRoot,source_id:ownerRoot,
+  read_only:true,execution_authorized:false,advisories:[],external_experiences:[{observation,verification}]};
+ const comparison={verification_ref:verification.receipt_sha256,expected_from:known,expected_by:verified,
+  success_probability:.6,actual_event_at:known,actual_success:true,outcome_known_at:verified,timing:'IN_WINDOW',
+  causal_assumptions_verified:false,execution_authorized:false,current_applicability_verified:false,learning_established:false,
+  causal_conclusion_established:false,independently_checked_causal_premises:[{
+   hypothesis_sha256:sha('c'),verdict_ref:sha('d'),source_receipt_sha256:sha('e'),
+   claim:'The earlier receiving process depended on a manual stamp.',claim_disposition:'CONFIRMED',
+   known_at:Date.parse(verified),scope:'EXACT_CHECKED_PREMISE_ONLY',
+   evidence_origin_relationship:'ORIGIN_RELATION_UNKNOWN',origin_independence_established:false}]};
+ for(const mode of ['plain','revoked','historical_only','with_current_registry']){
+  const causal=['historical_only','with_current_registry'].includes(mode);
+  const eligible=causal?{...packet,external_experiences:[{observation,verification:{...verification,known_at:verified,
+   actual_event_at:known},forecastComparison:comparison}]}:packet;
+  const ids=mode==='with_current_registry'?['evidence_3','evidence_2']:['evidence_3'];
+  let calls=0,rereads=0;
+  const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,now,ownerId:ownerRoot,
+   deadlineAdvisories:eligible,rereadDeadlineAdvisories:async()=>{rereads++;return mode==='revoked'?{...packet,external_experiences:[]}:eligible;},
+   review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    calls++;
+    const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+    const seen=JSON.parse(sent.evidence[2].source.untrusted_observation);
+    assert.equal(seen.verification_receipt_sha256,verification.receipt_sha256);
+    assert.equal(seen.causal_explanation_verified,false);
+    assert.equal(sent.universe_ppf.evidence_horizons.checked_causal_premises?.known_by_anchor?.[0]?.evidence_id,
+     causal?'evidence_3':undefined);
+    const answer={reason:causal?'The old stamp finding does not determine acceptance under the new process.':
+     'The independent receipt confirms the earlier reported acceptance.',evidence_ids:ids,
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:ids}};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }})});
+  assert.equal(calls,1);
+  assert.equal(rereads,1);
+  if(['revoked','historical_only'].includes(mode)){assert.equal(result,null);continue;}
+  assert.deepEqual(result?.evidence_ids,mode==='with_current_registry'?['verified_experience_1','registry']:['verified_experience_1']);
+  assert.equal(result?.independently_verified,false);
+  assert.equal(result?.execution_authorized,false);
+ }
 });

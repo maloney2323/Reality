@@ -8,10 +8,10 @@ import {diagnoseIndependentWorkerWake}
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const relevant=text=>/\b(worker|wake|waking|watchdog|broker|dispatch|failure|failed|repair|recover|recovery|shift|automation|autonomous|self[- ]?improv|capabilit(?:y|ies))\b/i.test(String(text||''));
 export async function readVerifiedIndependentWorkerForChat({
- session,message,env=process.env,
+ session,message,includeEvidence=null,env=process.env,
  db=resolveReliabilityBenchmarkDb(env),fetchImpl=fetch,now=Date.now()
 }={}){
- if(!relevant(message)||env.VERCEL_ENV!=='preview'||
+ if(!(includeEvidence??relevant(message))||env.VERCEL_ENV!=='preview'||
   !UUID.test(session?.user_id)||!db?.strictSecrets||!db.secretKey||
   db.url!==session?.config?.url||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||

@@ -110,6 +110,14 @@ test('SQL warrant binds immutable source, exact shift and never grants install',
  assert.match(sql,/postinstall_original_resumption_verified',false/);
  assert.doesNotMatch(sql,/create or replace function public\.reality_owner_approve_native263/);
  assert.doesNotMatch(sql,/update reality_internal\.riley_unattended_repair_originals_v1/);
- assert.match(worker,/stageRealityNative263ExactInstallWarrant/);
- assert.match(worker,/native_exact_install_warrant:nativeExactInstallWarrant/);
+ const active=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const review=active.slice(active.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')"),
+  active.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT')"));
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ assert.match(review,/target\.lease_id!==leaseId/);
+ assert.match(review,/artifact\.shift_id!==delivery\.shift_id/);
+ assert.match(review,/reviewed\.installation_authorized!==false\|\|reviewed\.owner_approval_ready!==false/);
+ assert.match(review,/reality_ack_exact_maintenance_target_review_wake_v1/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/-f test\/reality-exact-maintenance-install-target-review-wake-v1\.sql/);
 });

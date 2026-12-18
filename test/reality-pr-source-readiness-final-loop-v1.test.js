@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -170,15 +171,29 @@ test('provider mismatch or outage cannot become an actionable job',async()=>{
  assert.equal(failed.next_read_only_governed_step,
   'REQUALIFY_EXACT_SOURCE_ELIGIBILITY_WITHOUT_REPLAY');
 });
-test('signed worker reports eligibility separately from native executor and settlement',()=>{
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(code,/inspectCurrentRileyPrReviewSourceReadiness/);
- assert.match(code,/riley_pr_source_readiness:rileyPrSourceReadiness/);
- assert.match(code,/shouldFenceRileyPrClaimForObservedIncompatibility/);
- assert.match(code,/PR_REVIEW_SIGNED_SOURCES_INCOMPATIBLE_NO_CLAIM_OR_RETRY/);
- assert.match(code,/runAuthorizedRileyPrReview/);
- assert.match(code,/final_loop_engine_shadow:finalLoopEngineShadow/);
+test('signed review reports native PR eligibility for only the exact source, without claiming or settling',async()=>{
+ const j=graph.jobs[0],calls=[];
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_REVIEW_CLAIM_ROUTE_READY',
+  canonical_claim_handoff:{owner_id:owner,shift_id:shift,parent_original_work_id:j.original_work_id,
+   source_ref:j.source_ref,source_proof_sha256:j.source_proof_sha256,source_head_sha:'a'.repeat(40),execution_authorized:false}};
+ const run=override=>Universe.readExactSignedPrSourceReadiness({graph,trigger,env,fetchImpl:async(url,options)=>{
+  calls.push(url);return provider(true)(url,options);},...override});
+ const r=await run();
+ assert.equal(calls.length,1);assert.match(calls[0],/\/pulls\/307$/);
+ assert.equal(r.original_work_id,j.original_work_id);
+ assert.equal(r.native_claim_fenced,true);
+ assert.equal(r.worker_claim_consumed,false);
+ assert.equal(r.execution_authorized,false);
+ assert.equal(r.original_job_completed,false);
+ const stale=await run({trigger:{...trigger,canonical_claim_handoff:{...trigger.canonical_claim_handoff,source_head_sha:'b'.repeat(40)}}});
+ assert.equal(stale.status,'SIGNED_EXACT_PR_SOURCE_HEAD_DRIFT_READ_ONLY');
+ assert.equal(calls.length,2);
+ await run({trigger:{...trigger,canonical_claim_handoff:{...trigger.canonical_claim_handoff,source_ref:graph.jobs[1].source_ref}}});
+ assert.equal(calls.length,2);
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.readExactSignedPrSourceReadiness/);
+ assert.match(worker,/riley_pr_source_readiness:sourceReadiness/);
+ assert.doesNotMatch(worker,/await runAuthorizedRileyPrReview\(/);
 });
 
 const fullSourceEnv={...env,

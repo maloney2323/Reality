@@ -76,7 +76,7 @@ test('a forged completed worker proof or cross-owner receipt is rejected',()=>{
   }),/OPERATIONAL_CHAT_OWNER_INCIDENT_PROOF_REQUIRED/);
  }
 });
-test('the existing signed worker records start and all terminal responses without replacing the scheduler',()=>{
+test('the existing signed worker attests durable completion and separately records failures without replacing the scheduler',()=>{
  const sql=read('supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql');
  const worker=read('api/reality/governed-employee-shift-worker.js');
  const broker=read('src/reality-governed-shift-boundary-v1.js');
@@ -89,7 +89,17 @@ test('the existing signed worker records start and all terminal responses withou
  assert.match(worker,/actualWorkerRunId=crypto.randomUUID\(\)/);
  assert.match(worker,/SIGNED_WORKER_RUN_STARTED/);
  assert.match(worker,/}finally\{/);
- assert.match(worker,/p_status:result,p_stage:stage/);
+ // Start, verified completion, and failure must remain distinct by design.
+ assert.match(worker,/p_status:'STARTED',p_stage:'SHIFT_DB_BOUNDARY'/);
+ const completion=worker.match(/const attestCompletion=async db=>\{([\s\S]*?)\n \};/)?.[1];
+ assert.ok(completion);
+ assert.match(completion,/p_run_id:actualWorkerRunId,p_status:'COMPLETED',p_stage:workerStage/);
+ assert.match(completion,/receipt\?\.status==='SIGNED_WORKER_RUN_COMPLETED'&&\s*receipt\.run_id===actualWorkerRunId&&receipt\.original_job_completed===false&&\s*receipt\.installation_authorized===false&&receipt\.production_changed===false/);
+ const finallyBlock=worker.match(/\}finally\{\s*\/\/ Only a lane with verified durable completion([\s\S]*?)\/\/ A failed release/)?.[1];
+ assert.ok(finallyBlock);
+ assert.match(finallyBlock,/actualWorkerRunId&&!workerCompletionAttestedBeforeResponse&&\s*!durableWorkerCompletion&&activePulseDb&&!shiftDbTransportUnreachable/);
+ assert.match(finallyBlock,/p_run_id:actualWorkerRunId,p_status:'FAILED',p_stage:stage/);
+ assert.doesNotMatch(finallyBlock,/p_status:\s*'COMPLETED'/);
  assert.match(broker,/record_signed_worker_actual_run_v1/);
  assert.match(chat,/read_owner_signed_worker_actual_runs_v1/);
  assert.match(ui,/signed_worker_delivery/);

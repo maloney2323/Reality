@@ -8,12 +8,12 @@ import {buildRealityNamedEmployeeRoster}
 
 const root='https://github.com/maloney2323/Reality/';
 function brief(){
- const source=(i,kind,category,path)=>({
+ const source=(i,kind,category,path,role)=>({
   finding_id:'catalog:'+String(i).repeat(32),
   finding_type:kind,
   source:kind==='OPEN_PULL_REQUEST'?'github_pull_requests':'github_issues',
   state:kind==='OPEN_PULL_REQUEST'?'OPEN_AWAITING_REVIEW':'TRACKED_NEEDS_REVIEW',
-  title:'Observed source item '+i,category,evidence_refs:[root+path],
+  title:'Observed source item '+i,category,source_category_ids:[category],source_label_ids:[role],evidence_refs:[root+path],
   value_assessment:{triage_score:80},
   execution_work_item:null,authorization_required:false
  });
@@ -21,11 +21,11 @@ function brief(){
   version:'reality-work-catalog-v0.1',status:'OBSERVED',
   observed_at:'2026-11-05T18:00:00.000Z',authority:'NONE_GRANTED',
   execution_enabled:false,items:[
-   source('a','OPEN_ISSUE','bugs','issues/201'),
-   source('b','OPEN_PULL_REQUEST','upgrades','pull/231'),
-   source('c','OPEN_ISSUE','security','issues/188'),
-   source('d','OPEN_ISSUE','customer','issues/250'),
-   source('e','OPEN_ISSUE','research','issues/251')
+   source('a','OPEN_ISSUE','bugs','issues/201','software_engineering'),
+   source('b','OPEN_PULL_REQUEST','upgrades','pull/231','software_engineering'),
+   source('c','OPEN_ISSUE','security','issues/188','quality_security_reliability'),
+   source('d','OPEN_ISSUE','customer','issues/250','experience_onboarding'),
+   source('e','OPEN_ISSUE','research','issues/251','product_strategy')
   ],
   source_coverage:{
    issues:'checked',pull_requests:'checked',actions:'checked',commits:'checked',

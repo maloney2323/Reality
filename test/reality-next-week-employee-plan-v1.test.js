@@ -9,10 +9,10 @@ import {nextWeekStartDate,prepareNextWeekEmployeePlan}
  from '../src/reality-next-week-employee-plan-v1.js';
 const root='https://github.com/maloney2323/Reality/';
 const NOW=new Date('2026-11-06T17:00:00.000Z');
-const source=(k,category,path)=>({
+const source=(k,category,path,role)=>({
  finding_id:'catalog:'+k.repeat(32),finding_type:'OPEN_ISSUE',
  source:'github_issues',state:'TRACKED_NEEDS_REVIEW',
- title:'Current source finding '+k,category,
+ title:'Current source finding '+k,category,source_category_ids:[category],source_label_ids:[role],
  evidence_refs:[root+path],value_assessment:{triage_score:80},
  execution_work_item:null,authorization_required:false
 });
@@ -21,8 +21,8 @@ function roster(){
   version:'reality-work-catalog-v0.1',status:'OBSERVED',
   observed_at:'2026-11-06T16:45:00.000Z',
   authority:'NONE_GRANTED',execution_enabled:false,
-  items:[source('a','bugs','issues/263'),source('b','reliability','issues/143'),
-   source('c','customer','issues/62'),source('d','security','issues/188')],
+  items:[source('a','bugs','issues/263','software_engineering'),source('b','reliability','issues/143','software_engineering'),
+   source('c','customer','issues/62','experience_onboarding'),source('d','security','issues/188','quality_security_reliability')],
   source_coverage:{
    issues:'checked',pull_requests:'checked',actions:'checked',
    commits:'checked',customer_feedback:'not_connected',

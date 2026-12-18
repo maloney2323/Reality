@@ -37,7 +37,15 @@ test('failed request reads authenticated saved history before restoring draft an
  assert.match(html,/source_ref\|\|''\)\.startsWith\('supabase:reality_chat_messages:'\)/);
  assert.match(html,/if\(!savedUser&&!intakeVerified&&!el\('privatePrompt'\)\.value\.trim\(\)\)/);
  assert.match(html,/YOU · SAVED · REPLY NOT VERIFIED/);
- assert.match(html,/Retry that saved reply; do not send a new request or assume execution/);
+ const savedRead=html.indexOf('let savedUser=null,savedAnswer=null;');
+ const draftRestore=html.indexOf("if(!savedUser&&!intakeVerified&&!el('privatePrompt').value.trim())",savedRead);
+ assert.ok(savedRead>=0&&draftRestore>savedRead);
+ const recovery=html.slice(savedRead,draftRestore);
+ assert.match(recovery,/\/api\/reality\/personal-chat\?conversation_id=/);
+ assert.match(recovery,/reply_readback=1&request_id=/);
+ assert.match(recovery,/method:'GET',\s*credentials:'same-origin',cache:'no-store'/);
+ assert.doesNotMatch(recovery,/method:\s*['"]POST['"]/i);
+ assert.match(html,/Check for an existing answer; no response retry is triggered/);
  assert.match(html,/const status=s=>\{\s*const clean=typeof s==='string'\?s\.trim\(\):''/);
  assert.match(html,/el\('privateStatus'\)\.textContent=clean&&/);
  assert.doesNotMatch(html,/el\('privateStatus'\)\.textContent=s;/);

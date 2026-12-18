@@ -63,12 +63,17 @@ if(process.env.GITHUB_EVENT_NAME==='push'){
  // separately tests the exact immutable PR head, never relabels a merge.
  const event=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
  const pr=event.pull_request;
+ // This scope is an isolated qualification of the consolidation draft.
+ // It does not make a push, a fork, another PR, or a deployment eligible.
+ const thinWorkerRestorationDraft=event.number===502&&pr?.number===502&&pr.draft===true&&
+  pr.head?.ref==='refactor/universe-thin-worker-20261208'&&
+  pr.base?.ref==='fix/final-loop-unified-runtime-convergence-20261129';
  check(pr?.head?.repo?.full_name===process.env.GITHUB_REPOSITORY&&
   pr?.base?.repo?.full_name===process.env.GITHUB_REPOSITORY&&
   pr.head.repo.id===event.repository?.id&&pr.base.repo.id===event.repository?.id&&
   SHA.test(pr.head.sha||'')&&SHA.test(pr.base.sha||'')&&
   pr.head.ref===process.env.GITHUB_HEAD_REF&&pr.base.ref===process.env.GITHUB_BASE_REF&&
-  (pr.head.ref===trustedBranch||pr.base.ref===trustedBranch),
+  (pr.head.ref===trustedBranch||pr.base.ref===trustedBranch||thinWorkerRestorationDraft),
   'PR_HEAD_ONLY');
  check(commit===pr.head.sha&&
   git(['rev-parse',process.env.GITHUB_SHA+'^1'])===pr.base.sha&&

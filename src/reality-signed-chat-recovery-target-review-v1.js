@@ -92,7 +92,7 @@ export function inspectPinnedSignedRecoverySourceRoots(
   source_paths:Object.freeze([...candidateEntries].sort())});
 }
 export async function independentlyReviewOneSignedChatRecoveryTarget({
- db,env=process.env,workerRunId,fetchImpl=fetch,
+ db,env=process.env,workerRunId,fetchImpl=fetch,expectedSignedWake=null,
  callRpc=shiftRpc
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
@@ -100,8 +100,17 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
    !UUID.test(workerRunId||'')||
    typeof fetchImpl!=='function'||typeof callRpc!=='function')
   return safe('SIGNED_CHAT_RECOVERY_REVIEW_WORKER_BOUNDARY_UNVERIFIED');
- const scope=await callRpc(db,'reality_claim_next_signed_chat_recovery_target_review_v1',
-  {p_worker_run_id:workerRunId},{fetchImpl});
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||!UUID.test(expectedSignedWake.event_id||'')||
+  !UUID.test(expectedSignedWake.lease_id||'')||!UUID.test(expectedSignedWake.owner_id||'')||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_WAKE_REQUIRED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha}:null;
+ const scope=exact?await callRpc(db,'reality_claim_exact_signed_chat_target_review_v1',exact,{fetchImpl}):
+  await callRpc(db,'reality_claim_next_signed_chat_recovery_target_review_v1',{p_worker_run_id:workerRunId},{fetchImpl});
+ if(exact&&(scope?.wake_event_id!==exact.p_event||scope.owner_id!==expectedSignedWake.owner_id))
+  return safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_CLAIM_UNVERIFIED');
  if(scope?.status==='NO_SIGNED_CHAT_RECOVERY_CANDIDATE_TARGET_REVIEW_READY'){
   if(scope.installation_authorized!==false||
      scope.original_job_completed!==false||
@@ -109,6 +118,14 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
      scope.new_shift_started!==false)
    fail('EMPTY_REVIEW_SOURCE_UNTRUSTED');
   return safe(scope.status);
+ }
+ if(exact&&scope.status==='SIGNED_CHAT_RECOVERY_REVIEW_ESCALATION_REQUIRED'){
+  if(!UUID.test(scope.trigger_id||'')||!WORK.test(scope.original_work_id||'')||
+     !HASH.test(scope.failure_receipt_sha256||'')||scope.installation_authorized!==false||
+     scope.original_job_completed!==false||scope.production_changed!==false)
+   fail('EXPIRED_REVIEW_ESCALATION_UNVERIFIED');
+  return safe(scope.status,{original_work_id:scope.original_work_id,trigger_id:scope.trigger_id,
+   failure_receipt_sha256:scope.failure_receipt_sha256});
  }
  if(scope?.status!=='SIGNED_CHAT_RECOVERY_INDEPENDENT_TARGET_REVIEW_LEASED'||
     !UUID.test(scope.trigger_id||'')||!UUID.test(scope.owner_id||'')||
@@ -134,12 +151,38 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
  try{
   const proof=await readPinnedSignedRecoverySourceGraph({
    baseSha:scope.base_sha,target:scope.target_path,expectedRoots:scope.source_entrypoints,token,fetchImpl});
-  const result=await callRpc(db,'reality_record_signed_chat_recovery_target_review_v1',{
-   p_trigger_id:scope.trigger_id,p_review_id:scope.review_id,
-   p_worker_run_id:workerRunId,p_tree_sha:proof.tree_sha,
-   p_roots:proof.entrypoint_evidence,
-   p_target_in_graph:proof.target_in_graph
-  },{fetchImpl});
+  let result;
+  try{
+   result=await callRpc(db,'reality_record_signed_chat_recovery_target_review_v1',{
+    p_trigger_id:scope.trigger_id,p_review_id:scope.review_id,
+    p_worker_run_id:workerRunId,p_tree_sha:proof.tree_sha,
+    p_roots:proof.entrypoint_evidence,
+    p_target_in_graph:proof.target_in_graph
+   },{fetchImpl});
+  }catch(error){
+   if(!exact)throw error;
+   // The write may have committed. Ask the exact ledger acknowledgement
+   // to re-observe this review, not to regenerate or re-record a verdict.
+   const retryHeld=()=>safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_READBACK_REQUIRED_NO_REPLAY');
+   let observed;
+   try{observed=await callRpc(db,'reality_ack_exact_signed_chat_target_review_v1',{
+    ...exact,p_attempt:scope.trigger_id,p_receipt:null},{fetchImpl});}
+   catch{return retryHeld();}
+   if(observed?.status!=='EXACT_SIGNED_CHAT_TARGET_REVIEW_RECEIPT_REOBSERVED'||
+    observed.wake_event_id!==exact.p_event||observed.trigger_id!==scope.trigger_id||
+    observed.original_work_id!==scope.original_work_id||observed.candidate_sha256!==scope.candidate_sha256||
+    observed.review_id!==scope.review_id||observed.provider_source_tree_sha!==proof.tree_sha||
+    observed.target_in_graph!==proof.target_in_graph||!HASH.test(observed.review_receipt_sha256||'')||
+    observed.original_job_completed!==false||observed.installation_authorized!==false||
+    observed.production_changed!==false)return retryHeld();
+   return safe(proof.target_in_graph?'SIGNED_CHAT_RECOVERY_INDEPENDENT_DEPENDENCY_TARGET_VERIFIED':
+    'SIGNED_CHAT_RECOVERY_OFF_TARGET_REJECTED_WITH_RECEIPT',{
+    wake_event_id:exact.p_event,durable_chat_goal_receipt_reobserved:true,
+    original_work_id:scope.original_work_id,trigger_id:scope.trigger_id,
+    candidate_sha256:scope.candidate_sha256,target_in_graph:proof.target_in_graph,
+    review_receipt_sha256:observed.review_receipt_sha256,provider_source_tree_sha:proof.tree_sha,
+    dependency_only:true});
+  }
   const wanted=proof.target_in_graph?
    'SIGNED_CHAT_RECOVERY_INDEPENDENT_DEPENDENCY_TARGET_VERIFIED':
    'SIGNED_CHAT_RECOVERY_OFF_TARGET_REJECTED_WITH_RECEIPT';
@@ -156,7 +199,21 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
      result.production_changed!==false||
      result.new_shift_started!==false)
    fail('TARGET_REVIEW_DURABLE_RECEIPT_UNVERIFIED');
+  let acknowledged=false;
+  if(exact){
+   let receipt;
+   try{receipt=await callRpc(db,'reality_ack_exact_signed_chat_target_review_v1',{
+    ...exact,p_attempt:scope.trigger_id,p_receipt:result.target_review_receipt_sha256},{fetchImpl});}
+   catch{return safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_READBACK_REQUIRED_NO_REPLAY');}
+   if(receipt?.status!=='EXACT_SIGNED_CHAT_TARGET_REVIEW_RECEIPT_REOBSERVED'||receipt.wake_event_id!==exact.p_event||
+    receipt.trigger_id!==scope.trigger_id||receipt.original_work_id!==scope.original_work_id||
+    receipt.review_receipt_sha256!==result.target_review_receipt_sha256||receipt.original_job_completed!==false||
+    receipt.installation_authorized!==false||receipt.production_changed!==false)
+    return safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_READBACK_REQUIRED_NO_REPLAY');
+   acknowledged=true;
+  }
   return safe(wanted,{
+   ...(acknowledged?{wake_event_id:exact.p_event,durable_chat_goal_receipt_reobserved:true}:{}),
    original_work_id:scope.original_work_id,
    trigger_id:scope.trigger_id,
    candidate_sha256:scope.candidate_sha256,

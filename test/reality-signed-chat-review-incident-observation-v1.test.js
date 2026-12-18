@@ -57,11 +57,11 @@ test('observer uses exact durable source and preserves historical shift identity
   "grant execute on function public.reality_observe_signed_chat_review_incident_v1(uuid,uuid) to service_role"
  ])assert.ok(sql.includes(text),text);
  assert.doesNotMatch(sql,/update reality_internal\.genuine_capability_queue_v1|insert into reality_internal\.governed_employee_original_claims_v1|security definer|installation_authorized',true/i);
- const normal=worker.indexOf("workerStage='SOURCE_BACKED_SHIFT_CONTINUITY_SELF_OBSERVATION'");
- const observer=worker.indexOf("'reality_observe_signed_chat_review_incident_v1'");
- const investigator=worker.indexOf("await investigateOneSignedShiftContinuityIncident(",normal);
- assert.ok(observer>0&&normal>observer&&investigator>normal);
- assert.match(worker,/signed_chat_review_incident_observation:signedChatReviewIncidentObservation/);
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal/);
+ const exact=read('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql');
+ assert.match(exact,/b:=reality_internal\.read_signed_chat_work_event_binding_v1/);
+ assert.match(exact,/reality_internal\.observe_signed_chat_review_incident_scoped_v1\(\(b->>'shift_id'\)::uuid,p_run,p_attempt,p_failure\)/);
+ assert.match(exact,/SIGNED_CHAT_REVIEW_OBSERVATION_WAKE_DRIFT/);
 });
 test('actual investigator accepts exact observed incident and passes same original evidence to model',async()=>{
  const calls=[];
@@ -177,4 +177,28 @@ test('evidenced RPC is allowlisted and migration uses existing exact lease and r
  assert.doesNotMatch(migration,/security definer|installation_authorized',true/i);
  await shiftRpc({...db,url:'https://fixture.supabase.co'},method,{},{
   fetchImpl:async url=>{assert.ok(url.endsWith('/rpc/'+method));return {ok:true,json:async()=>({status:'FIXTURE'})};}});
+});
+
+test('Universe returns only the exact durable stalled-review observation as investigation evidence',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const delivery={event_id:id(1),shift_id:id(2),release_sha:'a'.repeat(40)};
+ const review={status:'SIGNED_CHAT_RECOVERY_REVIEW_ESCALATION_REQUIRED',trigger_id:id(3),
+  original_work_id:'work:'+'a'.repeat(32),failure_receipt_sha256:hash('b')};
+ const result={status:'EXACT_SIGNED_CHAT_REVIEW_STALL_OBSERVED',wake_event_id:delivery.event_id,
+  worker_run_id:id(4),shift_id:delivery.shift_id,trigger_id:review.trigger_id,original_work_id:review.original_work_id,
+  failure_receipt_sha256:review.failure_receipt_sha256,incident_id:id(6),evidence_sha256:hash('c'),
+  durable_chat_goal_receipt_reobserved:true,investigation_only:true,replay_authorized:false,
+  original_job_completed:false,...flags};
+ const run=(reply=result,changed=review)=>Universe.returnClaimedChatReviewEscalation({db,delivery,review:changed,
+  runId:id(4),leaseId:id(5),call:async(_db,rpc,payload)=>{
+   assert.equal(rpc,'reality_ack_exact_signed_chat_review_escalation_v1');
+   assert.deepEqual(payload,{p_event:delivery.event_id,p_run:id(4),p_lease:id(5),p_sha:delivery.release_sha,
+    p_attempt:review.trigger_id,p_failure:review.failure_receipt_sha256});
+   return reply;
+ }});
+ assert.equal((await run()).status,result.status);
+ assert.equal((await run()).original_job_completed,false);
+ for(const bad of [{original_work_id:'work:'+'0'.repeat(32)},{shift_id:id(9)},{wake_event_id:id(8)},
+  {failure_receipt_sha256:hash('e')},{durable_chat_goal_receipt_reobserved:false},{installation_authorized:true}])
+  assert.equal((await run({...result,...bad})).status,'EXACT_SIGNED_CHAT_REVIEW_ESCALATION_UNVERIFIED_NO_REPLAY');
 });
