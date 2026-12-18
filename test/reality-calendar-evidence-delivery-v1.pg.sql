@@ -768,6 +768,11 @@ BEGIN
     OR (SELECT count(*) FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id IN (f1,f2,hindsight))<>3
     OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),hindsight,own,prior_id,stored_receipt,from_at,by_at,.1,assumptions) IS NOT NULL
    THEN RAISE EXCEPTION 'predictive accountability lost uncertain timing, hindsight, the earlier forecast, or the exact receipt'; END IF;
+   IF (reality_internal.read_ppf_recheck_forecast_context_v1(own,prior_id,outcome->>'receipt_sha256',
+       clock_timestamp())->>'success_probability')::numeric IS DISTINCT FROM .6
+    OR reality_internal.read_ppf_recheck_forecast_context_v1(own,prior_id,outcome->>'receipt_sha256',effective) IS NOT NULL
+    OR reality_internal.read_ppf_recheck_forecast_context_v1(foreign_owner,prior_id,outcome->>'receipt_sha256',clock_timestamp()) IS NOT NULL
+   THEN RAISE EXCEPTION 'forecast review received hindsight, foreign knowledge, or an ineligible revision'; END IF;
    IF reality_internal.read_current_ppf_forecast_evaluation_v1(own,f1)->'evaluation' IS DISTINCT FROM first_score
     OR reality_internal.read_current_ppf_forecast_evaluation_v1(foreign_owner,f1) IS NOT NULL
    THEN RAISE EXCEPTION 'forecast evaluation leaked or was unavailable in its current scope'; END IF;

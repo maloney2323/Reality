@@ -44,6 +44,7 @@ export const VERIFIER_RECHECK_GUIDANCE = [
   'A linked dependency check independently assessed only its stated mechanism claim. Use its exact scope and disposition to compare explanations, never to declare a broader causal conclusion or count another vote on the original claim.',
   'On reconsideration, cite the result of the preceding check before recommending another check. An unresolved attempt is not disproof.',
   'Compare the consequences of being wrong with the cost, delay, and likely usefulness of each available check.',
+  'If a scoped forecast comparison is present, distinguish the verified outcome and timing from the unverified assumptions and decision value. Do not infer a cause from an accurate forecast or investigate a discrepancy that cannot materially improve a decision.',
   'Recommend at most one offered check that could change the assessment in time; otherwise wait.',
   'For a check, cite why now, the new evidence, the affected decision references (if any), and what evidence would resolve uncertainty.',
   'Never state that a verdict has changed or that a check is authorized.'
@@ -76,7 +77,25 @@ function packetFrom(s, now){
     .map(({ref,description,cost_units,duration_ms,useful_until,offer_expires_at})=>
       ({ref,description,cost_units,duration_ms,useful_until,offer_expires_at}));
   if(![signals,dependencies,checks].every(list=>sameSet(list.map(x=>x.ref))))return null;
-  return {as_of:now,verdict:{ref:s.verdict.ref,claim:s.verdict.claim,known_at:s.verdict.known_at,
+  const forecast=s.forecast_discrepancy_context;
+  let comparison;
+  if(forecast!=null){
+   const fields=['verification_ref','expected_from','expected_by','success_probability','actual_event_at','actual_success',
+    'outcome_known_at','timing','decision_value_hypothesis','decision_before','causal_assumptions',
+    'causal_assumptions_verified','execution_authorized'];
+   const [from,by,actual,known]=[forecast.expected_from,forecast.expected_by,forecast.actual_event_at,forecast.outcome_known_at].map(Date.parse);
+   if(Object.keys(forecast).length!==fields.length||!fields.every(k=>Object.hasOwn(forecast,k))||
+     forecast.verification_ref!==s.verdict.ref||!Number.isFinite(forecast.success_probability)||
+     forecast.success_probability<0||forecast.success_probability>1||![from,by,actual,known].every(Number.isFinite)||
+     from>by||actual>known||known>now||typeof forecast.actual_success!=='boolean'||
+     !['EARLY','LATE','IN_WINDOW'].includes(forecast.timing)||
+     (forecast.decision_value_hypothesis!==null&&!label(forecast.decision_value_hypothesis,280))||
+     (forecast.decision_before!==null&&!Number.isFinite(Date.parse(forecast.decision_before)))||
+     !bounded(forecast.causal_assumptions,8)||!forecast.causal_assumptions.every(x=>label(x,280))||
+     forecast.causal_assumptions_verified!==false||forecast.execution_authorized!==false)return null;
+   comparison=Object.fromEntries(fields.map(k=>[k,forecast[k]]));
+  }
+  return {as_of:now,...(comparison?{forecast_discrepancy_context:comparison}:{}),verdict:{ref:s.verdict.ref,claim:s.verdict.claim,known_at:s.verdict.known_at,
      ...(sourceRef(s.verdict.reported_source_ref)?{reported_source_ref:s.verdict.reported_source_ref}:{}),
      ...(sourceRef(s.verdict.verifier_source_ref)?{verifier_source_ref:s.verdict.verifier_source_ref}:{})},
     signals,dependencies,checks};

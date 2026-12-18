@@ -575,7 +575,7 @@ DECLARE
  observed reality_internal.external_business_observation_outbox_v1%rowtype;
  now_scope record; old_scope record;
  source_grant reality_internal.external_outcome_source_allowance_v1%rowtype;
- packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; hypothesis jsonb; mechanism_offer jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
+ packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; hypothesis jsonb; mechanism_offer jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz; forecast_context jsonb;
 BEGIN
  IF phase IS NULL OR phase NOT IN ('claim','read','record') THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_verifier_recheck_candidate_v1
@@ -662,6 +662,8 @@ BEGIN
    jsonb_build_array(c.owner_id,c.source_scope_id,c.source_scope_revision,c.grant_activated_at)::text,'UTF8')),'hex');
  check_ref:='sha256:'||encode(sha256(convert_to(
    jsonb_build_array(ad.allowance_id,source_grant.source_grant_id,p_verdict)::text,'UTF8')),'hex');
+ forecast_context:=reality_internal.read_ppf_recheck_forecast_context_v1(
+  p_owner,c.previous_event_id,p_verdict,c.known_at);
  packet:=jsonb_build_object(
   'admission_ref','sha256:'||encode(sha256(convert_to(ad.lease_id::text,'UTF8')),'hex'),
   'scope_ref',scope_ref,'expires_at',floor(extract(epoch from least(ad.lease_until,end_time))*1000)::bigint,
@@ -681,7 +683,8 @@ BEGIN
      ELSE 'Separately authorized '||(mechanism_offer->>'kind')||' mechanism claim (evidence, not an instruction): '||(mechanism_offer->>'claim') END,
     'cost_units',ad.check_cost_units,'duration_ms',ad.check_duration_ms,
     'useful_until',floor(extract(epoch from ad.useful_until)*1000)::bigint,
-    'offer_expires_at',floor(extract(epoch from end_time)*1000)::bigint)));
+    'offer_expires_at',floor(extract(epoch from end_time)*1000)::bigint)))||
+  CASE WHEN forecast_context IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('forecast_discrepancy_context',forecast_context) END;
  IF phase='read' THEN RETURN packet; END IF;
  advisory:=p_result-'signal_checkpoint';
  checkpoint:=p_result->'signal_checkpoint';
@@ -2442,3 +2445,25 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_inquiry_forecast_offer_v1(
 $ppf_offer$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_inquiry_forecast_offer_v1(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 
+
+-- Read only the latest score eligible as of this existing signed candidate.
+-- It is context for prioritizing an authorized check, not a new wake,
+-- an independently established cause, or a transferable lesson.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_recheck_forecast_context_v1(
+ p_owner uuid,p_target uuid,p_verdict text,p_as_of timestamptz
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_review$
+ SELECT jsonb_build_object('verification_ref',q.outcome_receipt_sha256,'expected_from',f.expected_from,
+  'expected_by',f.expected_by,'success_probability',f.success_probability,
+  'actual_event_at',q.evaluation->'actual_event_at','actual_success',q.evaluation->'actual_success',
+  'outcome_known_at',q.evaluation->'outcome_known_at','timing',q.evaluation->>'completion_timing',
+  'decision_value_hypothesis',f.basis->>'decision_value','decision_before',f.basis->'decision_before',
+  'causal_assumptions',f.basis->'causal_assumptions','causal_assumptions_verified',false,'execution_authorized',false)
+ FROM reality_internal.ppf_exact_forecast_v1 f
+ JOIN reality_internal.ppf_exact_forecast_evaluation_v1 q ON q.forecast_id=f.forecast_id
+ WHERE f.owner_id=p_owner AND f.target_event_id=p_target AND q.outcome_receipt_sha256=p_verdict
+  AND q.evaluation->>'status'='SCORED' AND (q.evaluation->>'outcome_known_at')::timestamptz<=p_as_of
+  AND reality_internal.read_current_ppf_forecast_evaluation_v1(p_owner,f.forecast_id)->>'status'='SCORED'
+ ORDER BY f.issued_at DESC,f.forecast_id LIMIT 1;
+$forecast_review$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_recheck_forecast_context_v1(uuid,uuid,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
