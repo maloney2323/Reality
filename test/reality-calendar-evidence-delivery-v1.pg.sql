@@ -774,6 +774,9 @@ BEGIN
   DECLARE mech uuid:=gen_random_uuid(); mech_grant uuid:=gen_random_uuid();
    mech_receipt text:='sha256:'||repeat('6',64); mech_source_receipt text:='sha256:'||repeat('7',64);
    mech_ref text:='provider:'||verifier_source||':scoped-method';
+   child_event uuid:=gen_random_uuid(); child_allowance uuid:=gen_random_uuid(); child_grant uuid:=gen_random_uuid();
+   child_receipt text:='sha256:'||repeat('9',64); child_token text:=repeat('a',64);
+   child_ref text:='provider:'||verifier_source||':method-followup'; child_wake jsonb; child_packet jsonb; child_lease text;
    mech_token text:=repeat('b',64);
    review_lease text; mech_target jsonb; mech_review jsonb; mech_rec jsonb; check_notice jsonb;
    me jsonb; grant_packet jsonb; method_proof jsonb; terminal jsonb; original jsonb;
@@ -846,6 +849,24 @@ BEGIN
    EXCEPTION WHEN raise_exception THEN
     IF SQLERRM IS DISTINCT FROM 'rollback mechanism revocation' THEN RAISE; END IF;
    END;
+   INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+   VALUES(child_event,revision,observed_source,own,scoped_ref,child_receipt,child_receipt,clock_timestamp(),
+    'Reconsider after the mechanism check.');
+   INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at,
+    release_delivery_capability_sha256,business_delivery_capability_sha256)
+   VALUES(child_event,own,observed_source,scoped_ref,child_receipt,source_scope,revision,grant_time,base_time+interval '1 day',
+    CASE WHEN observed_source='reality-release' THEN 'sha256:'||encode(sha256(convert_to(child_token,'UTF8')),'hex') END,
+    CASE WHEN observed_source='inventory-receiving' THEN 'sha256:'||encode(sha256(convert_to(child_token,'UTF8')),'hex') END);
+   INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+    source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at,
+    revalidation_of_receipt_sha256)
+   VALUES(child_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256',verifier_source,child_ref,base_time+interval '1 day',basis);
+   INSERT INTO reality_internal.external_verifier_recheck_judgment_v1(
+    allowance_id,trigger_event_id,verdict_receipt_sha256,check_source_grant_id,expires_at,check_cost_units,read_budget_units,
+    check_duration_ms,useful_until,previous_check_allowance_id)
+   VALUES(child_allowance,child_event,basis,child_grant,base_time+interval '10 minutes',1,1,1,base_time+interval '10 minutes',model_allowance);
    terminal:=public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_record',
     me||jsonb_build_object('operation',jsonb_build_object('proof',method_proof,'allowance',grant_packet)));
    SELECT verifier_readback INTO original FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id;
@@ -856,6 +877,18 @@ BEGIN
     OR public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_admit',me-'check_lease_id')->'result'
        IS DISTINCT FROM terminal->'result'
    THEN RAISE EXCEPTION 'mechanism result was lost, replayed, or altered the original claim'; END IF;
+   child_wake:=public.reality_isolate_external_outcome_verifier_v1(mech_token,own,mech,mech_receipt,'adaptive_followup',
+    me-'check_lease_id')->'notice';
+   IF child_wake->>'event_id' IS DISTINCT FROM child_event::text
+   THEN RAISE EXCEPTION 'a separate mechanism check did not produce the authorized adaptive wake'; END IF;
+   child_lease:=public.reality_isolate_exact_release_observation_v1(child_token,revision,'recheck_claim',child_wake)->>'lease_id';
+   child_packet:=public.reality_isolate_exact_release_observation_v1(child_token,revision,'recheck_read',
+    child_wake||jsonb_build_object('lease_id',child_lease));
+   IF child_packet#>>'{signals,1,dependency_evidence,claim_disposition}' IS DISTINCT FROM 'DISPROVEN'
+    OR child_packet#>>'{signals,1,dependency_evidence,verdict_ref}' IS DISTINCT FROM terminal#>>'{result,mechanism_verdict_sha256}'
+    OR child_packet#>>'{signals,1,prior_hypothesis,standing}' IS DISTINCT FROM 'UNVERIFIED_HYPOTHESIS'
+    OR child_packet#>>'{verdict,ref}' IS DISTINCT FROM basis
+   THEN RAISE EXCEPTION 'the exact dependency result did not return to the successor judge'; END IF;
    RAISE EXCEPTION 'rollback commissioned mechanism fixture';
   EXCEPTION WHEN raise_exception THEN
    IF SQLERRM IS DISTINCT FROM 'rollback commissioned mechanism fixture' THEN RAISE; END IF;
