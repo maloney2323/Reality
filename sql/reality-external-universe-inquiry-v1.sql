@@ -643,6 +643,7 @@ DECLARE
  claimed uuid; id uuid; at_time timestamptz; receipt text;
  remaining integer; reserve_count integer; potentially_useful uuid;
  follow_up jsonb; listed_option jsonb; follow_up_sha text; requested_option boolean;
+ corrected_prior jsonb;
  fresh boolean; exact_scope jsonb; exact_observation jsonb; experiences jsonb;
 BEGIN
  IF coalesce(p_phase,'') NOT IN ('claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
@@ -803,6 +804,44 @@ BEGIN
        THEN jsonb_array_length(h.receipt->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
  ORDER BY (h.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1;
 
+ -- A newer correction advisory is not the original inquiry and not a new observation.
+ -- Reuse it under the same live evidence scope only, after it actually existed.
+ SELECT jsonb_build_object('owner_id',e.owner_id,'source_ref',e.source_ref,
+  'read_only',true,'execution_authorized',false,'independently_verified',false,
+  'anchor_receipt_sha256',e.evidence_receipt_sha256,
+  'decision_receipt_sha256',pnd.receipt->>'decision_receipt_sha256',
+  'known_at',pnd.receipt->>'recorded_at','findings',pnd.receipt#>'{decision,findings}',
+  'correction_verifier_receipt_sha256',c.receipt_sha256)
+ INTO corrected_prior
+ FROM reality_internal.external_universe_verdict_reconsideration_v1 pnd
+ JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=pnd.decision_event_id
+ JOIN reality_internal.external_outcome_verdict_correction_v1 c ON c.correction_id=pnd.correction_id
+ JOIN reality_internal.external_outcome_source_allowance_v1 a ON a.source_grant_id=c.source_grant_id
+ JOIN reality_internal.external_universe_verified_readback_v1 root ON root.target_event_id=c.target_event_id
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+  e.event_id,e.owner_id,e.evidence_receipt_sha256) previous_scope ON true
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+  c.target_event_id,c.owner_id,c.proof->>'target_receipt_sha256') target_scope ON true
+ WHERE e.owner_id=anchor.owner_id AND c.owner_id=anchor.owner_id
+   AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
+   AND pnd.source_scope_id=w.scope_id AND previous_scope.scope_id=w.scope_id AND target_scope.scope_id=w.scope_id
+   AND pnd.source_scope_revision=w.scope_revision AND previous_scope.scope_revision=w.scope_revision
+   AND target_scope.scope_revision=w.scope_revision
+   AND pnd.grant_activated_at=w.grant_activated_at AND previous_scope.grant_activated_at=w.grant_activated_at
+   AND target_scope.grant_activated_at=w.grant_activated_at
+   AND e.known_at<anchor.known_at AND (pnd.receipt->>'recorded_at')::timestamptz<anchor.known_at
+   AND pnd.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
+   AND a.revoked_at IS NULL AND least(a.expires_at,previous_scope.expires_at,target_scope.expires_at)>clock_timestamp()
+   AND root.verifier_readback->>'standing'='CURRENT_VERIFIED'
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 c2
+     WHERE c2.target_event_id=c.target_event_id AND c2.prior_verifier_receipt_sha256=c.receipt_sha256)
+   AND CASE WHEN jsonb_typeof(pnd.receipt#>'{decision,findings}')='array'
+        THEN jsonb_array_length(pnd.receipt#>'{decision,findings}') BETWEEN 1 AND 2 ELSE false END
+ ORDER BY (pnd.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1 FOR SHARE OF a,root;
+ IF corrected_prior IS NOT NULL AND (prior IS NULL OR
+   (corrected_prior->>'known_at')::timestamptz>(prior->>'known_at')::timestamptz)
+ THEN prior:=corrected_prior; END IF;
+
  -- Only independently written readbacks for earlier, source-scoped events
  -- enter a later inquiry. A withdrawn result changes the recorded basis.
  experiences:=reality_internal.read_ppf_verified_experiences_v1(
@@ -893,9 +932,10 @@ BEGIN
   ||CASE WHEN requested_option THEN jsonb_build_object('selected_option_sha256',follow_up_sha,
     'selected_evidence_receipt_sha256',follow_up->>'observation_receipt_sha256') ELSE '{}'::jsonb END;
  UPDATE reality_internal.external_universe_inquiry_v1 SET receipt=common,
-  basis_verifier_receipts=ARRAY(SELECT DISTINCT r.item#>>'{verification,receipt_sha256}'
-   FROM jsonb_array_elements(experiences) r(item)
-   WHERE r.item#>>'{verification,receipt_sha256}' ~ '^sha256:[a-f0-9]{64}$')
+  basis_verifier_receipts=ARRAY(SELECT j.receipt FROM (
+   SELECT r.item#>>'{verification,receipt_sha256}' AS receipt FROM jsonb_array_elements(experiences) r(item)
+   UNION SELECT prior->>'correction_verifier_receipt_sha256'
+  ) j WHERE j.receipt ~ '^sha256:[a-f0-9]{64}$')
  WHERE event_id=id;
  RETURN common;
 END $fn$;
@@ -1017,6 +1057,7 @@ BEGIN
  base:=base||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',pending.claim_id,
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
   'prior_advisory_receipt_sha256',pending.decision_receipt_sha256,'decision',answer,
+  'recorded_at',to_char(stamp AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'decision_receipt_sha256','sha256:'||encode(sha256(convert_to(jsonb_build_array(pending.wake_id,
     c.receipt_sha256,pending.decision_receipt_sha256,p->>'basis_sha256',p->>'decision_sha256')::text,'UTF8')),'hex'));
  UPDATE reality_internal.external_universe_verdict_reconsideration_v1 SET receipt=base WHERE wake_id=pending.wake_id;

@@ -863,6 +863,20 @@ BEGIN
    OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=own)<>reserved+1
    OR (SELECT receipt FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=current_id) IS DISTINCT FROM advice
   THEN RAISE EXCEPTION 'new wake was not settled once or changed the historical decision'; END IF;
+  INSERT INTO reality_internal.external_business_observation_outbox_v1(
+   event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+  VALUES(successor_id,revision,'reality-release',own,scoped_ref,successor_receipt,successor_receipt,clock_timestamp(),
+   'Test a later understanding without replaying the original.');
+  INSERT INTO reality_internal.external_observation_source_scope_v1(
+   event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+  VALUES(successor_id,own,'reality-release',scoped_ref,successor_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+  successor:=(notice-'claim_id')||jsonb_build_object('event_id',successor_id,'evidence_receipt_sha256',successor_receipt);
+  lease:=reality_internal.external_universe_inquiry_v1('claim',successor);
+  successor:=successor||jsonb_build_object('claim_id',lease->>'claim_id');
+  packet:=reality_internal.external_universe_inquiry_v1('read',successor);
+  IF packet#>>'{prior_findings,decision_receipt_sha256}' IS DISTINCT FROM saved->>'decision_receipt_sha256'
+   OR packet->'external_experiences' IS DISTINCT FROM '[]'::jsonb
+  THEN RAISE EXCEPTION 'later inquiry did not receive corrected understanding as a scoped advisory'; END IF;
   RAISE EXCEPTION 'synthetic correction rollback';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic correction rollback' THEN RAISE; END IF;
