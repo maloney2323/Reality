@@ -23,7 +23,7 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
  shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,status text,
  planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb,mode text);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,
  lease_expires_at timestamptz,claimed_at timestamptz);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,finished_at timestamptz,started_at timestamptz);
@@ -66,7 +66,7 @@ INSERT INTO reality_internal.governed_worker_release_approvals_v1
 INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES
  (effect_fixture_id(2),effect_fixture_id(1),'sha256:'||repeat('a',64),now(),NULL,'RUNNING',now()-interval '1 minute',now()+interval '1 hour');
 INSERT INTO reality_internal.governed_employee_completion_warrants_v1
- SELECT shift_id,owner_id,plan_fingerprint,'ACTIVE','[{"source_ref":"source:7"}]'::jsonb FROM reality_internal.governed_employee_shifts_v1;
+ SELECT shift_id,owner_id,plan_fingerprint,'ACTIVE','[{"source_ref":"source:7"}]'::jsonb,'UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' FROM reality_internal.governed_employee_shifts_v1;
 INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
  VALUES (effect_fixture_id(6),'preview-governed-employee-shift-worker',NULL,now()+interval '2 minutes',now()-interval '2 seconds');
 INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(effect_fixture_id(5),'STARTED',NULL,now());
@@ -150,3 +150,31 @@ BEGIN
   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=ev)
  THEN RAISE EXCEPTION 'revocation erased knowledge or retained authority'; END IF;
 END $wake_fixture$;
+
+-- The release gate reads but does not grant authority or claim the staged row.
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at='infinity';
+UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
+SET ROLE service_role;
+DO $admission_fixture$
+DECLARE s jsonb;
+BEGIN
+ SELECT runtime_scope INTO STRICT s FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE claim_id=public.effect_fixture_id(10);
+ s:=s||jsonb_build_object('owner_id',public.effect_fixture_id(1),'shift_id',public.effect_fixture_id(2),
+  'capability_key','PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH',
+  'business_effect_preflight_only',true,'independent_business_effect_delivery_ci_verified',true,
+  'business_effect_delivery_ci_run_id',22,'gateway_ci_run_id',21);
+ IF NOT reality_internal.exact_business_effect_release_scope_current_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),s)
+ THEN RAISE EXCEPTION 'exact approval could not qualify for the read-only release'; END IF;
+ IF reality_internal.exact_business_effect_release_scope_current_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+    s||jsonb_build_object('business_effect_packet_id',public.effect_fixture_id(8))) OR
+    reality_internal.exact_business_effect_release_scope_current_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+    s||jsonb_build_object('business_effect_approval_receipt_sha256','sha256:'||repeat('9',64))) OR
+    reality_internal.exact_business_effect_release_scope_current_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+    s||jsonb_build_object('parent_delivery_enabled',true))
+ THEN RAISE EXCEPTION 'substitution or broader execution entered release admission'; END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ IF reality_internal.exact_business_effect_release_scope_current_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),s)
+ THEN RAISE EXCEPTION 'revoked warrant still qualified the release'; END IF;
+END $admission_fixture$;
+RESET ROLE;

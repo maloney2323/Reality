@@ -31,3 +31,22 @@ test('a reservation that already exists is read back for reconciliation only',()
  assert.equal(h.next_action,'RECONCILE_EXACT_EXISTING_RESERVATION_NO_REPLAY');
  assert.equal(h.provider_effect_performed,false);
 });
+
+import {EXACT_BUSINESS_EFFECT_RELEASE,validExactBusinessEffectReleaseScope,qualifiedWorkerRuntime}
+ from '../src/reality-signed-worker-capability-delivery-v1.js';
+
+test('exact effect release requires pinned independent CI and remains read-only',()=>{
+ const scope={capability_key:EXACT_BUSINESS_EFFECT_RELEASE,shift_id:uuid(4),business_effect_packet_id:uuid(2),
+  business_effect_event_id:uuid(6),business_effect_approval_receipt_sha256:hash('b'),source_epoch_fingerprint:'c'.repeat(64),
+  business_effect_preflight_only:true,independent_business_effect_delivery_ci_verified:true,
+  business_effect_delivery_ci_run_id:22,gateway_ci_run_id:21,child_execution_enabled:false,parent_delivery_enabled:false,
+  production_changed:false};
+ assert.equal(validExactBusinessEffectReleaseScope(scope),true);
+ assert.equal(qualifiedWorkerRuntime({environment:'ISOLATED_PREVIEW',capability_key:EXACT_BUSINESS_EFFECT_RELEASE,
+  isolated_database_independently_verified:true}),false);
+ for(const change of [{business_effect_delivery_ci_run_id:21},{business_effect_event_id:scope.shift_id},
+  {business_effect_packet_id:null},{independent_business_effect_delivery_ci_verified:false},
+  {parent_delivery_enabled:true},{diagnostic_only:true},{additional_source_authority:'EXACT_SOURCE_ADMISSION_ONLY'}]){
+  assert.equal(validExactBusinessEffectReleaseScope({...scope,...change}),false);
+ }
+});

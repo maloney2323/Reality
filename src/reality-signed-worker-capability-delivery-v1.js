@@ -32,10 +32,21 @@ export function validSourceAdmissionScope(s){
   HASH.test(s.source_proof_sha256||'')&&HASH.test(s.source_manifest_sha256||'')&&HASH.test(s.source_plan_digest_sha256||'')&&
   /^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(s.source_ref||'');
 }
+export const EXACT_BUSINESS_EFFECT_RELEASE='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH';
+export function validExactBusinessEffectReleaseScope(s){
+ return s?.capability_key===EXACT_BUSINESS_EFFECT_RELEASE&&s.business_effect_preflight_only===true&&
+  s.independent_business_effect_delivery_ci_verified===true&&
+  UUID.test(s.business_effect_packet_id||'')&&UUID.test(s.business_effect_event_id||'')&&s.business_effect_event_id!==s.shift_id&&
+  HASH.test(s.business_effect_approval_receipt_sha256||'')&&/^[a-f0-9]{64}$/.test(s.source_epoch_fingerprint||'')&&
+  Number.isSafeInteger(s.business_effect_delivery_ci_run_id)&&s.business_effect_delivery_ci_run_id>0&&
+  s.business_effect_delivery_ci_run_id!==s.gateway_ci_run_id&&
+  s.diagnostic_only!==true&&!Object.hasOwn(s,'additional_source_authority')&&
+  s.child_execution_enabled===false&&s.parent_delivery_enabled===false&&s.production_changed===false;
+}
 export const SAVED_CHAT_CI_RELEASE='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
 export function qualifiedWorkerRuntime(candidate,env){
  if(candidate?.environment==='ISOLATED_PREVIEW')
-  return candidate.capability_key!==SAVED_CHAT_CI_RELEASE&&candidate.isolated_database_independently_verified===true;
+  return ![SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE].includes(candidate.capability_key)&&candidate.isolated_database_independently_verified===true;
  if(candidate?.environment!=='CANONICAL_BENCHMARK_PREVIEW'||candidate.isolated_database_independently_verified!==false||
   (env&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'))return false;
  const s=candidate.runtime_scope;
@@ -54,7 +65,8 @@ export function qualifiedWorkerRuntime(candidate,env){
    Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&(s.capability_key===SAVED_CHAT_CI_RELEASE?
    /^supabase:reality_chat_messages:[a-f0-9-]{36}$/.test(s.source_ref||''):
    /^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||''))&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE,SAVED_CHAT_CI_RELEASE].includes(s.capability_key)&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE,SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE].includes(s.capability_key)&&
+  (s.capability_key!==EXACT_BUSINESS_EFFECT_RELEASE||validExactBusinessEffectReleaseScope(s))&&
   (s.capability_key!==SAVED_CHAT_CI_RELEASE||(s.diagnostic_only!==true&&s.chat_goal_qualification_only===true&&
    s.candidate_ci_only===true&&s.installation_authorized===false&&s.external_publication_authorized===false&&
    s.replay_authorized===false&&/^[a-f0-9]{64}$/.test(s.message_sha256||'')&&

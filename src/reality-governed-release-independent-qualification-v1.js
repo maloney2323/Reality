@@ -9,7 +9,7 @@ import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirectio
 import {createHash} from 'node:crypto';
 import {EXACT_PREPARED_CI_ADMISSION_ACTION} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {validSourceAdmissionScope} from './reality-signed-worker-capability-delivery-v1.js';
+import {validSourceAdmissionScope,EXACT_BUSINESS_EFFECT_RELEASE,validExactBusinessEffectReleaseScope,matchesWorkerReleaseAuthority} from './reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from './reality-signed-worker-operating-lane-v1.js';
 import {connectExistingIsolatedChildTransport} from './reality-final-loop-child-transport-v1.js';
@@ -514,6 +514,19 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe(canonical&&direction?.chat_candidate_ci_publication?.status==='EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION'?
    'EXACT_SAVED_CHAT_CI_RELEASE_APPROVAL_CONTRACT_NOT_CONNECTED':
    'EXACT_SAVED_CHAT_CI_RELEASE_PUBLICATION_SCOPE_UNVERIFIED');
+ const effectPreflight=cap===EXACT_BUSINESS_EFFECT_RELEASE;
+ const effectPins=effectPreflight?{
+  business_effect_packet_id:env.REALITY_EXACT_BUSINESS_EFFECT_PACKET_ID,
+  business_effect_event_id:env.REALITY_EXACT_BUSINESS_EFFECT_EVENT_ID,
+  business_effect_approval_receipt_sha256:env.REALITY_EXACT_BUSINESS_EFFECT_APPROVAL_RECEIPT_SHA256,
+  source_epoch_fingerprint:env.REALITY_EXACT_BUSINESS_EFFECT_SOURCE_EPOCH_FINGERPRINT
+ }:null;
+ if(effectPreflight&&(!canonical||db?.strictSecrets!==true||db.project!==dbProject||
+  !UUID.test(effectPins.business_effect_packet_id||'')||!UUID.test(effectPins.business_effect_event_id||'')||
+  effectPins.business_effect_event_id===direction?.shift_id||
+  !HASH.test(effectPins.business_effect_approval_receipt_sha256||'')||
+  !/^[a-f0-9]{64}$/.test(effectPins.source_epoch_fingerprint||'')||direction?.diagnostic_only===true))
+  return safe('EXACT_BUSINESS_EFFECT_RELEASE_PINS_UNVERIFIED');
  const employeeInquiry=cap==='EMPLOYEE_INQUIRY_EVIDENCE_ONLY';
  if(employeeInquiry&&(!canonical||env.VERCEL_ENV!=='preview'||
   env.REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED!=='true'||
@@ -549,6 +562,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
  const publicCI=ciReadMode==='PUBLIC_ONLY';
  const brokerCI=ciReadMode==='EXISTING_GOVERNED_BROKER';
+ if(effectPreflight&&brokerCI)return safe('EXACT_BUSINESS_EFFECT_RELEASE_CI_TRANSPORT_UNVERIFIED');
  if(employeeInquiry&&brokerCI)return safe('EXACT_EMPLOYEE_INQUIRY_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
  const discoverCI=canonical&&diagnostic&&brokerCI&&cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
  if(discoverCI&&(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_SHA!==sha||env.VERCEL_GIT_COMMIT_REF!==branch))
@@ -602,7 +616,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
   env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION,MAINTENANCE_TARGET_REVIEW_RELEASE,'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'].includes(cap)||
+  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION,MAINTENANCE_TARGET_REVIEW_RELEASE,'EMPLOYEE_INQUIRY_EVIDENCE_ONLY',EXACT_BUSINESS_EFFECT_RELEASE].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
   (!discoverCI&&(!Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId))||
@@ -627,7 +641,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  if(preparedCI&&brokerCI)return safe('EXACT_PREPARED_CI_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
  if(targetReview&&!brokerCI)return safe('EXACT_MAINTENANCE_TARGET_REVIEW_REQUIRES_COMPLETE_BROKER_QUALIFICATION');
  if(exactRecovery&&brokerCI)return safe('EXACT_RECOVERY_RELEASE_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
- if((exactRecovery||preparedCI||targetReview||employeeInquiry)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
+ if((exactRecovery||preparedCI||targetReview||employeeInquiry||effectPreflight)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
   return safe('EXACT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PINNED');
  let branches;
  try{
@@ -760,7 +774,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    return safe('INDEPENDENT_GATEWAY_CI_NOT_PASSED',identityFailure('GITHUB_GATEWAY_CI_READ',gateway,[...(gateway?.head_sha!==sha?['release_sha']:[]),...(gateway?.head_branch!==branch?['release_ref']:[]),...(gateway?.id!==gatewayId||gateway?.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway?.path!==gatewayPath?['ci_identity']:[]),...(gateway?.status!=='completed'||gateway?.conclusion!=='success'||!['push','pull_request'].includes(gateway?.event)?['ci_result']:[])]));
  }
  let admissionCI=null;
- if(canonical&&(admission||exactRecovery||preparedCI||targetReview||employeeInquiry)){
+ if(canonical&&(admission||exactRecovery||preparedCI||targetReview||employeeInquiry||effectPreflight)){
   try{admissionCI=brokerCI?brokerRead.admission:await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId,githubToken,'GITHUB_ADMISSION_CI_READ')}
   catch(error){return safe('INDEPENDENT_ADMISSION_CI_READ_UNAVAILABLE',providerFailure(error));}
   if((publicCI&&!publicRunMatches(admissionCI,repo,publicIdentity))||
@@ -770,7 +784,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    return safe(exactRecovery?'INDEPENDENT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PASSED':'INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
  }
  let inquiryJob=null;
- if(employeeInquiry){
+ if(employeeInquiry||effectPreflight){
   let jobs;
   try{jobs=await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId+'/jobs?per_page=100',
    githubToken,'GITHUB_EMPLOYEE_INQUIRY_POSTGRES_JOB_READ')}
@@ -877,6 +891,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(preparedRunner?[preparedRunner.prepared_ci_runner_proof_sha256]:[]),
   ...(targetReview?[MAINTENANCE_TARGET_REVIEW_RELEASE,reviewArtifact]:[]),
+  ...(effectPreflight?[EXACT_BUSINESS_EFFECT_RELEASE,effectPins,inquiryJob]:[]),
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
@@ -920,6 +935,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   provider_release_proof_sha256:providerProof,independent_isolation_proof_sha256:isolationProof,
   runtime_same_shift_verified:true,independent_qualification_branch_verified:true,independent_gateway_ci_verified:true,
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
+  ...(effectPreflight?{...effectPins,business_effect_preflight_only:true,independent_business_effect_delivery_ci_verified:true,
+   business_effect_delivery_ci_run_id:admissionId}:{}),
   ...(recoveryScope?{...recoveryScope,exact_runtime_database_contract_verified:true,
    independent_recovery_shared_continuity_ci_verified:true,recovery_shared_continuity_ci_run_id:admissionId}:{}),
   ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:reviewArtifact,
@@ -939,6 +956,19 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(canonical?{runtime_scope:runtimeScope}:{}),
   owner_packet_handler_registered:true,production_changed:false
  });
+ if(effectPreflight){
+  if(!validExactBusinessEffectReleaseScope(runtimeScope))return safe('EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_UNVERIFIED');
+  let r;
+  try{r=await shiftRpc(db,'reality_check_exact_business_effect_release_scope_v1',{
+   p_owner:runtimeScope.owner_id,p_shift:runtimeScope.shift_id,p_alias:runtimeScope.scheduled_alias,
+   p_scope:runtimeScope
+  },{fetchImpl});}catch{return safe('EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_READ_UNAVAILABLE');}
+  if(r?.status!=='EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_CURRENT_READ_ONLY'||
+   r.owner_id!==runtimeScope.owner_id||r.shift_id!==runtimeScope.shift_id||r.read_only!==true||
+   r.release_activated!==false||r.execution_authorized!==false||r.production_changed!==false||
+   !matchesWorkerReleaseAuthority(candidate,{target_environment:candidate.environment,runtime_scope:r.runtime_scope}))
+   return safe('EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_UNVERIFIED');
+ }
  const ciProof=Object.freeze({
   status:'INDEPENDENT_FROZEN_CI_PASSED',release_sha:sha,
   independently_verified:true,test_source_pinned:true,run_id:ciId

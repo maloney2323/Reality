@@ -1,3 +1,63 @@
+-- Pre-activation revalidation. A candidate is not an approved or observed
+-- release. This leaves the existing owner release claim and provider gates intact.
+CREATE OR REPLACE FUNCTION reality_internal.exact_business_effect_release_scope_current_v1(
+ p_owner uuid,p_shift uuid,p_scope jsonb
+) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $effect_release$
+DECLARE p record; proof jsonb; pinned_id uuid;
+BEGIN
+ IF current_user<>'service_role' OR p_owner IS NULL OR p_shift IS NULL
+  OR NOT coalesce(p_scope @> pg_catalog.jsonb_build_object(
+   'owner_id',p_owner,'shift_id',p_shift,'capability_key','PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH',
+   'business_effect_preflight_only',true,'independent_business_effect_delivery_ci_verified',true,
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false),false)
+  OR coalesce(p_scope->>'business_effect_packet_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR coalesce(p_scope->>'business_effect_event_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR p_scope->>'business_effect_event_id'=p_shift::text
+  OR coalesce(p_scope->>'business_effect_approval_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'business_effect_delivery_ci_run_id','')!~'^[1-9][0-9]{0,17}$'
+  OR p_scope->>'business_effect_delivery_ci_run_id'=p_scope->>'gateway_ci_run_id'
+  OR p_scope->>'diagnostic_only'='true' OR p_scope ? 'additional_source_authority'
+ THEN RETURN false;END IF;
+ pinned_id:=(p_scope->>'business_effect_event_id')::uuid;
+ SELECT packet.* INTO STRICT p FROM reality_internal.owner_business_original_effect_approvals_v1 packet
+ JOIN reality_internal.governed_employee_shifts_v1 sh
+  ON sh.owner_id=packet.owner_id AND sh.shift_id=packet.shift_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w
+  ON w.owner_id=sh.owner_id AND w.shift_id=sh.shift_id AND w.plan_fingerprint=sh.plan_fingerprint
+ JOIN reality_internal.owner_continuity_qualification_routes_v1 route
+  ON route.owner_id=packet.owner_id AND route.original_work_id=packet.original_work_id
+  AND route.continuity_ref=packet.continuity_ref AND route.source_ref=packet.source_ref
+  AND route.source_epoch_fingerprint=packet.source_epoch_fingerprint
+ WHERE packet.packet_id=(p_scope->>'business_effect_packet_id')::uuid
+  AND packet.owner_id=p_owner AND packet.shift_id=p_shift
+  AND packet.original_work_id=p_scope->>'original_work_id' AND packet.source_ref=p_scope->>'source_ref'
+  AND packet.source_epoch_fingerprint=p_scope->>'source_epoch_fingerprint'
+  AND packet.approval_receipt_sha256=p_scope->>'business_effect_approval_receipt_sha256'
+  AND packet.authority_state='APPROVED_ONE_USE_NOT_EXECUTED' AND packet.reserved_worker_run_id IS NULL
+  AND packet.approved_at>pg_catalog.clock_timestamp()-interval '30 minutes'
+  AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL AND sh.planned_start_at<=pg_catalog.clock_timestamp()
+  AND sh.planned_end_at='infinity'::timestamptz AND sh.status IN('RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+  AND sh.plan_fingerprint=p_scope->>'plan_fingerprint' AND w.state='ACTIVE'
+  AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+  AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) allowed
+    WHERE allowed->>'source_ref'=packet.source_ref)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev WHERE ev.event_id=pinned_id
+    AND (ev.owner_id IS DISTINCT FROM packet.owner_id OR ev.shift_id IS DISTINCT FROM packet.shift_id
+     OR ev.original_work_id IS DISTINCT FROM packet.original_work_id OR ev.source_ref IS DISTINCT FROM packet.source_ref
+     OR ev.source_receipt_sha256 IS DISTINCT FROM packet.approval_receipt_sha256
+     OR ev.signal_next_action IS DISTINCT FROM 'PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH'))
+ FOR SHARE OF packet,sh,w,route;
+ proof:=public.reality_read_owner_exact_business_effect_preflight_v1(p.owner_id,p.original_work_id,p.job_class,p.effect_type);
+ RETURN coalesce(proof @> pg_catalog.jsonb_build_object(
+  'status','OWNER_EXACT_BUSINESS_EFFECT_AUTHORITY_PREFLIGHT','shift_id',p.shift_id,
+  'canonical_original_admission_verified',true,'canonical_source_current',true,
+  'consented_business_provider_verified',true,'registered_executor_independently_verified',true,
+  'independent_final_original_already_present',false,'registered_executor_adapter',p.registered_execution_adapter),false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN false;
+END $effect_release$;
+REVOKE ALL ON FUNCTION reality_internal.exact_business_effect_release_scope_current_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_business_effect_release_scope_current_v1(uuid,uuid,jsonb) TO service_role;
+
 -- Reuse the canonical resume inbox. The recorded business approval is
 -- demand, never release authority; require a separately observed exact release.
 CREATE OR REPLACE FUNCTION reality_internal.read_exact_business_effect_wake_scope_v1(p_claim uuid)
@@ -118,3 +178,22 @@ CREATE TRIGGER reality_exact_business_effect_approval_wake_v1
  FOR EACH ROW WHEN (OLD.authority_state='AWAITING_EXACT_OWNER_APPROVAL'
   AND NEW.authority_state='APPROVED_ONE_USE_NOT_EXECUTED')
  EXECUTE FUNCTION reality_internal.on_exact_business_effect_approval_v1();
+
+-- Independent qualifier checks the canonical admission predicate, without
+-- writing a release packet or claiming the existing approval.
+CREATE OR REPLACE FUNCTION public.reality_check_exact_business_effect_release_scope_v1(
+ p_owner uuid,p_shift uuid,p_alias text,p_scope jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $check_effect_release$
+BEGIN
+ IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH' THEN
+  RETURN pg_catalog.jsonb_build_object('status','EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_UNVERIFIED','read_only',true);
+ END IF;
+ IF NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner,p_shift,p_alias,p_scope),false) THEN
+  RETURN pg_catalog.jsonb_build_object('status','EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_UNVERIFIED','read_only',true);
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_BUSINESS_EFFECT_RELEASE_SCOPE_CURRENT_READ_ONLY',
+  'owner_id',p_owner,'shift_id',p_shift,'runtime_scope',p_scope,
+  'read_only',true,'release_activated',false,'execution_authorized',false,'production_changed',false);
+END $check_effect_release$;
+REVOKE ALL ON FUNCTION public.reality_check_exact_business_effect_release_scope_v1(uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_check_exact_business_effect_release_scope_v1(uuid,uuid,text,jsonb) TO service_role;
