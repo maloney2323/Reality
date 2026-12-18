@@ -160,6 +160,11 @@ BEGIN
   SELECT a.claim_id INTO STRICT release_id FROM reality_internal.governed_worker_release_approvals_v1 a
   WHERE a.owner_id=NEW.owner_id AND a.shift_id=NEW.shift_id
    AND a.capability_key='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH'
+   AND a.state='CLAIMED_ONCE' AND a.provider_alias_observed_at>=a.claimed_at
+   AND a.expires_at>pg_catalog.clock_timestamp()
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+    WHERE newer.scheduled_alias=a.scheduled_alias AND newer.claim_id IS DISTINCT FROM a.claim_id
+    AND newer.provider_alias_observed_at>=a.provider_alias_observed_at)
    AND a.runtime_scope @> pg_catalog.jsonb_build_object('business_effect_packet_id',NEW.packet_id,
     'business_effect_approval_receipt_sha256',NEW.approval_receipt_sha256);
   IF reality_internal.read_exact_business_effect_wake_scope_v1(release_id) IS NOT NULL THEN

@@ -178,3 +178,169 @@ BEGIN
  THEN RAISE EXCEPTION 'revoked warrant still qualified the release'; END IF;
 END $admission_fixture$;
 RESET ROLE;
+
+-- Compose the real transport and claim with fixture-only provider boundaries.
+-- No hosted HTTP calls or worker secret values enter this test.
+CREATE SCHEMA vault;
+CREATE SCHEMA net;
+CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+INSERT INTO vault.decrypted_secrets VALUES
+ ('reality_riley_preview_worker_token_20261107',repeat('f',64)),
+ ('reality_riley_preview_vercel_bypass_20261107','fixture-only-bypass');
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,condition_kind text,
+ continuity_revision bigint,continuity_head_sha256 text,subscribed_receipt_sha256 text);
+CREATE TABLE net._http_response(id bigint,created timestamptz,status_code int,timed_out boolean,error_msg text,content text);
+CREATE TABLE net.fixture_outbox(id bigint GENERATED ALWAYS AS IDENTITY,url text,body jsonb,wake_headers jsonb);
+CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int)
+RETURNS bigint LANGUAGE sql AS $$
+ INSERT INTO net.fixture_outbox(url,body,wake_headers)
+ VALUES ($1,$2,$3-'Authorization'-'x-vercel-protection-bypass') RETURNING id
+$$;
+CREATE FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(uuid,uuid,text)
+RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
+CREATE FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(uuid)
+RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD request_id uuid, ADD release_ref text, ADD prepared_at timestamptz, ADD independent_ci_run_id bigint,
+ ADD independent_isolation_proof_sha256 text, ADD activation_dispatch jsonb;
+ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD next_wake_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
+-- The fixture supplies snapshots that the canonical release gate must verify;
+-- neither the gate, alias recording, Auto Trigger nor claim is replaced.
+CREATE OR REPLACE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
+RETURNS jsonb LANGUAGE sql AS $guard$
+ SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',public.effect_fixture_id(1),
+  'shift_id',$1,'continuity_head_sha256','sha256:'||repeat('e',64),'continuity_root_id',public.effect_fixture_id(9),
+  'revision',1,'frozen_shift_scope_sha256','sha256:'||repeat('c',64),'unverified_handoffs',0,
+  'first_signal_anchor_verified',true,'worldline_parent_links_verified',true,'shift_scope_authority_event_present',true,
+  'read_only',true,'execution_authorized',false,'no_new_executable_authority',true,'original_job_completed',false,
+  'production_changed',false,'obligations',jsonb_build_array(jsonb_build_object(
+    'original_work_id','work:'||repeat('7',32),'source_ref','https://github.com/maloney2323/Reality/issues/7',
+    'qualifier_receipt_sha256','sha256:'||repeat('a',64),'qualifier_digest_verified',true,
+    'continuity_identity_verified',true,'source_proof_verified',true,'execution_permitted_by_handoff',false,
+    'independent_original_outcome_verified',false)))
+$guard$;
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid)
+RETURNS jsonb LANGUAGE sql AS $$
+ SELECT public.reality_read_final_loop_shared_continuity_guard_v1($1)||
+  jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+   'plan_fingerprint','sha256:'||repeat('a',64))
+$$;
+CREATE FUNCTION public.reality_read_governed_worker_release_schedule_v1(bigint)
+RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('status','GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY',
+  'host','reality-signed-worker-maloney2323-5310s-projects.vercel.app','active',true,
+  'credential_values_exposed',false,'method','POST','endpoint_path','/api/reality/governed-employee-shift-worker','read_only',true)
+$$;
+
+\i /tmp/reality-effect-transport-functions.sql
+\i sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql
+\i sql/reality-exact-maintenance-install-target-wake-connection-v1.sql
+\i sql/reality-exact-saved-chat-ci-wake-connection-v1.sql
+\i sql/reality-exact-business-effect-wake-connection-v1.sql
+\i /tmp/reality-effect-alias-observation.sql
+
+-- These are the production event hooks, copied from the same pinned source.
+CREATE TRIGGER final_loop_governed_release_alias_observed_v1
+ AFTER UPDATE OF provider_alias_observed_at ON reality_internal.governed_worker_release_approvals_v1
+ FOR EACH ROW WHEN (OLD.provider_alias_observed_at IS NULL AND NEW.provider_alias_observed_at IS NOT NULL)
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+CREATE TRIGGER final_loop_governed_resume_evidence_inserted_v1
+ AFTER INSERT ON reality_internal.final_loop_resume_events_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
+DELETE FROM reality_internal.final_loop_resume_events_v1;
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+ SET lease_expires_at=clock_timestamp()-interval '1 second';
+UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE',
+ source_scope='[{"source_ref":"https://github.com/maloney2323/Reality/issues/7"}]'::jsonb;
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET source_ref='https://github.com/maloney2323/Reality/issues/7'
+ WHERE original_work_id='work:'||repeat('7',32);
+UPDATE reality_internal.owner_business_original_effect_approvals_v1
+ SET source_ref='https://github.com/maloney2323/Reality/issues/7',authority_state='AWAITING_EXACT_OWNER_APPROVAL'
+ WHERE packet_id=effect_fixture_id(7);
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ request_id=effect_fixture_id(12),release_ref='fixture-branch',prepared_at=clock_timestamp()-interval '1 minute',
+ independent_ci_run_id=22,independent_isolation_proof_sha256='sha256:'||repeat('f',64),
+ claimed_at=clock_timestamp()-interval '1 second',provider_alias_observed_at=NULL,
+ provider_alias_observed_deployment_id=NULL,scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app',
+ runtime_scope=runtime_scope||jsonb_build_object('owner_id',effect_fixture_id(1),'shift_id',effect_fixture_id(2),
+  'capability_key','PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH','source_ref','https://github.com/maloney2323/Reality/issues/7',
+  'business_effect_preflight_only',true,'independent_business_effect_delivery_ci_verified',true,
+  'business_effect_delivery_ci_run_id',22,'gateway_ci_run_id',21,'runtime_database_project_ref','hvkfreoagbrphwghjajw',
+  'qualification_database_project_ref','aaaaaaaaaaaaaaaaaaaa','target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app','cron_job_id',3,
+  'target_deployment_id','dpl_fixturePreview','qualifier_receipt_sha256','sha256:'||repeat('a',64),
+  'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,'independent_gateway_ci_verified',true);
+UPDATE reality_internal.owner_business_original_effect_approvals_v1
+ SET authority_state='APPROVED_ONE_USE_NOT_EXECUTED' WHERE packet_id=effect_fixture_id(7);
+DO $$ BEGIN
+ IF EXISTS(SELECT FROM net.fixture_outbox) OR EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1)
+ THEN RAISE EXCEPTION 'owner approval was mistaken for independently observed release authority';END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA net TO service_role;
+GRANT SELECT ON net.fixture_outbox TO service_role;
+SET ROLE service_role;
+CREATE FUNCTION pg_temp.observe_effect_alias(deployment text) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT public.reality_record_review_release_alias_observation_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+  repeat('b',40),'fixture-branch','reality-signed-worker-maloney2323-5310s-projects.vercel.app',deployment)
+$$;
+DO $delivery$
+DECLARE proof jsonb;
+BEGIN
+ proof:=pg_temp.observe_effect_alias('dpl_wrongDeployment');
+ IF EXISTS(SELECT FROM net.fixture_outbox) THEN RAISE EXCEPTION 'wrong deployment queued a signed worker';END IF;
+ proof:=pg_temp.observe_effect_alias('dpl_fixturePreview');
+ IF NOT coalesce(proof @> '{"status":"EXACT_BUSINESS_EFFECT_ALIAS_OBSERVED","wake_queued":true,"execution_authorized":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'recorded provider observation did not queue exact wake: %',proof;END IF;
+ IF pg_temp.observe_effect_alias('dpl_fixturePreview')->>'status' IS DISTINCT FROM 'EXACT_BUSINESS_EFFECT_ALIAS_ALREADY_OBSERVED_NO_REPLAY'
+  OR (SELECT count(*) FROM net.fixture_outbox)<>1
+ THEN RAISE EXCEPTION 'duplicate provider readback redelivered work';END IF;
+END $delivery$;
+RESET ROLE;
+
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+ SET claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '2 minutes';
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp();
+
+SET ROLE service_role;
+CREATE FUNCTION pg_temp.claim_exact_effect(h jsonb,ev uuid,nonce uuid) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT public.reality_claim_canonical_governed_wake_v1(
+  (h->>'x-reality-governed-owner-id')::uuid,(h->>'x-reality-governed-shift-id')::uuid,h->>'x-reality-governed-plan-fingerprint',
+  ev,nonce,h->>'x-reality-governed-wake-kind',h->>'x-reality-governed-release-sha',public.effect_fixture_id(5),public.effect_fixture_id(6))
+$$;
+DO $claim_fixture$
+DECLARE h jsonb; eid uuid; nonce uuid; a jsonb; p jsonb;
+BEGIN
+ SELECT wake_headers INTO STRICT h FROM net.fixture_outbox;
+ eid:=(h->>'x-reality-governed-event-id')::uuid;
+ nonce:=(h->>'x-reality-governed-wake-nonce')::uuid;
+ IF eid IS DISTINCT FROM public.effect_fixture_id(3) OR h->>'x-reality-governed-wake-kind' IS DISTINCT FROM 'RESUME'
+  OR pg_temp.claim_exact_effect(h,public.effect_fixture_id(8),nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+  OR pg_temp.claim_exact_effect(h,eid,public.effect_fixture_id(8))->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+ THEN RAISE EXCEPTION 'wrong signed event or nonce was accepted';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ IF pg_temp.claim_exact_effect(h,eid,nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+ THEN RAISE EXCEPTION 'revoked claim advanced';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
+ a:=pg_temp.claim_exact_effect(h,eid,nonce);
+ IF NOT coalesce(a @> '{"status":"CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED","execution_authorized":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'signed worker cannot consume exact wake: %',a;END IF;
+ p:=public.reality_read_exact_signed_business_effect_preflight_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+  eid,nonce,repeat('b',40),'sha256:'||repeat('a',64),public.effect_fixture_id(5),public.effect_fixture_id(6));
+ IF NOT coalesce(p @> jsonb_build_object('packet_id',public.effect_fixture_id(7),
+  'status','EXACT_APPROVED_BUSINESS_EFFECT_REGISTERED_HANDLER_REQUIRED','effect_reserved',false,'original_job_completed',false),false)
+  OR pg_temp.claim_exact_effect(h,eid,nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+ THEN RAISE EXCEPTION 'wrong read-only result or replay: %',p;END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ IF public.reality_read_exact_signed_business_effect_preflight_v1(public.effect_fixture_id(1),public.effect_fixture_id(2),
+  eid,nonce,repeat('b',40),'sha256:'||repeat('a',64),public.effect_fixture_id(5),public.effect_fixture_id(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'revocation after signed claim did not stop readback';END IF;
+ IF (SELECT count(*) FROM net.fixture_outbox)<>1
+  OR EXISTS(SELECT FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE reserved_worker_run_id IS NOT NULL)
+ THEN RAISE EXCEPTION 'read-only worker queued a replay or reserved an effect';END IF;
+END $claim_fixture$;
+RESET ROLE;
+\echo EXACT_APPROVAL_SIGNED_TRANSPORT_READBACK_PASS_FIXTURE_NO_HOSTED_NETWORK

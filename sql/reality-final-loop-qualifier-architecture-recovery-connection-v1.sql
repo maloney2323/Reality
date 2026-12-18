@@ -5001,6 +5001,7 @@ BEGIN
  -- The existing notifier stages this event inside its normal transport lock.
  -- The insert trigger must not re-enter the notifier on that same event.
  IF TG_TABLE_NAME='final_loop_resume_events_v1' THEN
+  IF NEW.signal_next_action='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH' THEN RETURN NEW;END IF;
   IF NEW.signal_kind IN ('VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED','PREPARED_CI_CORRECTIVE_VERDICT') THEN RETURN NEW;END IF;
  END IF;
  -- Preserve reserved provider uncertainty on actual terminal worker records.
@@ -5120,6 +5121,10 @@ BEGIN
     RETURN NEW;
    END IF;
    IF NEW.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND NEW.runtime_scope->>'diagnostic_only'='true' THEN
+    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
+    RETURN NEW;
+   END IF;
+   IF NEW.capability_key='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH' THEN
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
     RETURN NEW;
    END IF;
