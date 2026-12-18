@@ -746,6 +746,7 @@ jobs:
             -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
             -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
             -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
+            -f sql/reality-exact-business-effect-wake-stage-v1.sql \
             -f sql/reality-exact-business-effect-wake-connection-v1.sql \
             -f sql/reality-exact-scheduled-evidence-wake-stage-v1.sql \
             -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
