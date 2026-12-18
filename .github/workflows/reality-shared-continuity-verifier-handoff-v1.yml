@@ -703,6 +703,10 @@ jobs:
             sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-effect-transport-functions.sql
           awk '/^CREATE OR REPLACE FUNCTION public.reality_record_review_release_alias_observation_v1\(/{active=1} active{print} active && /^END \$fn\$;/{exit}' \
             sql/reality-final-loop-source-admission-broker-v1.sql >/tmp/reality-effect-alias-observation.sql
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_maintenance_target_review_release_v1\(/{active=1} active{print} active && /^END \$review_release\$;/{exit}' \
+            sql/reality-exact-maintenance-install-target-review-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_saved_chat_ci_release_v1\(/{active=1} active{print} active && /^END \$qualified\$;/{exit}' \
+            sql/reality-exact-saved-chat-ci-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
           createdb reality_exact_business_effect_preflight
           PGDATABASE=reality_exact_business_effect_preflight psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-signed-business-effect-preflight-v1.sql

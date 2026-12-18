@@ -197,7 +197,7 @@ RETURNS bigint LANGUAGE sql AS $$
  INSERT INTO net.fixture_outbox(url,body,wake_headers)
  VALUES ($1,$2,$3-'Authorization'-'x-vercel-protection-bypass') RETURNING id
 $$;
-CREATE FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(uuid,uuid,text)
+CREATE FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(uuid,text,text)
 RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
 CREATE FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(uuid)
 RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
