@@ -1108,8 +1108,7 @@ export async function stimulateStandaloneUniverse({
  // the committed receipt rather than acquiring another model allowance.
  if(forecastProposal){
   inspectInternalSignalTransfer({inputs:[
-   {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:result.forecastOffer},
-   {source:'MODEL_INVESTIGATION',sourceRef:basis,value:forecastProposal}],
+   {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:{offer:result.forecastOffer,basis}}],
    output:forecastProposal,outputSource:'MODEL_INVESTIGATION',outputRef:result.forecastOffer.offer_ref,
    observedAt:new Date(now()).toISOString()});
  }
