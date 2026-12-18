@@ -98,3 +98,40 @@ test('revocation after evidence read cannot be returned as successful submission
  assert.equal(reads.length,1);
  assert.deepEqual(calls.map(([phase])=>phase),['claim','read','read','record']);
 });
+
+test('signed worker bridge obtains the job from the event-bound broker, never the delivery headers',async()=>{
+ const {deliverCanonicalExactScheduledEvidence,EXACT_SCHEDULED_EVIDENCE}=
+  await import('../src/reality-exact-scheduled-evidence-delivery-v1.js');
+ const {opts,reads}=fixture();
+ const delivery={kind:'RESUME',...assignment,job_id:id(99),nonce:id(8),
+  plan_fingerprint:hash('e'),release_sha:'f'.repeat(40)};
+ const canonical={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',
+  event_id:delivery.event_id,shift_id:delivery.shift_id,worker_run_id:workerRunId,
+  execution_authorized:false,original_job_completed:false,production_changed:false};
+ const calls=[];
+ const scope={...assignment,worker_run_id:workerRunId,lease_id:leaseId,authorized_evidence_only:true,
+  installation_authorized:false,production_changed:false,original_customer_job_completed:false};
+ const call=async (_db,rpc,params)=>{
+  assert.equal(rpc,'reality_deliver_exact_scheduled_evidence_v1');
+  assert.equal(params.p_event_id,assignment.event_id);
+  assert.equal(params.p_nonce,delivery.nonce);
+  assert.equal(params.p_lease_id,leaseId);
+  assert.ok(!Object.hasOwn(params,'p_job_id'));
+  calls.push(params.p_phase);
+  if(params.p_phase==='describe')return {...scope,status:'EXACT_SCHEDULED_EVIDENCE_DELIVERY_BOUND'};
+  return opts.broker(params.p_phase,{...scope,
+   ...(params.p_execution_claim_id?{execution_claim_id:params.p_execution_claim_id}:{})},params.p_evidence);
+ };
+ const args={db:opts.db,delivery,claim:canonical,workerRunId,workerLeaseId:leaseId,
+  env:{...opts.env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:EXACT_SCHEDULED_EVIDENCE},
+  readSource:opts.readSource,fetchImpl:opts.fetchImpl,call};
+ const result=await deliverCanonicalExactScheduledEvidence(args);
+ assert.equal(result.job_id,assignment.job_id);
+ assert.equal(result.status,'EXECUTABLE_SOURCE_EVIDENCE_PACK_SUBMITTED');
+ assert.deepEqual(reads,[assignment.source_ref]);
+ assert.deepEqual(calls,['describe','claim','read','read','record']);
+ calls.length=0;
+ assert.equal((await deliverCanonicalExactScheduledEvidence({...args,
+  claim:{...canonical,event_id:id(99)}})).status,'EXACT_SCHEDULED_EVIDENCE_WITHHELD');
+ assert.equal(calls.length,0);
+});

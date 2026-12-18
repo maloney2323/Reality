@@ -6,6 +6,11 @@ on:
     paths:
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
+      - 'sql/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'src/reality-exact-scheduled-evidence-delivery-v1.js'
+      - 'src/reality-automatic-qualified-evidence-worker-v1.js'
+      - 'test/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'test/reality-exact-qualified-evidence-delivery-v1.test.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
       - 'test/reality-exact-business-effect-alias-observation-v1.test.js'
@@ -169,6 +174,11 @@ on:
     paths:
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
+      - 'sql/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'src/reality-exact-scheduled-evidence-delivery-v1.js'
+      - 'src/reality-automatic-qualified-evidence-worker-v1.js'
+      - 'test/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'test/reality-exact-qualified-evidence-delivery-v1.test.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
       - 'test/reality-exact-business-effect-alias-observation-v1.test.js'
@@ -718,6 +728,13 @@ jobs:
           createdb reality_exact_business_effect_preflight
           PGDATABASE=reality_exact_business_effect_preflight psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-signed-business-effect-preflight-v1.sql
+          node --test test/reality-exact-qualified-evidence-delivery-v1.test.js
+          awk 'index($0,"create or replace function public.reality_record_qualified_employee_evidence_job_v1(")==1{active=1} active{print} active && index($0,"end $fn$;")==1{exit}' \
+            supabase/migrations/20261117_automatic_qualified_employee_evidence_work_v1.sql >/tmp/reality-scheduled-canonical-record.sql
+          test -s /tmp/reality-scheduled-canonical-record.sql
+          createdb reality_exact_scheduled_evidence
+          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-scheduled-evidence-broker-v1.sql
           createdb reality_exact_maintenance_target_review_wake
           PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-maintenance-install-target-review-wake-v1.sql

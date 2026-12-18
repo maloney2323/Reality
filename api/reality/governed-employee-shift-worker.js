@@ -31,6 +31,8 @@ import {deliverSignedWeeklyInvestigation} from '../../src/reality-signed-weekly-
 import {deliverSignedEmployeeInquiry} from '../../src/reality-exact-employee-inquiry-delivery-v1.js';
 import {EXACT_BUSINESS_EFFECT_PREFLIGHT,readExactSignedBusinessEffectPreflight}
  from '../../src/reality-exact-signed-business-effect-preflight-v1.js';
+import {EXACT_SCHEDULED_EVIDENCE,deliverCanonicalExactScheduledEvidence}
+ from '../../src/reality-exact-scheduled-evidence-delivery-v1.js';
 export const maxDuration=60;
 function validSecret(req,env){
  const secret=String(env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN||'');
@@ -205,7 +207,8 @@ export default async function handler(req,res){
     p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,
     // Exact effect preflight has no Ledger-return authorization. Retain the
     // signed RESUME kind; only the established continuation lanes negotiate it.
-    p_kind:governedWakeScope.kind==='RESUME'&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==EXACT_BUSINESS_EFFECT_PREFLIGHT
+    p_kind:governedWakeScope.kind==='RESUME'&&![EXACT_BUSINESS_EFFECT_PREFLIGHT,EXACT_SCHEDULED_EVIDENCE]
+     .includes(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)
      ?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
     p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId});
    canonicalWakeClaim=receipt;
@@ -302,6 +305,26 @@ export default async function handler(req,res){
    if(!await attestCompletion(db)||!await releaseCompletedWake(db))
     throw Error('EXACT_BUSINESS_EFFECT_PREFLIGHT_CLOSEOUT_UNVERIFIED');
    return res.status(202).json(handoff);
+  }
+  if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_SCHEDULED_EVIDENCE){
+   workerStage='EXACT_SIGNED_SCHEDULED_EVIDENCE';
+   if(!canonicalEventRuntime||claimedEvidenceCapability||claimedParentStage||claimedSourceAdmission)
+    throw Error('EXACT_SCHEDULED_EVIDENCE_CANONICAL_LANE_UNVERIFIED');
+   const evidence=await deliverCanonicalExactScheduledEvidence({
+    db,delivery:governedWakeScope,claim:canonicalWakeClaim,
+    workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId
+   });
+   if(!['EXECUTABLE_SOURCE_EVIDENCE_PACK_SUBMITTED','EXACT_EVIDENCE_DELIVERABLE_READBACK'].includes(evidence.status))
+    throw Error(evidence.status);
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:evidence.status
+   });
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+    throw Error('EXACT_SCHEDULED_EVIDENCE_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))
+    throw Error('EXACT_SCHEDULED_EVIDENCE_CLOSEOUT_UNVERIFIED');
+   return res.status(202).json({...evidence,execution_authorized:false,original_job_completed:false});
   }
   // One evidence-selected capability, one shared trusted lifecycle. The
   // signed claim determines which adapter runs; ordinary worker effects are
