@@ -668,6 +668,40 @@ BEGIN
     AND e.signal_next_action='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH' AND e.governed_wake_request_id IS NOT NULL),
    'owner_approval_granted',false,'execution_authorized',false,'original_job_completed',false,'production_changed',false);
  END IF;
+ -- Observe only the one already-claimed release and recheck the exact scheduled job
+ -- against current Continuity, evidence epoch and scope before waking it.
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.release_sha=p_release_sha
+ AND r.release_ref=p_release_ref AND r.scheduled_alias=p_scheduled_alias
+ AND r.capability_key='EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY'
+ AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL AND r.claimed_at IS NOT NULL
+ AND r.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+ AND r.runtime_scope->>'target_deployment_id'=p_deployment_id
+ AND r.approval_receipt_sha256<>r.runtime_scope->>'scheduled_evidence_qualification_receipt_sha256'
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+  WHERE newer.scheduled_alias=r.scheduled_alias AND newer.claim_id IS DISTINCT FROM r.claim_id
+  AND newer.provider_alias_observed_at>=r.claimed_at)
+ FOR UPDATE;
+ IF FOUND THEN
+  IF a.provider_alias_observed_at IS NOT NULL THEN
+   RETURN pg_catalog.jsonb_build_object('status','EXACT_SCHEDULED_EVIDENCE_ALIAS_ALREADY_OBSERVED_NO_REPLAY',
+    'original_job_completed',false,'execution_authorized',false);END IF;
+  IF a.expires_at<=pg_catalog.clock_timestamp()
+   OR NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner_id,p_shift_id,p_scheduled_alias,a.runtime_scope),false)
+   THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_SCHEDULED_EVIDENCE_ALIAS_SCOPE_UNVERIFIED');END IF;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 r
+  SET provider_alias_observed_at=pg_catalog.clock_timestamp(),provider_alias_observed_deployment_id=p_deployment_id
+  WHERE r.request_id=a.request_id AND r.claim_id=a.claim_id AND r.provider_alias_observed_at IS NULL;
+  GET DIAGNOSTICS n=ROW_COUNT;
+  RETURN pg_catalog.jsonb_build_object('status',CASE WHEN n=1 THEN 'EXACT_SCHEDULED_EVIDENCE_ALIAS_OBSERVED'
+    ELSE 'EXACT_SCHEDULED_EVIDENCE_ALIAS_SCOPE_UNVERIFIED' END,
+   'wake_queued',EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.release_continuation_claim_id=a.claim_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id
+    AND e.event_id::text=a.runtime_scope->>'scheduled_evidence_event_id'
+    AND e.source_receipt_sha256=a.runtime_scope->>'scheduled_evidence_qualification_receipt_sha256'
+    AND e.signal_next_action='EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY' AND e.governed_wake_request_id IS NOT NULL),
+   'owner_approval_granted',false,'execution_authorized',false,'original_job_completed',false,'production_changed',false);
+ END IF;
  -- Reuse the same independently observed alias boundary for diagnostics.
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.release_sha=p_release_sha

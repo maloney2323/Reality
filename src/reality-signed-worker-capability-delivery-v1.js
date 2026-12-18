@@ -43,10 +43,26 @@ export function validExactBusinessEffectReleaseScope(s){
   s.diagnostic_only!==true&&!Object.hasOwn(s,'additional_source_authority')&&
   s.child_execution_enabled===false&&s.parent_delivery_enabled===false&&s.production_changed===false;
 }
+export const EXACT_SCHEDULED_EVIDENCE_RELEASE='EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY';
+export function validExactScheduledEvidenceReleasePins(p){
+ return !!p&&UUID.test(p.scheduled_evidence_job_id||'')&&UUID.test(p.scheduled_evidence_event_id||'')&&
+  UUID.test(p.scheduled_evidence_inquiry_claim_id||'')&&typeof p.scheduled_evidence_work_key==='string'&&
+  p.scheduled_evidence_work_key.length>=1&&p.scheduled_evidence_work_key.length<=200&&
+  HASH.test(p.scheduled_evidence_qualification_receipt_sha256||'')&&HASH.test(p.scheduled_evidence_source_epoch_sha256||'');
+}
+export function validExactScheduledEvidenceReleaseScope(s){
+ return s?.capability_key===EXACT_SCHEDULED_EVIDENCE_RELEASE&&validExactScheduledEvidenceReleasePins(s)&&
+  s.scheduled_evidence_event_id!==s.shift_id&&s.scheduled_evidence_read_only===true&&
+  s.independent_scheduled_evidence_delivery_ci_verified===true&&
+  Number.isSafeInteger(s.scheduled_evidence_delivery_ci_run_id)&&s.scheduled_evidence_delivery_ci_run_id>0&&
+  s.scheduled_evidence_delivery_ci_run_id!==s.gateway_ci_run_id&&
+  !Object.hasOwn(s,'additional_source_authority')&&!Object.hasOwn(s,'additional_source_authority_minutes')&&
+  s.diagnostic_only!==true&&s.child_execution_enabled===false&&s.parent_delivery_enabled===false&&s.production_changed===false;
+}
 export const SAVED_CHAT_CI_RELEASE='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
 export function qualifiedWorkerRuntime(candidate,env){
  if(candidate?.environment==='ISOLATED_PREVIEW')
-  return ![SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE].includes(candidate.capability_key)&&candidate.isolated_database_independently_verified===true;
+  return ![SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE,EXACT_SCHEDULED_EVIDENCE_RELEASE].includes(candidate.capability_key)&&candidate.isolated_database_independently_verified===true;
  if(candidate?.environment!=='CANONICAL_BENCHMARK_PREVIEW'||candidate.isolated_database_independently_verified!==false||
   (env&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'))return false;
  const s=candidate.runtime_scope;
@@ -65,8 +81,9 @@ export function qualifiedWorkerRuntime(candidate,env){
    Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&(s.capability_key===SAVED_CHAT_CI_RELEASE?
    /^supabase:reality_chat_messages:[a-f0-9-]{36}$/.test(s.source_ref||''):
    /^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||''))&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE,SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE].includes(s.capability_key)&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE,SAVED_CHAT_CI_RELEASE,EXACT_BUSINESS_EFFECT_RELEASE,EXACT_SCHEDULED_EVIDENCE_RELEASE].includes(s.capability_key)&&
   (s.capability_key!==EXACT_BUSINESS_EFFECT_RELEASE||validExactBusinessEffectReleaseScope(s))&&
+  (s.capability_key!==EXACT_SCHEDULED_EVIDENCE_RELEASE||validExactScheduledEvidenceReleaseScope(s))&&
   (s.capability_key!==SAVED_CHAT_CI_RELEASE||(s.diagnostic_only!==true&&s.chat_goal_qualification_only===true&&
    s.candidate_ci_only===true&&s.installation_authorized===false&&s.external_publication_authorized===false&&
    s.replay_authorized===false&&/^[a-f0-9]{64}$/.test(s.message_sha256||'')&&

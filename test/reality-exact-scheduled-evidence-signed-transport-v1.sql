@@ -86,16 +86,43 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
   'target_environment','CANONICAL_BENCHMARK_PREVIEW','scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app',
   'cron_job_id',3,'target_deployment_id','dpl_fixturePreview','qualifier_receipt_sha256',scheduled_hash('a'),
   'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,
-  'independent_gateway_ci_verified',true,'exact_runtime_database_contract_verified',true);
+  'independent_gateway_ci_verified',true,'exact_runtime_database_contract_verified',true,
+  'scheduled_evidence_read_only',true,'independent_scheduled_evidence_delivery_ci_verified',true,
+  'scheduled_evidence_delivery_ci_run_id',22);
 DO $$ BEGIN
  IF EXISTS(SELECT FROM net.fixture_outbox)
  THEN RAISE EXCEPTION 'staged qualification alone was mistaken for observed release authority'; END IF;
 END $$;
--- Emulate only the independent provider observation's DB write. Provider
--- authentication/control-plane qualification is outside this transport test.
-UPDATE reality_internal.governed_worker_release_approvals_v1
- SET provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id='dpl_fixturePreview'
- WHERE claim_id=scheduled_fixture_id(10);
+-- Only the provider response is a fixture. Actual SQL must independently
+-- check scope, record the exact observed alias and queue the existing wake.
+SET ROLE service_role;
+DO $admission$
+DECLARE r jsonb; s jsonb; host text:='reality-signed-worker-maloney2323-5310s-projects.vercel.app';
+ own uuid:=public.scheduled_fixture_id(1); sh uuid:=public.scheduled_fixture_id(2);
+BEGIN
+ SELECT runtime_scope INTO STRICT s FROM reality_internal.governed_worker_release_approvals_v1;
+ r:=public.reality_check_exact_scheduled_evidence_release_scope_v1(own,sh,host,s);
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_CURRENT_READ_ONLY'
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR r->>'release_activated' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'exact scheduled release check did not qualify read-only: %',r;END IF;
+ r:=public.reality_check_exact_scheduled_evidence_release_scope_v1(own,sh,host,
+  s||jsonb_build_object('scheduled_evidence_source_epoch_sha256',public.scheduled_hash('2')));
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_UNVERIFIED'
+ THEN RAISE EXCEPTION 'wrong scheduled source epoch was qualified: %',r;END IF;
+ r:=public.reality_check_exact_scheduled_evidence_release_scope_v1(own,sh,host,
+  s||jsonb_build_object('scheduled_evidence_job_id',public.scheduled_fixture_id(13)));
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_UNVERIFIED'
+ THEN RAISE EXCEPTION 'sibling scheduled job was qualified: %',r;END IF;
+ r:=public.reality_record_review_release_alias_observation_v1(own,sh,repeat('b',40),'fixture-branch',host,'dpl_fixturePreview');
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SCHEDULED_EVIDENCE_ALIAS_OBSERVED'
+  OR r->>'wake_queued' IS DISTINCT FROM 'true' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'exact observed alias did not queue the existing wake: %',r;END IF;
+ r:=public.reality_record_review_release_alias_observation_v1(own,sh,repeat('b',40),'fixture-branch',host,'dpl_fixturePreview');
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SCHEDULED_EVIDENCE_ALIAS_ALREADY_OBSERVED_NO_REPLAY'
+ THEN RAISE EXCEPTION 'duplicate alias observation was not fenced: %',r;END IF;
+END $admission$;
+RESET ROLE;
 DO $$ BEGIN
  IF (SELECT count(*) FROM net.fixture_outbox)<>1 THEN
   RAISE EXCEPTION 'existing trigger did not emit exactly one scheduled evidence wake';

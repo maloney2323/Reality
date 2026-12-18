@@ -1,3 +1,74 @@
+-- Check the exact scheduled item before preparing or observing its release.
+-- This does not create a release, grant, event, or read permission.
+CREATE OR REPLACE FUNCTION reality_internal.exact_scheduled_evidence_release_scope_current_v1(
+ p_owner uuid,p_shift uuid,p_scope jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $scheduled_release$
+DECLARE selected_job uuid;
+BEGIN
+ IF current_user<>'service_role' OR p_owner IS NULL OR p_shift IS NULL
+  OR p_scope->>'capability_key' IS DISTINCT FROM 'EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY'
+  OR p_scope->>'scheduled_evidence_read_only' IS DISTINCT FROM 'true'
+  OR p_scope->>'independent_scheduled_evidence_delivery_ci_verified' IS DISTINCT FROM 'true'
+  OR coalesce(p_scope->>'scheduled_evidence_delivery_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
+  OR p_scope->>'scheduled_evidence_delivery_ci_run_id'=p_scope->>'gateway_ci_run_id'
+  OR p_scope->>'diagnostic_only'='true' OR p_scope ? 'additional_source_authority'
+  OR p_scope ? 'additional_source_authority_minutes'
+  OR coalesce(p_scope->>'scheduled_evidence_event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR p_scope->>'scheduled_evidence_event_id'=p_shift::text
+  OR coalesce(p_scope->>'scheduled_evidence_job_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR coalesce(p_scope->>'scheduled_evidence_inquiry_claim_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR length(coalesce(p_scope->>'scheduled_evidence_work_key','')) NOT BETWEEN 1 AND 200
+  OR coalesce(p_scope->>'scheduled_evidence_qualification_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'scheduled_evidence_source_epoch_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN false; END IF;
+ SELECT q.job_id INTO STRICT selected_job
+ FROM reality_internal.owner_qualified_employee_evidence_jobs_v1 q
+ JOIN reality_internal.owner_employee_operating_schedule_v1 s ON s.owner_id=q.owner_id
+  AND s.employee=q.employee AND s.source_ref=q.source_ref AND s.work_kind='SOURCE_INVESTIGATION'
+  AND s.work_key=p_scope->>'scheduled_evidence_work_key'
+  AND s.source_evidence_sha256=p_scope->>'scheduled_evidence_source_epoch_sha256'
+ JOIN reality_internal.employee_temporal_inquiries_v1 t ON t.owner_id=q.owner_id
+  AND t.claim_id=q.inquiry_claim_id AND t.employee=q.employee AND t.source_ref=q.source_ref
+  AND t.phase='RECORDED' AND t.recommendation='INVESTIGATE_MORE'
+  AND t.evidence_sha256=q.discovery_evidence_sha256 AND t.provider_proof_sha256=q.inquiry_provider_sha256
+ JOIN reality_internal.owner_continuity_qualification_routes_v1 route ON route.owner_id=q.owner_id
+  AND route.original_work_id=p_scope->>'original_work_id' AND route.source_ref=q.source_ref
+ WHERE q.owner_id=p_owner AND q.shift_id=p_shift
+  AND q.job_id=(p_scope->>'scheduled_evidence_job_id')::uuid AND q.source_ref=p_scope->>'source_ref'
+  AND q.inquiry_claim_id=(p_scope->>'scheduled_evidence_inquiry_claim_id')::uuid
+  AND q.qualification_receipt_sha256=p_scope->>'scheduled_evidence_qualification_receipt_sha256'
+  AND q.phase='QUALIFIED_EXECUTABLE' AND q.deliverable_receipt_sha256 IS NULL
+  AND s.last_reconciled_at>clock_timestamp()-interval '24 hours'
+  AND s.planned_business_date<=(clock_timestamp() AT TIME ZONE 'America/New_York')::date
+  AND s.work_state IN ('CURRENT_SOURCE_REVIEW_REQUIRED','SOURCE_EPOCH_REVIEW_REQUIRED','HISTORICAL_REVALIDATION_REQUIRED')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+   WHERE e.event_id=(p_scope->>'scheduled_evidence_event_id')::uuid)
+ FOR SHARE OF q,s,t,route;
+ RETURN selected_job IS NOT NULL;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN false;
+END $scheduled_release$;
+REVOKE ALL ON FUNCTION reality_internal.exact_scheduled_evidence_release_scope_current_v1(uuid,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_scheduled_evidence_release_scope_current_v1(uuid,uuid,jsonb)
+ TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_check_exact_scheduled_evidence_release_scope_v1(
+ p_owner uuid,p_shift uuid,p_alias text,p_scope jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $scheduled_preflight$
+BEGIN
+ IF current_user<>'service_role'
+  OR p_scope->>'capability_key' IS DISTINCT FROM 'EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY'
+  OR NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner,p_shift,p_alias,p_scope),false)
+ THEN RETURN jsonb_build_object('status','EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_UNVERIFIED');END IF;
+ RETURN jsonb_build_object('status','EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_CURRENT_READ_ONLY',
+  'owner_id',p_owner,'shift_id',p_shift,'runtime_scope',p_scope,'read_only',true,'release_activated',false,
+  'execution_authorized',false,'production_changed',false);
+END $scheduled_preflight$;
+REVOKE ALL ON FUNCTION public.reality_check_exact_scheduled_evidence_release_scope_v1(uuid,uuid,text,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_check_exact_scheduled_evidence_release_scope_v1(uuid,uuid,text,jsonb)
+ TO service_role;
+
 -- Stage only an event whose qualified job already exists and whose exact
 -- release was independently observed. The canonical notifier owns delivery.
 CREATE OR REPLACE FUNCTION reality_internal.read_exact_scheduled_evidence_wake_scope_v1(p_claim uuid)
