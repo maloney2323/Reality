@@ -971,9 +971,17 @@ export async function stimulateStandaloneUniverse({
  const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
- // An advisory may be newer than the real historical read, but is not
- // provider evidence and must not displace it in the temporal comparison.
- const prior=related.filter(row=>row.source_ref===scope.source_ref&&
+ const followUp=selected?related[result.anchorCount-1]:null;
+ // An authorized later read of the same source can change the present
+ // comparison. Keep the original wake as the knowledge anchor. Older or
+ // different-source reads inform the inquiry without replacing its source.
+ const advancesPresent=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&
+  followUp?.source_ref===anchor.source_ref&&
+  Date.parse(followUp.known_at)>Date.parse(anchor.known_at);
+ const currentSource=advancesPresent?followUp:anchor;
+ // An advisory is never provider evidence. A later non-selected row
+ // does not become the previous revision as a side effect of delivery.
+ const prior=advancesPresent?anchor:related.filter(row=>row.source_ref===scope.source_ref&&
   signedShiftSHA.test(row.evidence_basis_sha256||'')&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0];
  let temporalObservation=null;
@@ -986,10 +994,18 @@ export async function stimulateStandaloneUniverse({
   binding:basis,scope:[scope.owner_id,'standalone-external-observation'],sourceRef:scope.source_ref,scopedDiscovery:true,
   priorSourceReadback:prior?{source_ref:prior.source_ref,proof_ref:prior.evidence_basis_sha256,known_at:prior.known_at}:null,
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
-   provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
+   provider_proof_sha256:currentSource.evidence_basis_sha256,provider_checked_at:currentSource.known_at}
  }):{present:{temporal_observation:temporalObservation},execution_authorized:false};
  const reasoner=review??reviewExactEmployeeInquiry;
- const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
+ const evidenceHorizons=projectStandaloneInquiryHorizons(rows);
+ // Only cite packet-local IDs here. The gateway forwards the temporal
+ // index, not the internal operational comparison or source proof digests.
+ if(advancesPresent)evidenceHorizons.selected_source_read={
+  preceding_evidence_id:rows[0].id,current_evidence_id:rows[result.anchorCount].id,
+  source_revision_changed:anchor.evidence_basis_sha256!==followUp.evidence_basis_sha256,
+  outcome_verified:false
+ };
+ const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true};
  const validId=id=>rows.some(row=>row.id===id);
  const check=output=>{
   const decision=validateStandaloneUniverseDecision(output,validId);

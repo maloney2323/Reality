@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {reviewExactEmployeeInquiry} from '../src/reality-model-gateway-v0.1.js';
+import {projectStandaloneInquiryHorizons} from '../src/reality-universe-cognition-v0.1.js';
 function modelInquiryOutput({mode,next_step,check_basis,findings,...data}){
  return {...data,materiality:{significance:findings.length?'SUPPORTED_OPERATIONAL_IMPLICATION':'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings},
   check_basis:{...check_basis,mode,next_step}};
@@ -228,7 +229,8 @@ test('an independently verified late correction revises present understanding wi
    const horizon=universePPF.evidence_horizons;
    assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
    assert.deepEqual(horizon.past.independently_checked_outcomes,[{
-    id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
+    id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at,
+    verification_known_at:item.verification.known_at
    }]);
    assert.deepEqual(horizon.present.independent_checks_after_anchor,[]);
    return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
@@ -342,6 +344,68 @@ test('a new business observation can reconsider prior advice after an authorized
  assert.equal(replay.decision_receipt_sha256,first.decision_receipt_sha256);
  assert.equal(modelCalls,1);
  assert.deepEqual(f.chosen,['read_2','read_2']);
+});
+
+
+test('a late verifier delivery is not historical knowledge even if the provider checked earlier',()=>{
+ const verified='2026-12-16T12:59:00Z',learned='2026-12-16T13:00:01Z';
+ const h=projectStandaloneInquiryHorizons([
+  {id:'evidence_1',observation:JSON.stringify({known_at:when})},
+  {id:'evidence_2',observation:JSON.stringify({kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
+   known_at:'2026-12-15T00:00:00Z',verified_at:verified,verification_known_at:learned,disposition:'DISPROVEN'})}
+ ]);
+ assert.deepEqual(h.past.independently_checked_outcomes,[]);
+ assert.deepEqual(h.present.independent_checks_after_anchor,[{
+  id:'evidence_2',disposition:'DISPROVEN',verified_at:verified,verification_known_at:learned
+ }]);
+});
+
+test('a selected later read advances the same source without rewriting when the wake knew it',async()=>{
+ const later='2026-12-16T13:00:01Z';
+ for(const [differentSource,older] of [[false,false],[true,false],[false,true]]){
+  const f=adaptiveFixture();
+  const r=await stimulateStandaloneUniverse({...f.args,
+   async readExact(scope){
+    const snapshot=await f.args.readExact(scope);
+    if(!differentSource)snapshot.authorized_read_options[1].source_ref=source;
+    if(snapshot.selected_observation){
+     if(!differentSource)snapshot.selected_observation.source_ref=source;
+     snapshot.selected_observation.known_at=older?'2026-12-16T12:59:00Z':later;
+    }
+    return snapshot;
+   },
+   async review({universePPF,evidence}){
+    const advance=!differentSource&&!older;
+    const {present,course_comparison:course,evidence_horizons:h}=universePPF;
+    assert.equal(h.anchor_known_at,when);
+    assert.equal(present.source.proof_ref,advance?sha('3'):sha('1'));
+    assert.equal(present.source.checked_at,advance?later:when);
+    assert.equal(course.current_source_proof,advance?sha('3'):sha('1'));
+    if(advance){
+     assert.equal(present.temporal_relation.past.proof_ref,sha('1'));
+     assert.equal(present.temporal_relation.future.reconsider_source_dependent_conclusions,true);
+     assert.equal(present.temporal_relation.outcome_verified,false);
+    }
+    let wire;
+    await reviewExactEmployeeInquiry({evidence,universePPF,standalone:true,apiKey:'fixture',
+     fetchImpl:async(_url,{body})=>{
+      wire=JSON.parse(JSON.parse(body).input[1].content);
+      return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput({
+       mode:'defer',next_step:'',reason:'The read is evidence, not execution authority.',
+       check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:['evidence_1']},
+       evidence_ids:['evidence_1'],findings:[]
+      }))})};
+     }});
+    assert.deepEqual(wire.universe_ppf.evidence_horizons.selected_source_read,advance?{
+     preceding_evidence_id:'evidence_1',current_evidence_id:'evidence_3',
+     source_revision_changed:true,outcome_verified:false
+    }:undefined);
+    return {mode:'defer',next_step:'',reason:'The additional evidence supports reconsideration, not an action.',
+     evidence_ids:['evidence_1','evidence_3']};
+   }
+  });
+  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ }
 });
 
 test('Universe stops without reading more when no option is worth it, or no model budget is reserved',async()=>{
@@ -694,4 +758,38 @@ test('saved Chat uses the same multidirectional PPF judgment as a standalone wak
  evidence[3].detail.known_at='2026-12-16T10:00:00Z';
  assert.equal(await reviewSavedWorkInquiry({evidence,now,apiKey:'fixture',fetchImpl}),null);
  assert.equal(calls.length,before);
+});
+
+test('saved Chat sends independent outcome and observation knowledge times through the common PPF index',async()=>{
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const observed='2026-12-14T10:00:00Z',checked='2026-12-14T11:00:00Z',learned='2026-12-14T12:00:00Z';
+ const outcome={kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',disposition:'DISPROVEN',
+  known_at:observed,verified_at:checked,verification_known_at:learned,effective_at:null,
+  execution_authorized:false,current_applicability_verified:false,causal_explanation_verified:false};
+ const evidence=[{id:'objective',observation:'Assess the current delivery.',detail:null},
+  {id:'handoff',observation:'Handoff scope is bounded.',detail:null},
+  {id:'registry',observation:'The current registry was observed.',detail:null},
+  {id:'verified_experience_1',observation:JSON.stringify(outcome),detail:{
+   known_at:learned,observation_known_at:observed,verified_at:checked,effective_time:null}}];
+ let calls=0;
+ const props={evidence,apiKey:'fixture',now:()=>Date.parse('2026-12-14T13:00:00Z'),
+  fetchImpl:async(_url,{body})=>{
+   calls++;
+   const wire=JSON.parse(JSON.parse(body).input[1].content);
+   assert.deepEqual(wire.universe_ppf.evidence_horizons.past.independently_checked_outcomes,[{
+    id:'evidence_3',disposition:'DISPROVEN',verified_at:checked,verification_known_at:learned
+   }]);
+   assert.equal(wire.evidence[2].source.known_at,observed);
+   assert.equal(wire.evidence[2].source.verification_known_at,learned);
+   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput({
+    mode:'defer',next_step:'',reason:'The independent check changed the earlier understanding.',
+    check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:['evidence_3']},
+    evidence_ids:['evidence_3'],findings:[]
+   }))})};
+  }};
+ const result=await reviewSavedWorkInquiry(props);
+ assert.deepEqual(result.evidence_ids,['verified_experience_1']);
+ evidence[3].detail.known_at=observed;
+ assert.equal(await reviewSavedWorkInquiry(props),null);
+ assert.equal(calls,1);
 });

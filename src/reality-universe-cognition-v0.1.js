@@ -529,11 +529,12 @@ export function projectStandaloneInquiryHorizons(rows) {
   else if(effective<cutoff)earlierEffective.push(row.id);
   else if(effective>cutoff)futureEffectiveClaims.push(row.id);
   if(row.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME'){
-   const verified=Date.parse(row.verified_at);
-   const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at};
-   // A late check may change our present interpretation of a historical
-   // observation, but cannot be credited as knowledge available at the wake.
-   (verified>cutoff?lateIndependentChecks:independentlyChecked).push(check);
+   const learned=Date.parse(row.verification_known_at??row.verified_at);
+   const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at,
+    ...(row.verification_known_at==null?{}:{verification_known_at:row.verification_known_at})};
+   // The independent check and when its result became knowable are distinct.
+   // A late correction is not historical knowledge merely because it occurred earlier.
+   (learned>cutoff?lateIndependentChecks:independentlyChecked).push(check);
   }
  }
  return {
