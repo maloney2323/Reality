@@ -1,6 +1,7 @@
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha=/^sha256:[a-f0-9]{64}$/;
 const phases=new Set(['claim','read','record']);
+const recheckPhases=new Set(['recheck_claim','recheck_read','recheck_record']);
 
 // The queue transports identity only. The exact persisted observation and
 // current evidence-only grant must be present in the Ledger; the worker has
@@ -16,7 +17,12 @@ export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=D
   !db.secretKey||typeof fetchImpl!=='function')return null;
  return async(phase,payload)=>{
   const correction=payload?.kind==='VERIFIED_VERDICT_CORRECTION';
-  if(!phases.has(phase)||until<=now()||(!correction&&payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION')||
+  const recheck=payload?.kind==='VERIFIER_RECHECK_CANDIDATE';
+  const ready=phase==='recheck_ready';
+  if(until<=now()||
+    (recheck || ready ? config.publish_verifier_rechecks!==true ||
+     (recheck? !recheckPhases.has(phase):payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION') :
+     !phases.has(phase)||(!correction&&payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'))||
     payload.owner_id!==owner||payload.source_ref!==source_ref||
     (correction?(payload.affected_event_id!==event||!uuid.test(payload.event_id??'')||
      !sha.test(payload.evidence_receipt_sha256??'')):(payload.event_id!==event||payload.evidence_receipt_sha256!==receipt)))return null;

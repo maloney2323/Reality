@@ -1115,3 +1115,20 @@ export async function selectStandaloneUniverseEvidence({evidence,options,univers
   properties:{choice:{type:'string',enum:['none',...options.map(o=>o.id)]}},
   data:{evidence,options,universe_ppf:universePPF}});
 }
+
+export async function reviewVerifierRecheck({packet,guidance,model=DEFAULT_MODEL,
+ apiKey=process.env.OPENAI_API_KEY,fetchImpl}={}){
+ if(!packet?.verdict || !Array.isArray(packet.signals) || !packet.signals.length ||
+   !Array.isArray(packet.checks) || !packet.checks.length || !Array.isArray(packet.dependencies) ||
+   typeof guidance!=='string' || guidance.length>2500 || JSON.stringify(packet).length>45000)return null;
+ const result=await reviewBoundedData({model,apiKey,fetchImpl,name:'reality_verifier_recheck',
+  data:packet,instruction:guidance+' For WAIT fill unused string fields with an empty string and basis lists with empty arrays.',
+  maxOutputTokens:550,timeoutMs:8000,properties:{
+   decision:{type:'string',enum:['WAIT','RECOMMEND_CHECK']},
+   verdict_ref:{type:'string'},check_ref:{type:'string'},
+   signal_refs:{type:'array',items:{type:'string'}},
+   dependency_refs:{type:'array',items:{type:'string'}},
+   why_now:{type:'string'},resolving_evidence:{type:'string'}}});
+ if(result?.decision==='WAIT')return {decision:'WAIT',why_now:result.why_now};
+ return result;
+}

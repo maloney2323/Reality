@@ -3,7 +3,7 @@ import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindCalendarEvidenceQueue,bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
 import {bindExternalUniverseEvidenceQueue} from './reality-external-universe-inquiry-queue-v1.js';
-import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence} from './reality-model-gateway-v0.1.js';
+import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence,reviewVerifierRecheck} from './reality-model-gateway-v0.1.js';
 
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
@@ -49,6 +49,8 @@ export async function configureIsolatedExternalUniverse({
    return bound?bound(phase,payload):null;
   };
   return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,
+   judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
+    (packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:env.OPENAI_API_KEY,fetchImpl}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),
    review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.OPENAI_API_KEY,fetchImpl})})};
  }

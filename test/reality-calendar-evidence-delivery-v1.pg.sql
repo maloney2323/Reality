@@ -731,7 +731,7 @@ BEGIN
  END;
 
  DECLARE check_grant uuid:=gen_random_uuid(); model_allowance uuid:=gen_random_uuid();
-  lease uuid; review jsonb; rec jsonb; reply jsonb; basis text:=verified->>'receipt_sha256';
+  lease uuid; review jsonb; rec jsonb; reply jsonb; ev jsonb; wake_request jsonb; basis text:=verified->>'receipt_sha256';
  BEGIN
   IF reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
   THEN RAISE EXCEPTION 'candidate alone acquired a judgment lease'; END IF;
@@ -748,11 +748,29 @@ BEGIN
   IF reality_internal.external_verifier_recheck_judgment_v1('claim',foreign_owner,current_id,basis,NULL,NULL) IS NOT NULL
    OR has_function_privilege('service_role','reality_internal.external_verifier_recheck_judgment_v1(text,uuid,uuid,text,uuid,jsonb)','EXECUTE')
   THEN RAISE EXCEPTION 'a foreign owner or untrusted client could acquire the judgment'; END IF;
-  lease:=(reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL)->>'lease_id')::uuid;
+
+  ev:=notice||jsonb_build_object('event_id',current_id,'evidence_receipt_sha256',current_receipt);
+  wake_request:=(ev-'fresh_calendar_available')||jsonb_build_object('kind','VERIFIER_RECHECK_CANDIDATE','verdict_receipt_sha256',basis);
+  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_ready',ev) IS NOT NULL
+  THEN RAISE EXCEPTION 'unattested event was allowed to publish rechecks'; END IF;
+  UPDATE reality_internal.external_observation_source_scope_v1
+    SET release_delivery_capability_sha256='sha256:'||encode(sha256(convert_to(release_token,'UTF8')),'hex') WHERE event_id=current_id;
+  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_ready',ev)->'verdict_receipts'
+     IS DISTINCT FROM jsonb_build_array(basis)
+   OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',
+      wake_request||jsonb_build_object('verdict_receipt_sha256',current_receipt)) IS NOT NULL
+   OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',wake_request) IS NOT NULL
+   OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',
+      wake_request||jsonb_build_object('owner_id',foreign_owner)) IS NOT NULL
+  THEN RAISE EXCEPTION 'automatic readback lost candidate scope or admitted the wrong notice'; END IF;
+  lease:=(public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_claim',wake_request)->>'lease_id')::uuid;
   IF lease IS NULL OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
    OR reality_internal.external_verifier_recheck_judgment_v1('read',own,current_id,basis,gen_random_uuid(),NULL) IS NOT NULL
   THEN RAISE EXCEPTION 'one-use claim allowed replay or mismatched lease'; END IF;
-  review:=reality_internal.external_verifier_recheck_judgment_v1('read',own,current_id,basis,lease,NULL);
+  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_ready',ev)->'verdict_receipts'
+     IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'claimed verifier work was republished'; END IF;
+  review:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_read',
+   wake_request||jsonb_build_object('lease_id',lease));
   IF review#>>'{verdict,ref}' IS DISTINCT FROM basis
     OR review#>>'{signals,0,ref}' IS DISTINCT FROM current_receipt
     OR review#>>'{checks,0,ref}' IS NULL
@@ -784,7 +802,8 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
    IF SQLERRM IS DISTINCT FROM 'rollback elapsed judgment lease' THEN RAISE; END IF;
   END;
-  reply:=reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec);
+  reply:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+   wake_request||jsonb_build_object('lease_id',lease,'result',rec));
   IF reply->>'status' IS DISTINCT FROM 'JUDGMENT_RECORDED'
    OR reply->'receipt' IS DISTINCT FROM rec
    OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS DISTINCT FROM reply

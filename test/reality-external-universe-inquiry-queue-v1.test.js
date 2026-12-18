@@ -483,3 +483,58 @@ test('a verified correction wakes a new advisory, never replays the old decision
  assert.equal(reviews,1);
  assert.equal(writes,1);
 });
+
+test('existing governed evidence callback publishes one stable verifier wake and never reruns the judge on replay',async()=>{
+ const origin={...delivery,source_ref:'provider:reality-release:acceptance'};
+ const prior=sha('d'),scope=sha('e'),check=sha('f'),lease=uuid(4);
+ const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
+ let saved=null,leased=false,judgments=0,lostAcknowledgment=true,notice;
+ const keys=[];
+ const queue={handleNodeCallback:fn=>fn,send:async(topic,body,options)=>{
+  assert.equal(topic,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC);
+  keys.push(options.idempotencyKey);
+  notice=body;
+  if(lostAcknowledgment){lostAcknowledgment=false;return {};}
+  return {messageId:'recorded'};
+ }};
+ const handler=bindExternalUniverseEvidenceQueue({queue,now:()=>200,
+  async invokeLedger(phase,payload){
+   if(phase==='claim')return null;
+   assert.equal(payload.owner_id,origin.owner_id);
+   assert.equal(payload.event_id,origin.event_id);
+   if(phase==='recheck_ready')return {status:'VERIFIER_RECHECK_DELIVERIES_READY',
+    verdict_receipts:leased?[]:[prior],execution_authorized:false};
+   assert.equal(payload.verdict_receipt_sha256,prior);
+   if(phase==='recheck_claim'){
+    if(saved)return saved;
+    if(leased)return null;
+    leased=true;return {status:'JUDGMENT_LEASED',lease_id:lease};
+   }
+   assert.equal(payload.lease_id,lease);
+   if(phase==='recheck_read')return {admission_ref:sha('1'),scope_ref:scope,expires_at:500,read_budget_units:10,
+    verdict:{ref:prior,claim:'Prior acceptance',known_at:120,withdrawn:false},
+    signals:[{scope_ref:scope,ref:origin.evidence_receipt_sha256,known_at:150,description:'New check result'}],
+    dependencies:[],
+    checks:[{scope_ref:scope,verdict_ref:prior,ref:check,description:'Exact independent comparison',
+     cost_units:1,duration_ms:10,useful_until:480,offer_expires_at:480}]};
+   assert.equal(phase,'recheck_record');
+   assert.equal(payload.result.execution_authorized,false);
+   assert.equal(payload.result.external_read_authorized,false);
+   saved={status:'JUDGMENT_RECORDED',receipt:payload.result};return saved;
+  },
+  async judgeVerifierRecheck(packet){
+   judgments++;assert.equal(packet.verdict.ref,prior);
+   return {decision:'WAIT',why_now:'The new evidence does not warrant the read.'};
+  }});
+ await assert.rejects(handler(origin,meta),/VERIFIER_RECHECK_DELIVERY_NOT_ACKNOWLEDGED/);
+ await handler(origin,meta);
+ assert.equal(keys.length,2);
+ assert.equal(keys[0],keys[1]);
+ assert.equal(judgments,0);
+ assert.equal((await handler({...notice,check_url:'bad'},meta)).status,'VERIFIER_RECHECK_WAKE_NOT_ADMITTED');
+ assert.equal((await handler(notice,{topicName:'other'})).status,'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED');
+ const admitted=await handler(notice,meta);
+ assert.deepEqual(admitted,{status:'JUDGMENT_RECORDED',execution_authorized:false});
+ assert.deepEqual(await handler(notice,meta),admitted);
+ assert.equal(judgments,1);
+});

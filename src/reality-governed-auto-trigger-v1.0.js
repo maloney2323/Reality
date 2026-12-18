@@ -1,3 +1,4 @@
+import {runLedgerIndependentVerifierRecheck} from './reality-independent-verifier-recheck-v1.js';
 import {EXACT_PREPARED_CI_ADMISSION_ACTION,projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Durable, same-original-job governed trigger. Existing owner-confirmed work
 // may initiate investigation automatically; it cannot authorize installation.
@@ -1084,3 +1085,58 @@ export async function stimulateStandaloneUniverse({
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }
 
+
+
+const verifierWakeUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const verifierWakeSha=/^sha256:[a-f0-9]{64}$/;
+export const VERIFIER_RECHECK_WAKE_KIND='VERIFIER_RECHECK_CANDIDATE';
+
+function verifierWakeIdentity(notice,recheck){
+ const kind=recheck?VERIFIER_RECHECK_WAKE_KIND:'EXTERNAL_BUSINESS_OBSERVATION';
+ if(notice?.kind!==kind || !verifierWakeUuid.test(notice.owner_id??'') ||
+    !verifierWakeUuid.test(notice.event_id??'') || !verifierWakeSha.test(notice.evidence_receipt_sha256??'') ||
+    typeof notice.source_ref!=='string' || !/^provider:reality-release:[a-zA-Z0-9._:/-]{1,160}$/.test(notice.source_ref) ||
+    (recheck&&(!verifierWakeSha.test(notice.verdict_receipt_sha256??'') || Object.keys(notice).length!==6)))
+  return null;
+ return {kind,owner_id:notice.owner_id,event_id:notice.event_id,source_ref:notice.source_ref,
+   evidence_receipt_sha256:notice.evidence_receipt_sha256,
+   ...(recheck?{verdict_receipt_sha256:notice.verdict_receipt_sha256}:{})};
+}
+
+// The existing source notification is the wake. The trigger only routes
+// exact, pre-admitted Ledger candidates; it does not infer materiality.
+export async function dispatchGovernedVerifierRechecks({delivery,invokeLedger,publish}={}){
+ const scope=verifierWakeIdentity(delivery,false);
+ if(!scope || typeof invokeLedger!=='function' || typeof publish!=='function')return;
+ const ready=await invokeLedger('recheck_ready',scope);
+ if(ready==null)return;
+ if(ready.status!=='VERIFIER_RECHECK_DELIVERIES_READY' || ready.execution_authorized!==false ||
+    !Array.isArray(ready.verdict_receipts) || ready.verdict_receipts.length>16 ||
+    new Set(ready.verdict_receipts).size!==ready.verdict_receipts.length ||
+    !ready.verdict_receipts.every(x=>typeof x==='string'&&verifierWakeSha.test(x)))
+  throw Error('VERIFIER_RECHECK_DELIVERY_NOT_ADMITTED');
+ for(const verdict_receipt_sha256 of ready.verdict_receipts){
+  const sent=await publish({...scope,kind:VERIFIER_RECHECK_WAKE_KIND,verdict_receipt_sha256},
+   {idempotencyKey:'verifier-recheck:'+scope.event_id+':'+verdict_receipt_sha256,retentionSeconds:86400});
+  if(typeof sent?.messageId!=='string'||!sent.messageId)
+   throw Error('VERIFIER_RECHECK_DELIVERY_NOT_ACKNOWLEDGED');
+ }
+}
+
+export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,now=Date.now}={}){
+ const scope=verifierWakeIdentity(delivery,true);
+ if(!scope||typeof invokeLedger!=='function'||typeof judge!=='function')
+  return {status:'VERIFIER_RECHECK_WAKE_NOT_ADMITTED',execution_authorized:false};
+ const ledger={async query(_sql,[phase,owner,trigger,verdict,lease,json]){
+  if(!['claim','read','record'].includes(phase)||owner!==scope.owner_id||
+    trigger!==scope.event_id||verdict!==scope.verdict_receipt_sha256)return {rows:[]};
+  const value=await invokeLedger('recheck_'+phase,{...scope,
+    ...(lease===null?{}:{lease_id:lease}),...(phase==='record'?{result:JSON.parse(json)}:{})});
+  return {rows:[{value}]};
+ }};
+ const result=await runLedgerIndependentVerifierRecheck({ledger,
+  candidate:{owner_id:scope.owner_id,trigger_event_id:scope.event_id,verdict_receipt_sha256:scope.verdict_receipt_sha256},
+  judge,now});
+ // Advisory content belongs in the Ledger, not queue responses or logs.
+ return {status:result.status,execution_authorized:false};
+}
