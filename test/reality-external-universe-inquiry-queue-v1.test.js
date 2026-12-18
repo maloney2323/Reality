@@ -422,6 +422,8 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   {verified:checkedAt,recorded:checkedAt,visible:true},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:comparison},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:{...compared,independently_checked_causal_premises:[{...causal,original_forecast_assumption_match:'EXACT_STATEMENT_ONLY'}]}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[{...causal,original_forecast_assumption_match:'CAUSAL_EXPLANATION_VERIFIED'}]}},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'history_only'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'unsupported_finding'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'current_condition'},

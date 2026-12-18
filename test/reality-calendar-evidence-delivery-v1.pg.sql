@@ -1308,6 +1308,18 @@ BEGIN
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,stored_receipt,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
        OR has_function_privilege('service_role','reality_internal.read_ppf_checked_causal_premises_v1(uuid,uuid,text,timestamptz)','EXECUTE')
       THEN RAISE EXCEPTION 'causal premise widened scope, leaked hindsight, or lost its independent result: %',premises; END IF;
+      DECLARE mapped jsonb; unlinked jsonb;
+      BEGIN
+       mapped:=reality_internal.link_ppf_checked_forecast_assumptions_v1(jsonb_build_array(mechanism_claim),premises);
+       unlinked:=reality_internal.link_ppf_checked_forecast_assumptions_v1(
+        jsonb_build_array('Both teams independently chose the conversion rule.'),mapped);
+       IF mapped#>>'{0,original_forecast_assumption_match}' IS DISTINCT FROM 'EXACT_STATEMENT_ONLY'
+        OR mapped#>>'{0,claim_disposition}' IS DISTINCT FROM 'DISPROVEN'
+        OR ((mapped->0)-'original_forecast_assumption_match') IS DISTINCT FROM (premises->0)
+        OR unlinked IS DISTINCT FROM premises
+        OR has_function_privilege('service_role','reality_internal.link_ppf_checked_forecast_assumptions_v1(jsonb,jsonb)','EXECUTE')
+       THEN RAISE EXCEPTION 'claim matching changed the exact verdict or attached an unsupported assumption'; END IF;
+      END;
       SELECT verifier_readback->>'source_receipt_sha256' INTO original_source_receipt
        FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id;
       recorded_origin_at:=clock_timestamp();

@@ -1195,6 +1195,25 @@ $premises$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(uuid,uuid,text,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Only exact equality with a premise sealed in the original forecast
+-- links a mechanism check to that premise. It does not assert equivalence
+-- of different wording, applicability at another time, or a full cause.
+CREATE OR REPLACE FUNCTION reality_internal.link_ppf_checked_forecast_assumptions_v1(
+ original_assumptions jsonb, checks jsonb
+) RETURNS jsonb LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $assumption_match$
+ SELECT coalesce(jsonb_agg(
+  (premise-'original_forecast_assumption_match')||
+  CASE WHEN jsonb_typeof(premise->'claim')='string'
+    AND (CASE WHEN jsonb_typeof(original_assumptions)='array' THEN original_assumptions ELSE '[]'::jsonb END)
+       @> jsonb_build_array(premise->'claim')
+   THEN '{"original_forecast_assumption_match":"EXACT_STATEMENT_ONLY"}'::jsonb ELSE '{}'::jsonb END
+  ORDER BY ord),'[]'::jsonb)
+ FROM jsonb_array_elements(CASE WHEN jsonb_typeof(checks)='array' THEN checks ELSE '[]'::jsonb END)
+  WITH ORDINALITY AS items(premise,ord);
+$assumption_match$;
+REVOKE ALL ON FUNCTION reality_internal.link_ppf_checked_forecast_assumptions_v1(jsonb,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_experience_v1(
  p_owner uuid,p_event uuid,p_receipt text,p_as_of timestamptz
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_experience$
@@ -1202,7 +1221,8 @@ DECLARE match jsonb; premises jsonb;
 BEGIN
  match:=reality_internal.read_ppf_recheck_forecast_context_v1(p_owner,p_event,p_receipt,p_as_of);
  IF match IS NULL THEN RETURN NULL; END IF;
- premises:=reality_internal.read_ppf_checked_causal_premises_v1(p_owner,p_event,p_receipt,p_as_of);
+ premises:=reality_internal.link_ppf_checked_forecast_assumptions_v1(match->'causal_assumptions',
+  reality_internal.read_ppf_checked_causal_premises_v1(p_owner,p_event,p_receipt,p_as_of));
  -- Keep recorded evidence-basis hashes stable when no new causal premise
  -- was available. A premise that was added and then revoked does change
  -- the current basis, so a pending decision cannot reuse it.

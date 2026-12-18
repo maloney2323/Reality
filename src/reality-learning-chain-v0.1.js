@@ -346,10 +346,13 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,f
   if(hasCausalFields){
    if(f.causal_conclusion_established!==false||!Array.isArray(f.independently_checked_causal_premises))return null;
    const seen=new Set(), premises=[];
-   const keys=['hypothesis_sha256','verdict_ref','claim','claim_disposition','source_receipt_sha256','known_at','scope',
+   const fields=['hypothesis_sha256','verdict_ref','claim','claim_disposition','source_receipt_sha256','known_at','scope',
     'evidence_origin_relationship','origin_independence_established'];
    for(const item of f.independently_checked_causal_premises){
-    if(!item||Object.keys(item).length!==keys.length||!keys.every(k=>Object.hasOwn(item,k))||
+    const linked=item&&Object.hasOwn(item,'original_forecast_assumption_match');
+    const keys=linked?[...fields,'original_forecast_assumption_match']:fields;
+    if(!item||(linked&&item.original_forecast_assumption_match!=='EXACT_STATEMENT_ONLY')||
+       Object.keys(item).length!==keys.length||!keys.every(k=>Object.hasOwn(item,k))||
        !sha.test(item.hypothesis_sha256||'')||!sha.test(item.verdict_ref||'')||
        !sha.test(item.source_receipt_sha256||'')||item.verdict_ref===v.receipt_sha256||
        [v.source_receipt_sha256,o.receipt_sha256].includes(item.source_receipt_sha256)||
