@@ -520,7 +520,7 @@ export function projectStandaloneInquiryHorizons(rows) {
  if(!anchor)return null;
  const cutoff=Date.parse(anchor.known_at);
  const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
- const independentlyChecked=[],lateIndependentChecks=[];
+ const independentlyChecked=[],lateIndependentChecks=[],unknownIndependentKnowledgeTime=[];
  for(const row of [anchor,...related]){
   const known=Date.parse(row.known_at);
   const effective=Date.parse(row.effective_at);
@@ -529,11 +529,13 @@ export function projectStandaloneInquiryHorizons(rows) {
   else if(effective<cutoff)earlierEffective.push(row.id);
   else if(effective>cutoff)futureEffectiveClaims.push(row.id);
   if(row.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME'){
-   const verified=Date.parse(row.verified_at);
-   const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at};
-   // A late check may change our present interpretation of a historical
-   // observation, but cannot be credited as knowledge available at the wake.
-   (verified>cutoff?lateIndependentChecks:independentlyChecked).push(check);
+   const learned=Date.parse(row.verification_known_at);
+   const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at,
+    verification_known_at:row.verification_known_at??null};
+   // An earlier source check is not evidence that this system had received
+   // that result. Missing knowledge time cannot establish historical visibility.
+   (Number.isFinite(learned)?(learned>cutoff?lateIndependentChecks:independentlyChecked):
+    unknownIndependentKnowledgeTime).push(check);
   }
  }
  return {
@@ -541,6 +543,7 @@ export function projectStandaloneInquiryHorizons(rows) {
   past:{known_before_anchor:past,earlier_effective_time:earlierEffective,
    independently_checked_outcomes:independentlyChecked},
   present:{known_at_or_after_anchor:present,independent_checks_after_anchor:lateIndependentChecks,
+   independent_checks_knowledge_time_unknown:unknownIndependentKnowledgeTime,
    effective_time_unknown:unknownEffective,
    source_window_is_bounded:true},
   future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},

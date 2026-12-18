@@ -928,7 +928,9 @@ export async function stimulateStandaloneUniverse({
   for(const item of experiences){
    const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
    if(!projected||verificationIds.has(projected.verification_id)||
-      projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
+      projected.observation_receipt_sha256===scope.evidence_receipt_sha256||
+      (projected.verification_known_at!=null&&
+       Date.parse(projected.verification_known_at)>Date.parse(snapshot.observations[0].known_at)))return null;
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
