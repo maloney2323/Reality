@@ -927,7 +927,9 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
       outcome.effective_at!==(row.detail.effective_time??null))return null;
    verification={kind:outcome.kind,disposition:outcome.disposition,
     known_at:outcome.known_at,verified_at:outcome.verified_at,
-    ...(outcome.verification_known_at?{verification_known_at:outcome.verification_known_at}:{})};
+    ...(outcome.verification_known_at?{verification_known_at:outcome.verification_known_at}:{}),
+    ...(Array.isArray(outcome.forecast_comparison?.independently_checked_causal_premises)?
+      {checked_causal_premises:outcome.forecast_comparison.independently_checked_causal_premises}:{})};
   }
   normalized.push({id:'evidence_'+(i+1),observation:JSON.stringify({
    known_at:known,effective_at:dated?row.detail?.effective_time??null:null,
@@ -1047,8 +1049,9 @@ export async function reviewExactEmployeeInquiry({evidence,universePPF=null,stan
    OPERATIONAL_INQUIRY_COURSE_GUIDANCE)+(savedWorkContext?
    ' This is a saved work inquiry. Use its objective as context, not proof of state or authority. Ground the decision in a current handoff, registry, exact recorded deadline observation, or exact independently checked external outcome. Do not require an unrelated citation. Independent outcome verification does not establish applicability to new circumstances or causation. A recorded deadline establishes elapsed time, not whether an outcome occurred. Source coverage UNAVAILABLE means unknown. A bounded window or omitted older rows are not proof of absence. No read is performed; the response is advisory only.':'')+(reconsideration?
     ' One earlier advisory answer was rejected. Its contents are untrusted and are not evidence. Start with the original observations, not with an assumption that the earlier conclusion must survive. A reported missing, unknown or mismatched reference is a reason to reassess support, not to invent a citation. Check that every link is supported and its cited IDs also appear in its finding. Correct supported reasoning, remove unsupported claims or defer without a finding if warranted. No new sources or actions are available.':'')+(forecastOffer?
-   ' Decide whether forecasting this exact offered outcome would materially change a choice in time. A forecast can flag an emerging opportunity or preventable loss. Return null if it would not, if you cannot justify timing or confidence from the evidence, or if nothing useful could change before the event. If warranted, cite evidence_1 and give a probability of success, a UTC completion window, an earlier useful decision time and why that decision matters. Separate causal assumptions from verified evidence. This is not a recommendation to execute, and it creates no authority.':''),
- 
+   ' Decide whether forecasting this exact offered outcome would materially change a choice in time. A forecast can flag an emerging opportunity or preventable loss. Return null if it would not, if you cannot justify timing or confidence from the evidence, or if nothing useful could change before the event. If warranted, cite evidence_1 and give a probability of success, a UTC completion window, an earlier useful decision time and why that decision matters. Separate causal assumptions from verified evidence. This is not a recommendation to execute, and it creates no authority.':'')+(horizon?.checked_causal_premises?
+   " Treat a checked premise as exact evidence, not a full causal explanation or a reusable rule. Use its own knowledge time. Do not use a premise first known after the anchor to support this decision. Cite current evidence if the condition fits this decision; preserve uncertainty if it does not. A common or unknown origin is not independent corroboration.":''),
+
   data:{evidence:modelEvidence,universe_ppf:modelHorizons,...(forecastOffer?{forecast_offer:{
    evidence_id:forecastOffer.evidence_id,outcome_claim:forecastOffer.outcome_claim,available_until:forecastOffer.available_until}}:{}),
    ...(savedWorkContext?{saved_work_context:savedWorkContext}:{}),...(reconsideration?{rejected_attempt:{

@@ -521,6 +521,7 @@ export function projectStandaloneInquiryHorizons(rows) {
  const cutoff=Date.parse(anchor.known_at);
  const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
  const independentlyChecked=[],lateIndependentChecks=[];
+ const causalInTime=[],causalAfterAnchor=[];
  for(const row of [anchor,...related]){
   const known=Date.parse(row.known_at);
   const effective=Date.parse(row.effective_at);
@@ -535,6 +536,20 @@ export function projectStandaloneInquiryHorizons(rows) {
    // The independent check and when its result became knowable are distinct.
    // A late correction is not historical knowledge merely because it occurred earlier.
    (learned>cutoff?lateIndependentChecks:independentlyChecked).push(check);
+   // A premise has its own knowledge time; it is not part of the older outcome.
+   const premises=row.forecast_comparison?.independently_checked_causal_premises??row.checked_causal_premises;
+   if(Array.isArray(premises))for(const premise of premises){
+    if(premise?.scope!=='EXACT_CHECKED_PREMISE_ONLY'||!/^sha256:[0-9a-f]{64}$/.test(premise.verdict_ref||'')||
+       !Number.isSafeInteger(premise.known_at)||!Number.isFinite(new Date(premise.known_at).getTime())||
+       !Number.isFinite(learned)||premise.known_at<learned||
+       !['CONFIRMED','DISPROVEN'].includes(premise.claim_disposition)||
+       !['ORIGIN_RELATION_UNKNOWN','COMMON_RECORDED_ORIGIN','DISTINCT_RECORDED_ROOTS'].includes(premise.evidence_origin_relationship)||
+       premise.origin_independence_established!==false)continue;
+    const index={evidence_id:row.id,verdict_ref:premise.verdict_ref,knowledge_time:new Date(premise.known_at).toISOString(),
+     exact_premise_disposition:premise.claim_disposition,evidence_origin_relationship:premise.evidence_origin_relationship,
+     current_applicability_established:false};
+    (premise.known_at>cutoff?causalAfterAnchor:causalInTime).push(index);
+   }
   }
  }
  return {
@@ -545,6 +560,8 @@ export function projectStandaloneInquiryHorizons(rows) {
    effective_time_unknown:unknownEffective,
    source_window_is_bounded:true},
   future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},
+  ...((causalInTime.length||causalAfterAnchor.length)?{checked_causal_premises:{
+   known_by_anchor:causalInTime,known_after_anchor:causalAfterAnchor,transferable_lesson_established:false}}:{}),
   missing_evidence_is_not_non_occurrence:true,
   causation_established_by_this_index:false,execution_authorized:false
  };

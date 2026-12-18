@@ -442,6 +442,15 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
     reviewed++;
     assert.match(input.evidence[1].observation,/INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME/);
     assert.deepEqual(JSON.parse(input.evidence[1].observation).forecast_comparison,feedback);
+    const index=input.universePPF.evidence_horizons.checked_causal_premises;
+    if(feedback?.independently_checked_causal_premises?.length){
+     assert.deepEqual(index,{known_by_anchor:[{
+      evidence_id:'evidence_2',verdict_ref:causal.verdict_ref,knowledge_time:'2026-03-01T22:00:00.000Z',
+      exact_premise_disposition:'DISPROVEN',
+      evidence_origin_relationship:feedback.independently_checked_causal_premises[0].evidence_origin_relationship,
+      current_applicability_established:false}],known_after_anchor:[],transferable_lesson_established:false});
+     assert.equal(input.universePPF.evidence_horizons.past.independently_checked_outcomes[0].verification_known_at,checkedAt);
+    }else assert.equal(index,undefined);
     return null; // No language-model answer, simulated or otherwise.
    },
    invokeLedger:async phase=>{
