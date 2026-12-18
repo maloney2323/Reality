@@ -668,6 +668,56 @@ BEGIN
  END;
  IF verifier_source='github-actions' THEN
   DECLARE
+   lease_doc jsonb; current_snapshot jsonb; current_offer jsonb; submission jsonb; forecast_request jsonb; advisory_doc jsonb;
+   final_doc jsonb; issue_id uuid; current_date_text text;
+  BEGIN
+   UPDATE reality_internal.external_observation_source_scope_v1 SET forecast_consideration_enabled=true WHERE event_id=prior_id;
+   lease_doc:=reality_internal.external_universe_inquiry_v1('claim',notice);
+   issue_id:=(lease_doc->>'claim_id')::uuid;
+   forecast_request:=notice||jsonb_build_object('claim_id',issue_id);
+   current_snapshot:=reality_internal.external_universe_inquiry_v1('read',forecast_request);
+   current_offer:=current_snapshot->'forecast_offer';
+   IF current_offer->>'evidence_id' IS DISTINCT FROM 'evidence_1' OR current_offer->>'offer_ref' IS NULL
+   THEN RAISE EXCEPTION 'a scoped forecast offer did not reach the Universe snapshot'; END IF;
+   advisory_doc:=jsonb_build_object('mode','defer','evidence_ids',jsonb_build_array('evidence_1'),'reason','Preserve a useful expectation.',
+    'next_step','');
+   submission:=jsonb_build_object('offer_ref',current_offer->>'offer_ref','success_probability',.7,
+    'expected_from',to_char((clock_timestamp()+interval '10 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'expected_by',to_char((clock_timestamp()+interval '20 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'decision_before',to_char((clock_timestamp()+interval '5 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'decision_value','Leave time to investigate the release delay.',
+    'rationale','The pinned prior observation supports a completion forecast.',
+    'causal_assumptions',jsonb_build_array('The test environment remains stable.'),
+    'reconsider_when',jsonb_build_array('A scoped dependency changes.'));
+   forecast_request:=forecast_request||jsonb_build_object(
+    'decision_text',advisory_doc::text,'decision_sha256','sha256:'||encode(sha256(convert_to(advisory_doc::text,'UTF8')),'hex'),
+    'basis_sha256',stored_receipt,'forecast_proposal',submission);
+   IF reality_internal.external_universe_inquiry_v1('record',forecast_request||jsonb_build_object(
+    'forecast_proposal',submission||jsonb_build_object('execution_authorized',true))) IS NOT NULL
+   THEN RAISE EXCEPTION 'the forecast manufactured authority'; END IF;
+   BEGIN
+    UPDATE reality_internal.external_observation_source_scope_v1 SET forecast_consideration_enabled=false WHERE event_id=prior_id;
+    IF reality_internal.external_universe_inquiry_v1('record',forecast_request) IS NOT NULL
+    THEN RAISE EXCEPTION 'withdrawn forecast offer admitted a stale result'; END IF;
+    RAISE EXCEPTION 'rollback forecast offer removal';
+   EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM IS DISTINCT FROM 'rollback forecast offer removal' THEN RAISE; END IF;
+   END;
+   final_doc:=reality_internal.external_universe_inquiry_v1('record',forecast_request);
+   IF final_doc->>'forecast_id' IS DISTINCT FROM issue_id::text
+    OR final_doc->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.ppf_exact_forecast_v1 z WHERE forecast_id=issue_id
+       AND target_event_id=prior_id AND success_probability=.7
+       AND basis->>'advisory_receipt_sha256'=final_doc->>'decision_receipt_sha256')
+    OR reality_internal.external_universe_inquiry_v1('claim',notice) IS DISTINCT FROM final_doc
+   THEN RAISE EXCEPTION 'forecast and advisory were not recorded and recovered together'; END IF;
+   RAISE EXCEPTION 'rollback Universe forecast admission fixture';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback Universe forecast admission fixture' THEN RAISE; END IF;
+  END;
+ END IF;
+ IF verifier_source='github-actions' THEN
+  DECLARE
    f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); hindsight uuid:=gen_random_uuid();
    forecast1 jsonb; forecast2 jsonb; late_submission jsonb; first_score jsonb; revised_score jsonb; late_score jsonb;
    effective timestamptz; inspected timestamptz; from_at timestamptz:=clock_timestamp()+interval '10 minutes';

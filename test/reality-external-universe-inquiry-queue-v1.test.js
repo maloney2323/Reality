@@ -649,3 +649,47 @@ test('the hosted adapter replays a saved result into the existing business Verif
   [a.attestation,'adaptive_admit'],[a.attestation,'adaptive_followup'],[b.attestation,'adaptive_admit']]);
  assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
 });
+
+test('an unprompted Universe wake can submit a forecast before the useful decision window closes',async()=>{
+ const observation='The exact release acceptance job is expected to pass.';
+ const offer={evidence_id:'evidence_1',offer_ref:sha('1'),outcome_claim:observation,
+  available_until:'2026-03-02T08:00:00.000Z',execution_authorized:false};
+ const forecast={success_probability:.7,expected_from:'2026-03-02T04:00:00.000Z',
+  expected_by:'2026-03-02T05:00:00.000Z',decision_before:'2026-03-02T02:00:00.000Z',
+  decision_value:'An earlier check would leave time to resolve a dependency before the release window closes.',
+  rationale:'The release window is confirmed; the dependency is still open.',
+  causal_assumptions:['The pinned dependency remains available.'],reconsider_when:['A failure is independently reported.']};
+ for(const mode of ['submit','abstain','authority','changed']){
+  let reads=0,writes=0;
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at),
+   review:async context=>{
+    assert.deepEqual(context.forecastOffer,offer);
+    assert.equal(context.standalone,true);
+    assert.equal(Object.hasOwn(context,'objective'),false);
+    return {mode:'defer',reason:'The current evidence supports a forecast but does not authorize an intervention.',
+     next_step:'',evidence_ids:['evidence_1'],forecast:mode==='abstain'?null:
+       mode==='authority'?{...forecast,execution_authorized:true}:forecast};
+   },
+   async invokeLedger(phase,request){
+    if(phase==='claim')return {...common,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};
+    if(phase==='read'){
+     reads++;
+     return {...common,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+      observations:[{owner_id:delivery.owner_id,source_ref:delivery.source_ref,source_read_authorized:true,
+       observation_receipt_sha256:delivery.evidence_receipt_sha256,evidence_basis_sha256:sha('b'),known_at:at,observation}],
+      forecast_offer:reads>1&&mode==='changed'?undefined:offer};
+    }
+    writes++;
+    assert.deepEqual(request.forecast_proposal,mode==='submit'?{...forecast,offer_ref:offer.offer_ref}:undefined);
+    assert.equal(JSON.parse(request.decision_text).forecast,undefined);
+    return {...common,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     decision_sha256:request.decision_sha256,basis_sha256:request.basis_sha256,decision_receipt_sha256:sha('a'),
+     ...(mode==='submit'?{forecast_id:common.claim_id}:{}),decision:JSON.parse(request.decision_text)};
+   }});
+  const output=await handler(delivery,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  assert.equal(output.status,{submit:'UNIVERSE_WAKE_DECISION_RECORDED',abstain:'UNIVERSE_WAKE_DECISION_RECORDED',
+   authority:'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND',changed:'UNIVERSE_WAKE_BASIS_CHANGED'}[mode]);
+  assert.equal(writes,['submit','abstain'].includes(mode)?1:0);
+ }
+});

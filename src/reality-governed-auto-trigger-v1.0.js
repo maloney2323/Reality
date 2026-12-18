@@ -810,7 +810,7 @@ export async function stimulateStandaloneUniverse({
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
- const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
+ const [{createHash},{inspectSignalIntegrity,inspectInternalSignalTransfer},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
   {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
@@ -963,7 +963,19 @@ export async function stimulateStandaloneUniverse({
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
+  const forecastOffer=snapshot.forecast_offer??null;
+  if(forecastOffer!==null&&(
+   scope.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(forecastOffer).length!==5||
+   !signedShiftSHA.test(forecastOffer.offer_ref??'')||forecastOffer.evidence_id!=='evidence_1'||
+   forecastOffer.outcome_claim!==snapshot.observations[0].observation||
+   forecastOffer.execution_authorized!==false||!Number.isFinite(Date.parse(forecastOffer.available_until))||
+   Date.parse(forecastOffer.available_until)<=at))return null;
+  if(forecastOffer){
+   inspectInternalSignalTransfer({inputs:[{source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,
+    value:forecastOffer}],output:forecastOffer,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
+    outputRef:forecastOffer.offer_ref,observedAt:new Date(at).toISOString()});
+  }
+  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis,forecastOffer};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -979,12 +991,13 @@ export async function stimulateStandaloneUniverse({
    result=await read(selected,{acquire:true});
    const anchors=result?.rows.filter((_,i)=>i!==result.anchorCount).map((row,i)=>({...row,id:'evidence_'+(i+1)}));
    if(!anchors||result.anchorCount!==initial.anchorCount||
-      digest([anchors,result.options])!==digest([initial.rows,initial.options]))
+      digest([anchors,result.options,result.forecastOffer])!==digest([initial.rows,initial.options,initial.forecastOffer]))
     return hold('UNIVERSE_WAKE_BASIS_CHANGED');
   }
  }
  const {rows}=result;
- const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
+ const seal=r=>r.forecastOffer?digest([scope,r.rows,r.options,selected,r.experienceBasis,r.forecastOffer]):
+  selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
  const followUp=selected?related[result.anchorCount-1]:null;
@@ -1025,10 +1038,30 @@ export async function stimulateStandaloneUniverse({
   correction_evidence_id:'evidence_1',superseded_advisory_evidence_id:'evidence_2',
   amend_the_decision_not_history:true,execution_authorized:false
  };
- const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true};
+ const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true,
+  ...(result.forecastOffer?{forecastOffer:result.forecastOffer}:{})};
  const validId=id=>rows.some(row=>row.id===id);
+ let forecastProposal=null;
+ const iso=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(v)?Date.parse(v):NaN;
+ const bounded=(x,n)=>typeof x==='string'&&x.trim().length>0&&x.length<=n;
  const check=output=>{
-  const decision=validateStandaloneUniverseDecision(output,validId);
+  forecastProposal=null;
+  if(!output||typeof output!=='object'||Array.isArray(output))return null;
+  const {forecast,...advisory}=output;
+  const decision=validateStandaloneUniverseDecision(advisory,validId);
+  if(result.forecastOffer&&forecast!=null){
+   const fields=['success_probability','expected_from','expected_by','decision_before','decision_value',
+    'rationale','causal_assumptions','reconsider_when'];
+   const arrays=['causal_assumptions','reconsider_when'];
+   const [before,from,by]=[forecast.decision_before,forecast.expected_from,forecast.expected_by].map(iso);
+   if(!decision?.evidence_ids.includes('evidence_1')||Object.keys(forecast).length!==fields.length||
+    !fields.every(k=>Object.hasOwn(forecast,k))||
+    !Number.isFinite(forecast.success_probability)||forecast.success_probability<0||forecast.success_probability>1||
+    ![before,from,by].every(Number.isFinite)||before<=now()||before>from||from>by||by>Date.parse(result.forecastOffer.available_until)||
+    !bounded(forecast.rationale,800)||!bounded(forecast.decision_value,280)||
+    !arrays.every(k=>Array.isArray(forecast[k])&&forecast[k].length<=8&&forecast[k].every(v=>bounded(v,280))))return null;
+   forecastProposal={...Object.fromEntries(fields.map(k=>[k,forecast[k]])),offer_ref:result.forecastOffer.offer_ref};
+  }else if(!result.forecastOffer&&Object.hasOwn(output,'forecast'))return null;
   if((scope.kind==='TEMPORAL_OBSERVATION'||correction)&&decision&&
      (!decision.evidence_ids.includes('evidence_1')||
       decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;
@@ -1073,13 +1106,21 @@ export async function stimulateStandaloneUniverse({
  // This adapter must recheck current grant, evidence and lease AT recording.
  // Uncertain writes are allowed to throw so the same delivery reads back
  // the committed receipt rather than acquiring another model allowance.
+ if(forecastProposal){
+  inspectInternalSignalTransfer({inputs:[
+   {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:result.forecastOffer},
+   {source:'MODEL_INVESTIGATION',sourceRef:basis,value:forecastProposal}],
+   output:forecastProposal,outputSource:'MODEL_INVESTIGATION',outputRef:result.forecastOffer.offer_ref,
+   observedAt:new Date(now()).toISOString()});
+ }
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
   ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),
-  decision_sha256:digest(decision),decision}));
+  decision_sha256:digest(decision),decision,
+  ...(forecastProposal?{forecast_proposal:forecastProposal}:{})}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
-    receipt.decision_sha256!==digest(decision)||
+    receipt.decision_sha256!==digest(decision)||(forecastProposal?receipt.forecast_id!==request.claim_id:receipt.forecast_id!=null)||
      (receipt.prior_advisory_receipt_sha256??null)!==result.priorReceipt)
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});

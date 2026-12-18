@@ -1203,6 +1203,11 @@ $compat$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_verified_experiences_v1(uuid,timestamptz,uuid,text,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- An exact scope can opt in to forecast consideration. The existing
+-- read allowance remains the only source of evidence authority.
+ALTER TABLE reality_internal.external_observation_source_scope_v1
+ ADD COLUMN IF NOT EXISTS forecast_consideration_enabled boolean NOT NULL DEFAULT false;
+
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE
@@ -1210,6 +1215,8 @@ DECLARE
  w record;
  review reality_internal.external_universe_inquiry_v1%rowtype;
  common jsonb; snapshot jsonb; prior jsonb; fingerprint text; decision_text text; decision jsonb;
+ offer jsonb; proposed_forecast jsonb; saved_forecast jsonb; decision_before timestamptz;
+ forecast_from timestamptz; forecast_by timestamptz;
  claimed uuid; id uuid; at_time timestamptz; receipt text;
  remaining integer; reserve_count integer; potentially_useful uuid;
  follow_up jsonb; listed_option jsonb; follow_up_sha text; requested_option boolean;
@@ -1416,7 +1423,10 @@ BEGIN
  -- enter a later inquiry. A withdrawn result changes the recorded basis.
  experiences:=reality_internal.read_ppf_verified_experiences_v1(
   anchor.owner_id,anchor.known_at,w.scope_id,w.scope_revision,NULL,NULL,anchor.source_provider);
- fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior,listed_option,experiences)::text,'UTF8')),'hex');
+ offer:=reality_internal.read_ppf_inquiry_forecast_offer_v1(anchor.owner_id,id,anchor.evidence_receipt_sha256);
+ fingerprint:='sha256:'||encode(sha256(convert_to(
+  (jsonb_build_array(snapshot,prior,listed_option,experiences)||
+    CASE WHEN offer IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(offer) END)::text,'UTF8')),'hex');
 
  IF p_phase IN ('fresh_reserve','fresh_current','fresh_access','fresh_commit') THEN
   IF NOT review.offer_fresh_read OR NOT requested_option OR review.snapshot_sha256 IS DISTINCT FROM fingerprint
@@ -1472,6 +1482,7 @@ BEGIN
   RETURN common||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT','claim_id',review.claim_id,
    'model_inquiry_authorized',true,'observations',snapshot,'prior_findings',prior,'external_experiences',experiences,
    'authorized_read_options',CASE WHEN listed_option IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(listed_option) END)
+   ||CASE WHEN offer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('forecast_offer',offer) END
    ||CASE WHEN requested_option THEN jsonb_build_object('selected_option_id','read_1',
      'selected_option_sha256',follow_up_sha,'selected_observation',follow_up) ELSE '{}'::jsonb END;
  END IF;
@@ -1491,8 +1502,9 @@ BEGIN
  decision:=decision_text::jsonb;
  IF jsonb_typeof(decision) IS DISTINCT FROM 'object' OR coalesce(decision->>'mode','') NOT IN ('suggest','defer')
   OR 'sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex') IS DISTINCT FROM p->>'decision_sha256' THEN RETURN NULL; END IF;
- receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_array('external-universe-inquiry-v1',anchor.evidence_receipt_sha256,
-  fingerprint,p->>'basis_sha256',p->>'decision_sha256',at_time)::text,'UTF8')),'hex');
+ receipt:='sha256:'||encode(sha256(convert_to((jsonb_build_array('external-universe-inquiry-v1',anchor.evidence_receipt_sha256,
+  fingerprint,p->>'basis_sha256',p->>'decision_sha256',at_time)||
+    CASE WHEN p?'forecast_proposal' THEN jsonb_build_array(p->'forecast_proposal') ELSE '[]'::jsonb END)::text,'UTF8')),'hex');
  common:=common||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',review.claim_id,
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
   'decision_receipt_sha256',receipt,'decision',decision,
@@ -1501,6 +1513,35 @@ BEGIN
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256')
   ||CASE WHEN requested_option THEN jsonb_build_object('selected_option_sha256',follow_up_sha,
     'selected_evidence_receipt_sha256',follow_up->>'observation_receipt_sha256') ELSE '{}'::jsonb END;
+ -- The proposal is separate from the advisory and cannot change its authority.
+ IF p?'forecast_proposal' THEN
+  proposed_forecast:=p->'forecast_proposal';
+  IF offer IS NULL OR jsonb_typeof(proposed_forecast) IS DISTINCT FROM 'object'
+   OR octet_length(proposed_forecast::text)>4096
+   OR (proposed_forecast-ARRAY['offer_ref','success_probability','expected_from','expected_by','decision_before',
+      'decision_value','rationale','causal_assumptions','reconsider_when'])<>'{}'::jsonb
+   OR proposed_forecast->>'offer_ref' IS DISTINCT FROM offer->>'offer_ref'
+   OR jsonb_typeof(proposed_forecast->'success_probability') IS DISTINCT FROM 'number'
+   OR jsonb_typeof(proposed_forecast->'decision_value') IS DISTINCT FROM 'string'
+   OR length(btrim(proposed_forecast->>'decision_value')) NOT BETWEEN 1 AND 280
+   OR NOT (coalesce(decision->'evidence_ids','[]'::jsonb)?'evidence_1')
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['expected_from','expected_by','decision_before']) AS k
+      WHERE coalesce(proposed_forecast->>k,'') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$')
+  THEN RETURN NULL; END IF;
+  BEGIN
+   decision_before:=(proposed_forecast->>'decision_before')::timestamptz;
+   forecast_from:=(proposed_forecast->>'expected_from')::timestamptz;
+   forecast_by:=(proposed_forecast->>'expected_by')::timestamptz;
+  EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
+  IF decision_before<=clock_timestamp() OR decision_before>forecast_from OR forecast_by>(offer->>'available_until')::timestamptz
+  THEN RETURN NULL; END IF;
+  saved_forecast:=reality_internal.record_ppf_exact_forecast_v1(review.claim_id,NULL,anchor.owner_id,id,
+   anchor.evidence_receipt_sha256,forecast_from,forecast_by,(proposed_forecast->>'success_probability')::numeric,
+   (proposed_forecast-ARRAY['offer_ref','success_probability','expected_from','expected_by'])||
+   jsonb_build_object('advisory_receipt_sha256',receipt,'snapshot_sha256',fingerprint));
+  IF saved_forecast IS NULL THEN RETURN NULL; END IF;
+  common:=common||jsonb_build_object('forecast_id',saved_forecast->'forecast_id');
+ END IF;
  UPDATE reality_internal.external_universe_inquiry_v1 SET receipt=common,
   basis_verifier_receipts=ARRAY(SELECT j.receipt FROM (
    SELECT r.item#>>'{verification,receipt_sha256}' AS receipt FROM jsonb_array_elements(experiences) r(item)
@@ -2257,7 +2298,8 @@ BEGIN
   OR p_from IS NULL OR p_by IS NULL OR NOT isfinite(p_from) OR NOT isfinite(p_by) OR p_by<p_from
   OR p_probability IS NULL OR p_probability NOT BETWEEN 0 AND 1
   OR jsonb_typeof(p_basis) IS DISTINCT FROM 'object' OR octet_length(p_basis::text)>4096
-  OR (p_basis-ARRAY['rationale','causal_assumptions','reconsider_when'])<>'{}'::jsonb
+  OR (p_basis-ARRAY['rationale','causal_assumptions','reconsider_when','decision_before','decision_value',
+     'advisory_receipt_sha256','snapshot_sha256'])<>'{}'::jsonb
   OR jsonb_typeof(p_basis->'rationale') IS DISTINCT FROM 'string'
   OR jsonb_typeof(p_basis->'causal_assumptions') IS DISTINCT FROM 'array'
   OR jsonb_typeof(p_basis->'reconsider_when') IS DISTINCT FROM 'array'
@@ -2376,3 +2418,27 @@ CREATE OR REPLACE FUNCTION reality_internal.read_current_ppf_forecast_evaluation
 $current_forecast$;
 REVOKE ALL ON FUNCTION reality_internal.read_current_ppf_forecast_evaluation_v1(uuid,uuid)
  FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_inquiry_forecast_offer_v1(
+ p_owner uuid,p_event uuid,p_receipt text
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $ppf_offer$
+ SELECT jsonb_build_object('offer_ref','sha256:'||encode(sha256(convert_to(jsonb_build_array(
+    e.event_id,e.evidence_receipt_sha256,s.scope_revision,s.grant_activated_at,a.value->>'source_grant_id',
+    least(s.expires_at,(a.value->>'expires_at')::timestamptz),d.expires_at)::text,'UTF8')),'hex'),
+   'evidence_id','evidence_1','outcome_claim',e.observation,
+   'available_until',to_char(least(s.expires_at,(a.value->>'expires_at')::timestamptz,d.expires_at) AT TIME ZONE 'UTC',
+    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'execution_authorized',false)
+ FROM reality_internal.external_business_observation_outbox_v1 e
+ JOIN reality_internal.external_observation_source_scope_v1 s ON s.event_id=e.event_id
+ JOIN reality_internal.owner_routine_delegations_v1 d ON d.owner_id=e.owner_id
+  AND d.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND d.activated_at=s.grant_activated_at
+ JOIN LATERAL (SELECT reality_internal.read_exact_external_outcome_allowance_v1(
+  e.owner_id,e.event_id,e.evidence_receipt_sha256) AS value) a ON true
+ WHERE e.owner_id=p_owner AND e.event_id=p_event AND e.evidence_receipt_sha256=p_receipt
+  AND s.forecast_consideration_enabled AND s.revoked_at IS NULL AND d.enabled
+  AND a.value->>'source_system'='github-actions' AND d.expires_at>clock_timestamp()
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 v WHERE v.target_event_id=e.event_id)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.ppf_exact_forecast_v1 v WHERE v.target_event_id=e.event_id);
+$ppf_offer$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_inquiry_forecast_offer_v1(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+
