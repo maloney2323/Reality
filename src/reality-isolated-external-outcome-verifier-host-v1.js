@@ -172,7 +172,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   let terminal;
   const result=await bindRun(async(phase,operation)=>{
    const value=await call('adaptive_'+phase,{...envelope,operation});
-   if(value?.status==='ADAPTIVE_CHECK_SAME_VERDICT'){terminal=value.result;return null;}
+   if(['ADAPTIVE_CHECK_SAME_VERDICT','ADAPTIVE_CHECK_RESULT_RECORDED'].includes(value?.status)){terminal=value.result;return null;}
    return value;
   })(exact);
   if(terminal)return inspectResult(terminal);

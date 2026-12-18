@@ -365,6 +365,7 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
      WHEN 'SOURCE_PENDING' THEN ' The source reported the record as pending.'
      WHEN 'SOURCE_INCONCLUSIVE' THEN ' The source reported inconclusive evidence.'
      WHEN 'SOURCE_RECORD_AMBIGUOUS' THEN ' The source reported an ambiguous record.'
+     WHEN 'SOURCE_RECEIPT_REUSED' THEN ' The read reused an earlier receipt. The reported result was kept but cannot independently corroborate or change the verdict.'
      ELSE '' END
    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
   END,
@@ -1710,10 +1711,9 @@ BEGIN
   EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
   prior_check:=CASE before_row.verifier_readback->>'disposition' WHEN 'CONFIRMED' THEN 'MATCH' WHEN 'DISPROVEN' THEN 'CONTRADICTS' END;
   IF prior_check IS NULL THEN RETURN NULL; END IF;
-  IF proof->>'outcome_check'=prior_check THEN
-   -- Do not turn the same conclusion into a correction or reuse the original
-   -- source receipt as fresh evidence. All receipt fields are pinned by the host.
-   IF proof->>'schema' IS DISTINCT FROM 'reality-independent-outcome-source-readback-v1'
+  -- Validate the scoped proof before interpreting agreement, contradiction, or reuse.
+   IF coalesce(proof->>'outcome_check','') NOT IN ('MATCH','CONTRADICTS')
+    OR proof->>'schema' IS DISTINCT FROM 'reality-independent-outcome-source-readback-v1'
     OR proof->>'owner_id' IS DISTINCT FROM p_owner::text OR proof->>'target_observation_id' IS DISTINCT FROM p_target::text
     OR proof->>'target_receipt_sha256' IS DISTINCT FROM p_receipt OR proof->>'target_claim_sha256' IS DISTINCT FROM g.target_claim_sha256
     OR proof->>'source_system' IS DISTINCT FROM g.source_system OR proof->>'source_ref' IS DISTINCT FROM g.source_ref
@@ -1725,6 +1725,27 @@ BEGIN
     OR proof->>'source_receipt_sha256'=before_row.verifier_readback->>'source_receipt_sha256'
     OR coalesce(proof->>'verified_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$'
    THEN RETURN NULL; END IF;
+  IF EXISTS(
+   WITH RECURSIVE earlier(allowance_id,previous_id,result) AS (
+    SELECT prior.allowance_id,prior.previous_check_allowance_id,prior.check_receipt
+     FROM reality_internal.external_verifier_recheck_judgment_v1 prior
+     WHERE prior.allowance_id=j.previous_check_allowance_id
+    UNION
+    SELECT prior.allowance_id,prior.previous_check_allowance_id,prior.check_receipt
+     FROM reality_internal.external_verifier_recheck_judgment_v1 prior JOIN earlier e ON prior.allowance_id=e.previous_id
+   )
+   SELECT 1 FROM earlier WHERE result->>'source_receipt_sha256'=proof->>'source_receipt_sha256'
+  ) THEN
+   -- Preserve what was reported, including a contradiction, but do not
+   -- count the same source receipt as new independent evidence.
+   out:=jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
+    'source_assessment_reason','SOURCE_RECEIPT_REUSED','reported_outcome_check',proof->>'outcome_check',
+    'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at',
+    'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;
+   RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RESULT_RECORDED','result',out);
+  END IF;
+  IF proof->>'outcome_check'=prior_check THEN
    out:=jsonb_build_object('status','ADAPTIVE_CHECK_VERDICT_UNCHANGED',
     'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at','execution_authorized',false,
     'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);

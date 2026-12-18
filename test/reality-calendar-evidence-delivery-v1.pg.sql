@@ -954,12 +954,25 @@ BEGIN
      nw:=jsonb_build_object('trigger_event_id',next_event,'verdict_receipt_sha256',basis);
      INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
      VALUES('sha256:'||encode(sha256(convert_to(next_host,'UTF8')),'hex'),next_grant,base_time+interval '10 minutes');
+     n_ready:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',nw);
      IF n_result#>>'{receipt,status}' IS DISTINCT FROM 'RECHECK_RECOMMENDED' OR
       public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',nw) IS NOT NULL OR
-      public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',nw)->>'status'
-       IS DISTINCT FROM 'ADAPTIVE_CHECK_LEASED' OR
+      n_ready->>'status' IS DISTINCT FROM 'ADAPTIVE_CHECK_LEASED' OR
       public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',nw) IS NOT NULL
      THEN RAISE EXCEPTION 'second check did not enforce separate single-use authority'; END IF;
+     nw:=nw||jsonb_build_object('check_lease_id',n_ready->>'check_lease_id');
+     n_packet:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_allowance',
+         nw||jsonb_build_object('operation','{}'::jsonb));
+     n_result:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_record',
+      nw||jsonb_build_object('operation',jsonb_build_object('allowance',n_packet,'proof',
+       check_proof||jsonb_build_object('source_ref',next_ref,'outcome_check','CONTRADICTS','verified_at',
+        to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))));
+     IF n_result#>>'{result,source_assessment_reason}' IS DISTINCT FROM 'SOURCE_RECEIPT_REUSED' OR
+      n_result#>>'{result,reported_outcome_check}' IS DISTINCT FROM 'CONTRADICTS' OR
+      EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 WHERE source_grant_id=next_grant) OR
+      public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',
+       nw-'check_lease_id')->'result' IS DISTINCT FROM n_result->'result'
+     THEN RAISE EXCEPTION 'an echoed receipt became new evidence, lost its contradiction, or was reread'; END IF;
     END;
     RAISE EXCEPTION 'rollback agreement fixture';
    EXCEPTION WHEN raise_exception THEN
