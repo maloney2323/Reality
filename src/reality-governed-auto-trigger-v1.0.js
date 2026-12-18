@@ -1123,7 +1123,7 @@ export async function dispatchGovernedVerifierRechecks({delivery,invokeLedger,pu
  }
 }
 
-export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,now=Date.now}={}){
+export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,publishCheck,now=Date.now}={}){
  const scope=verifierWakeIdentity(delivery,true);
  if(!scope||typeof invokeLedger!=='function'||typeof judge!=='function')
   return {status:'VERIFIER_RECHECK_WAKE_NOT_ADMITTED',execution_authorized:false};
@@ -1137,6 +1137,21 @@ export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,
  const result=await runLedgerIndependentVerifierRecheck({ledger,
   candidate:{owner_id:scope.owner_id,trigger_event_id:scope.event_id,verdict_receipt_sha256:scope.verdict_receipt_sha256},
   judge,now});
+ if(result?.status==='JUDGMENT_RECORDED'&&result.receipt?.status==='RECHECK_RECOMMENDED'&&typeof publishCheck==='function'){
+  const ready=await invokeLedger('recheck_check_ready',scope);
+  if(ready!=null){
+   const n=ready.notice;
+   if(ready.status!=='VERIFIER_ADAPTIVE_CHECK_READY'||ready.execution_authorized!==false||
+      n?.kind!=='VERIFIER_ADAPTIVE_EXACT_CHECK'||Object.keys(n).length!==6||
+      n.owner_id!==scope.owner_id||n.trigger_event_id!==scope.event_id||n.verdict_receipt_sha256!==scope.verdict_receipt_sha256||
+      !verifierWakeUuid.test(n.target_observation_id??'')||!verifierWakeSha.test(n.target_receipt_sha256??''))
+    throw Error('VERIFIER_ADAPTIVE_CHECK_SCOPE_UNCONFIRMED');
+   const sent=await publishCheck(n,{
+    idempotencyKey:'verifier-adaptive:'+n.trigger_event_id+':'+n.verdict_receipt_sha256,retentionSeconds:86400
+   });
+   if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('VERIFIER_ADAPTIVE_CHECK_DELIVERY_NOT_ACKNOWLEDGED');
+  }
+ }
  // Advisory content belongs in the Ledger, not queue responses or logs.
  return {status:result.status,execution_authorized:false};
 }

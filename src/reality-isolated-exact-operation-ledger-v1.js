@@ -1,7 +1,7 @@
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha=/^sha256:[a-f0-9]{64}$/;
 const phases=new Set(['claim','read','record']);
-const recheckPhases=new Set(['recheck_claim','recheck_read','recheck_record']);
+const recheckPhases=new Set(['recheck_claim','recheck_read','recheck_record','recheck_check_ready']);
 
 // The queue transports identity only. The exact persisted observation and
 // current evidence-only grant must be present in the Ledger; the worker has

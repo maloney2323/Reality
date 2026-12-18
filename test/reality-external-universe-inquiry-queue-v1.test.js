@@ -538,3 +538,37 @@ test('existing governed evidence callback publishes one stable verifier wake and
  assert.deepEqual(await handler(notice,meta),admitted);
  assert.equal(judgments,1);
 });
+
+test('recommended reread reaches the existing Independent Verifier topic using only exact Ledger identity',async()=>{
+ const prior=sha('d'),scope=sha('e'),check=sha('f'),lease=uuid(4);
+ const wake={...delivery,kind:'VERIFIER_RECHECK_CANDIDATE',source_ref:'provider:reality-release:acceptance',verdict_receipt_sha256:prior};
+ const notification={kind:'VERIFIER_ADAPTIVE_EXACT_CHECK',owner_id:wake.owner_id,
+  target_observation_id:uuid(9),target_receipt_sha256:sha('9'),trigger_event_id:wake.event_id,verdict_receipt_sha256:prior};
+ const keys=[];let saved;let calls=0;
+ const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn,
+  async send(topic,body,options){
+   assert.equal(topic,EXTERNAL_OUTCOME_TOPIC);assert.deepEqual(body,notification);keys.push(options.idempotencyKey);
+   return keys.length===1?{}:{messageId:'ack'};
+  }},now:()=>200,
+  async invokeLedger(phase,payload){
+   if(phase==='recheck_claim')return saved??{status:'JUDGMENT_LEASED',lease_id:lease};
+   if(phase==='recheck_check_ready')return {status:'VERIFIER_ADAPTIVE_CHECK_READY',execution_authorized:false,notice:notification};
+   assert.equal(payload.lease_id,lease);
+   if(phase==='recheck_read')return {admission_ref:sha('1'),scope_ref:scope,expires_at:500,read_budget_units:10,
+    verdict:{ref:prior,claim:'Prior acceptance',known_at:120,withdrawn:false},
+    signals:[{scope_ref:scope,ref:wake.evidence_receipt_sha256,known_at:150,description:'New check result'}],
+    dependencies:[],
+    checks:[{scope_ref:scope,verdict_ref:prior,ref:check,description:'Exact independent comparison',
+     cost_units:1,duration_ms:10,useful_until:480,offer_expires_at:480}]};
+   assert.equal(payload.result.external_read_authorized,false);
+   return saved={status:'JUDGMENT_RECORDED',receipt:payload.result};
+  },async judgeVerifierRecheck(){
+   calls++;
+   return {decision:'RECOMMEND_CHECK',verdict_ref:prior,check_ref:check,signal_refs:[wake.evidence_receipt_sha256],
+    dependency_refs:[],why_now:'The new evidence matters.',resolving_evidence:'Independent comparison.'};
+  }});
+ const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
+ await assert.rejects(handler(wake,meta),/VERIFIER_ADAPTIVE_CHECK_DELIVERY_NOT_ACKNOWLEDGED/);
+ assert.equal((await handler(wake,meta)).status,'JUDGMENT_RECORDED');
+ assert.equal(calls,1);assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
+});

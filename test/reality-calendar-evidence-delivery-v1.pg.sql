@@ -811,6 +811,64 @@ BEGIN
    OR (SELECT verifier_readback FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id)
     IS DISTINCT FROM verified
   THEN RAISE EXCEPTION 'judgment lost its durable exact receipt or changed the verdict'; END IF;
+
+  DECLARE a jsonb; check_identity jsonb; exact_allowance jsonb; check_proof jsonb; same jsonb;
+   a_token text:=repeat('8',64);
+  BEGIN
+   a:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_check_ready',wake_request);
+   IF a#>>'{notice,target_observation_id}' IS DISTINCT FROM prior_id::text
+    OR a#>>'{notice,target_receipt_sha256}' IS DISTINCT FROM stored_receipt
+    OR a#>>'{notice,verdict_receipt_sha256}' IS DISTINCT FROM basis
+   THEN RAISE EXCEPTION 'judgment did not select the existing exact verifier check'; END IF;
+   INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+   VALUES('sha256:'||encode(sha256(convert_to(a_token,'UTF8')),'hex'),check_grant,base_time+interval '10 minutes');
+   check_identity:=jsonb_build_object('trigger_event_id',current_id,'verdict_receipt_sha256',basis);
+   IF public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'allowance','{}') IS NOT NULL
+    OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',
+       check_identity||jsonb_build_object('trigger_event_id',prior_id)) IS NOT NULL
+   THEN RAISE EXCEPTION 'ordinary or mismatched delivery bypassed adaptive admission'; END IF;
+   a:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',check_identity);
+   IF a->>'status' IS DISTINCT FROM 'ADAPTIVE_CHECK_LEASED'
+    OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',check_identity) IS NOT NULL
+   THEN RAISE EXCEPTION 'adaptive check was missing or consumed twice'; END IF;
+   check_identity:=check_identity||jsonb_build_object('check_lease_id',a->>'check_lease_id');
+   exact_allowance:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_allowance',
+      check_identity||jsonb_build_object('operation','{}'::jsonb));
+   IF exact_allowance->>'source_grant_id' IS DISTINCT FROM check_grant::text
+    OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_check_ready',wake_request) IS NOT NULL
+   THEN RAISE EXCEPTION 'adaptive allowance differs from the original approved evidence read'; END IF;
+   check_proof:=proof||jsonb_build_object('source_ref','provider:github-actions:judgment-fixture',
+      'source_receipt_sha256','sha256:'||repeat('5',64),
+      'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+   BEGIN
+    UPDATE reality_internal.external_observation_source_scope_v1 SET revoked_at=clock_timestamp() WHERE event_id=current_id;
+    IF public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_record',
+       check_identity||jsonb_build_object('operation',jsonb_build_object('allowance',exact_allowance,'proof',check_proof))) IS NOT NULL
+    THEN RAISE EXCEPTION 'revoked triggering evidence permitted recording the source read'; END IF;
+    RAISE EXCEPTION 'rollback adaptive scope revocation';
+   EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM IS DISTINCT FROM 'rollback adaptive scope revocation' THEN RAISE; END IF;
+   END;
+   BEGIN
+    same:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_record',
+      check_identity||jsonb_build_object('operation',jsonb_build_object('allowance',exact_allowance,'proof',check_proof)));
+    IF same->>'status' IS DISTINCT FROM 'ADAPTIVE_CHECK_SAME_VERDICT'
+     OR EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 WHERE source_grant_id=check_grant)
+     OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',
+        check_identity-'check_lease_id')->'result' IS DISTINCT FROM same->'result'
+    THEN RAISE EXCEPTION 'agreement either rewrote the verdict or was not recovered'; END IF;
+    RAISE EXCEPTION 'rollback agreement fixture';
+   EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM IS DISTINCT FROM 'rollback agreement fixture' THEN RAISE; END IF;
+   END;
+   same:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_record',
+    check_identity||jsonb_build_object('operation',jsonb_build_object('allowance',exact_allowance,
+     'proof',check_proof||jsonb_build_object('outcome_check','CONTRADICTS'))));
+   IF same->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+    OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',
+       check_identity-'check_lease_id')#>>'{result,receipt_sha256}' IS DISTINCT FROM same->>'receipt_sha256'
+   THEN RAISE EXCEPTION 'independent contradiction did not reach the existing correction path'; END IF;
+  END;
   RAISE EXCEPTION 'rollback advisory judgment fixture';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'rollback advisory judgment fixture' THEN RAISE; END IF;

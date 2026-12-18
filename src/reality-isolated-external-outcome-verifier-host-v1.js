@@ -2,14 +2,14 @@ import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inqu
 import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
-import {bindLedgerIndependentExternalOutcomeReadback} from './reality-independent-external-outcome-readback-v1.js';
+import {bindLedgerIndependentExternalOutcomeReadback,EXTERNAL_OUTCOME_TOPIC} from './reality-independent-external-outcome-readback-v1.js';
 
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
 const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha=/^sha256:[0-9a-f]{64}$/;
 const provider=/^[a-z][a-z0-9-]{1,63}$/;
-export const EXTERNAL_OUTCOME_TOPIC='reality-universe-independent-outcome-v1';
+export {EXTERNAL_OUTCOME_TOPIC};
 const queries=new Map([
  ['select reality_internal.read_external_outcome_verification_target_v1($1,$2,$3) as value','target'],
  ['select reality_internal.read_exact_external_outcome_allowance_v1($1,$2,$3) as value','allowance'],
@@ -65,7 +65,11 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
   if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  const result=binding.run(notice);
+  const adaptive=notice.kind==='VERIFIER_ADAPTIVE_EXACT_CHECK';
+  if(adaptive && (Object.keys(notice).length!==6 || !uuid.test(notice.trigger_event_id??'') ||
+     !sha.test(notice.verdict_receipt_sha256??'') || !binding.runAdaptive))
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  const result=adaptive?binding.runAdaptive(notice):binding.run(notice);
   return binding.publish?result.then(async outcome=>{
    if(outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')await binding.publish(queue,outcome.receipt_sha256);
    return outcome;
@@ -100,7 +104,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
   return json(r,16384);
  };
- const ledger={async query(sql,args){
+ const bindLedger=invoke=>({async query(sql,args){
   const phase=queries.get(sql);
   if(!phase||args[0]!==owner||args[1]!==target||until<=now())return {rows:[]};
   let payload={};
@@ -115,8 +119,8 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
     if(payload.source_grant_id!==allowance)return {rows:[]};
    }
   }
-  return {rows:[{value:await call(phase,payload)}]};
- }};
+  return {rows:[{value:await invoke(phase,payload)}]};
+ }});
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
   expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,fetchImpl,now,json}):null;
  if(github&&!githubReader)throw unavailable();
@@ -135,7 +139,30 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   }
   return json(r,8192);
  }]]);
- const run=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
+ const bindRun=invoke=>bindLedgerIndependentExternalOutcomeReadback({ledger:bindLedger(invoke),sourceReaders:readers,now});
+ const run=bindRun(call);
+ const runAdaptive=cfg.adaptive_rechecks===true?async notice=>{
+  const exact={owner_id:notice.owner_id,target_observation_id:notice.target_observation_id,
+   target_receipt_sha256:notice.target_receipt_sha256};
+  const identity={trigger_event_id:notice.trigger_event_id,verdict_receipt_sha256:notice.verdict_receipt_sha256};
+  const admission=await call('adaptive_admit',identity);
+  if(admission?.status==='ADAPTIVE_CHECK_RECOVERED')return {...admission.result,recovered:true,execution_authorized:false};
+  if(admission?.status!=='ADAPTIVE_CHECK_LEASED'||!uuid.test(admission.check_lease_id??''))
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  const envelope={...identity,check_lease_id:admission.check_lease_id};
+  let terminal;
+  const result=await bindRun(async(phase,operation)=>{
+   const value=await call('adaptive_'+phase,{...envelope,operation});
+   if(value?.status==='ADAPTIVE_CHECK_SAME_VERDICT'){terminal=value.result;return null;}
+   return value;
+  })(exact);
+  if(terminal)return terminal;
+  if(result.status==='EXTERNAL_OUTCOME_NOT_ESTABLISHED'||result.status==='EXTERNAL_OUTCOME_READ_BASIS_CHANGED'){
+   const recorded=await call('adaptive_unresolved',{...envelope,operation:{status:result.status}});
+   if(recorded?.status==='ADAPTIVE_CHECK_UNRESOLVED')return recorded;
+  }
+  return result;
+ }:null;
  const publish=cfg.publish_correction_wakes===true?async(queue,receipt_sha256)=>{
   for(let page=0;page<8;page++){
    if(until<=now())return;
@@ -158,5 +185,5 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   }
   throw Error('CORRECTION_WAKE_BATCH_REMAINING');
  }:null;
- return {key:targetKey(owner,target),receipt,until,run,publish};
+ return {key:targetKey(owner,target),receipt,until,run,runAdaptive,publish};
 }

@@ -1,3 +1,4 @@
+export const EXTERNAL_OUTCOME_TOPIC='reality-universe-independent-outcome-v1';
 // Runs only inside the existing independently controlled Verifier. The
 // caller provides a private Ledger connection and approved source bindings.
 // There is intentionally no HTTP handler for a model, webhook or browser.

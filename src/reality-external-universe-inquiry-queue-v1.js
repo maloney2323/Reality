@@ -1,3 +1,4 @@
+import {EXTERNAL_OUTCOME_TOPIC} from './reality-independent-external-outcome-readback-v1.js';
 import {stimulateStandaloneUniverse,dispatchGovernedVerifierRechecks,routeGovernedVerifierRecheck,VERIFIER_RECHECK_WAKE_KIND} from './reality-governed-auto-trigger-v1.0.js';
 
 export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidence-v1';
@@ -12,7 +13,8 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
   if(metadata?.topicName!==EXTERNAL_UNIVERSE_EVIDENCE_TOPIC||!['EXTERNAL_BUSINESS_OBSERVATION','VERIFIED_VERDICT_CORRECTION',VERIFIER_RECHECK_WAKE_KIND].includes(delivery?.kind))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
   if(delivery.kind===VERIFIER_RECHECK_WAKE_KIND)
-   return routeGovernedVerifierRecheck({delivery,invokeLedger,judge:judgeVerifierRecheck,now});
+   return routeGovernedVerifierRecheck({delivery,invokeLedger,judge:judgeVerifierRecheck,now,
+    publishCheck:(notice,options)=>queue.send(EXTERNAL_OUTCOME_TOPIC,notice,options)});
   if(delivery.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&typeof judgeVerifierRecheck==='function')
    await dispatchGovernedVerifierRechecks({delivery,invokeLedger,publish:(notice,options)=>
     queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});
