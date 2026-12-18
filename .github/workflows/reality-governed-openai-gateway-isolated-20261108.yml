@@ -272,6 +272,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify exact PPF release consent without activating authority
+        if: github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108'
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_ppf_release_consent
+          PGDATABASE=reality_ppf_release_consent psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolate-ppf-release-consent-v1.pg.sql
       - name: Verify existing broker release CI handler with synthetic provider and ledger evidence
         run: node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
       # Release regression only. Do not give an integration PR the reserved
