@@ -301,6 +301,19 @@ BEGIN
 END $delivery$;
 RESET ROLE;
 
+-- A sibling that would otherwise satisfy the legacy RESUME claim. The exact
+-- release must not take it, even though the sibling's nonce is valid.
+INSERT INTO reality_internal.final_loop_resume_events_v1
+ (event_id,owner_id,shift_id,original_work_id,source_ref,source_receipt_sha256,governed_wake_nonce,
+  governed_wake_request_id,governed_wake_queued_at,signal_next_action,signal_kind,
+  continuity_head_sha256,continuity_revision,previous_receipt_sha256)
+ VALUES(effect_fixture_id(8),effect_fixture_id(1),effect_fixture_id(2),'work:'||repeat('8',32),
+ 'https://github.com/maloney2323/Reality/issues/8','sha256:'||repeat('8',64),effect_fixture_id(13),
+ 123,clock_timestamp(),'SEPARATE_AUTHORIZED_WORK','OTHER_SOURCE_CHANGE','sha256:'||repeat('e',64),1,'sha256:'||repeat('c',64));
+INSERT INTO reality_internal.final_loop_resume_conditions_v1
+ SELECT owner_id,shift_id,original_work_id,source_ref,signal_kind,continuity_revision,continuity_head_sha256,previous_receipt_sha256
+ FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=effect_fixture_id(8);
+
 UPDATE reality_internal.governed_preview_shift_worker_leases_v1
  SET claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '2 minutes';
 UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp();
@@ -318,7 +331,7 @@ BEGIN
  eid:=(h->>'x-reality-governed-event-id')::uuid;
  nonce:=(h->>'x-reality-governed-wake-nonce')::uuid;
  IF eid IS DISTINCT FROM public.effect_fixture_id(3) OR h->>'x-reality-governed-wake-kind' IS DISTINCT FROM 'RESUME'
-  OR pg_temp.claim_exact_effect(h,public.effect_fixture_id(8),nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+  OR pg_temp.claim_exact_effect(h,public.effect_fixture_id(8),public.effect_fixture_id(13))->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
   OR pg_temp.claim_exact_effect(h,eid,public.effect_fixture_id(8))->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
   OR pg_temp.claim_exact_effect(h||'{"x-reality-governed-wake-kind":"RESUME_WITH_LEDGER_RETURN"}'::jsonb,
       eid,nonce)->>'status'='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
