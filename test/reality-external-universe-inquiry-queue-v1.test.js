@@ -429,6 +429,8 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:comparison,advice:'current_condition'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'history_only'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'unsupported_finding'},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'unsupported_temporal_link'},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'grounded_temporal_link'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'current_condition'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:{...compared,independently_checked_causal_premises:[{...causal,evidence_origin_relationship:'COMMON_RECORDED_ORIGIN'}]}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[{...causal,origin_independence_established:true}]}},
@@ -456,6 +458,8 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
       evidence_id:'evidence_2',verdict_ref:causal.verdict_ref,knowledge_time:'2026-03-01T22:00:00.000Z',
       exact_premise_disposition:'DISPROVEN',
       evidence_origin_relationship:feedback.independently_checked_causal_premises[0].evidence_origin_relationship,
+      ...(feedback.independently_checked_causal_premises[0].original_forecast_assumption_match?
+       {original_forecast_assumption_match:'EXACT_STATEMENT_ONLY'}:{}),
       current_applicability_established:false}],known_after_anchor:[],transferable_lesson_established:false});
      assert.equal(input.universePPF.evidence_horizons.past.independently_checked_outcomes[0].verification_known_at,checkedAt);
     }else assert.equal(index,undefined);
@@ -465,7 +469,11 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
      findings:advice==='history_only'?[]:[{kind:'MATERIAL_UNCERTAINTY',
       finding:'The old dependency result does not resolve the new readiness review.',
       reconsider_if:'The current release provides evidence about use of that dependency.',
-      evidence_ids:advice==='unsupported_finding'?['evidence_2']:['evidence_1','evidence_2']}]};
+      evidence_ids:advice==='unsupported_finding'?['evidence_2']:['evidence_1','evidence_2'],
+      ...(['unsupported_temporal_link','grounded_temporal_link'].includes(advice)?{temporal_links:[{
+       from:'PAST',to:'PRESENT',assessment:'The old dependency matters only if independently present in this release.',
+       evidence_ids:advice==='unsupported_temporal_link'?['evidence_2']:['evidence_1','evidence_2']
+      }]}:{})}]};
    },
    invokeLedger:async (phase,req)=>{
     if(phase==='claim')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
@@ -476,7 +484,7 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
       evidence_basis_sha256:sha('8'),observation:'A different release entered readiness review.'}],
      external_experiences:[{observation:old,verification:{...proof,verified_at:verified,known_at:recorded,actual_event_at:actual},
       ...(feedback?{forecastComparison:feedback}:{})}]};
-    assert.equal(advice,'current_condition');writes++;
+    assert.ok(['current_condition','grounded_temporal_link'].includes(advice));writes++;
     const decision=JSON.parse(req.decision_text);
     assert.deepEqual(decision.findings[0].evidence_ids,['evidence_1','evidence_2']);
     return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
@@ -484,8 +492,9 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
    }});
   const result=await callback(release,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
   assert.equal(reviewed,visible?1:0);
-  assert.equal(writes,advice==='current_condition'?1:0);
-  assert.equal(result.status,advice==='current_condition'?'UNIVERSE_WAKE_DECISION_RECORDED':
+  const shouldRecord=['current_condition','grounded_temporal_link'].includes(advice);
+  assert.equal(writes,shouldRecord?1:0);
+  assert.equal(result.status,shouldRecord?'UNIVERSE_WAKE_DECISION_RECORDED':
    visible?'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND':'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  }
 });
@@ -543,6 +552,8 @@ test('current advice cannot selectively cite one side of an already known causal
  assert.equal(hasCurrentCausalDecisionBasis(both,horizon(false)),true);
  assert.equal(hasCurrentCausalDecisionBasis(onlyOne,horizon(false)),false);
  assert.equal(hasCurrentCausalDecisionBasis({...both,findings:[onlyOne]},horizon(false)),false);
+ assert.equal(hasCurrentCausalDecisionBasis({...both,findings:[{...both,temporal_links:[onlyOne]}]},horizon(false)),false);
+ assert.equal(hasCurrentCausalDecisionBasis({...both,findings:[{...both,temporal_links:[both]}]},horizon(false)),true);
  assert.equal(hasCurrentCausalDecisionBasis(onlyOne,horizon(true)),true);
  assert.equal(hasCurrentCausalDecisionBasis({evidence_ids:['evidence_1']},horizon(false)),true);
 });

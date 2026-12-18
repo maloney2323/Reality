@@ -547,6 +547,8 @@ export function projectStandaloneInquiryHorizons(rows) {
        premise.origin_independence_established!==false)continue;
     const index={evidence_id:row.id,verdict_ref:premise.verdict_ref,knowledge_time:new Date(premise.known_at).toISOString(),
      exact_premise_disposition:premise.claim_disposition,evidence_origin_relationship:premise.evidence_origin_relationship,
+     ...(premise.original_forecast_assumption_match==='EXACT_STATEMENT_ONLY'?
+      {original_forecast_assumption_match:'EXACT_STATEMENT_ONLY'}:{}),
      current_applicability_established:false};
     const late=premise.known_at>cutoff;
     (late?causalAfterAnchor:causalInTime).push(index);
@@ -621,7 +623,8 @@ export function hasCurrentCausalDecisionBasis(decision,horizon,currentCaseEviden
    group.denied.some(check=>ids.includes(check.evidence_id)));
  };
  return grounded(decision.evidence_ids)&&
-  (decision.findings??[]).every(finding=>grounded(finding.evidence_ids));
+  (decision.findings??[]).every(finding=>grounded(finding.evidence_ids)&&
+   (finding.temporal_links??[]).every(link=>grounded(link.evidence_ids)));
 }
 
 export function projectOperationalInquiryHorizon({
