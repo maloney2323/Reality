@@ -5422,8 +5422,12 @@ BEGIN
  END IF;
  IF effect_preflight AND NOT coalesce(reality_internal.exact_business_effect_release_scope_current_v1(p_owner_id,p_shift_id,p_scope),false)
  THEN RETURN false;END IF;
- IF scheduled_evidence AND NOT coalesce(reality_internal.exact_scheduled_evidence_release_scope_current_v1(p_owner_id,p_shift_id,p_scope),false)
- THEN RETURN false; END IF;
+ IF scheduled_evidence THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_scheduled_evidence_release_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN false; END IF;
+  IF NOT coalesce(reality_internal.exact_scheduled_evidence_release_scope_current_v1(p_owner_id,p_shift_id,p_scope),false)
+  THEN RETURN false; END IF;
+ END IF;
  -- A diagnostic release is scoped to the exact independently reobserved
  -- maintenance incident, not an execution-qualified handoff. Preserve all
  -- common preview, release, warrant and schedule checks above and below.
