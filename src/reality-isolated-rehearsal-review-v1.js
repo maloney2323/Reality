@@ -28,8 +28,8 @@ export function directIsolatedRehearsalScope({session,env=process.env}){
 function pinnedScope(){
  return Object.freeze({status:'ISOLATED_REHEARSAL_SCOPE_REVIEW_ONLY',job_id:'RLT-01',
    plan_url:'https://github.com/maloney2323/Reality/blob/31507c66c3593638b75aeddc0d93cefcda064b50/docs/reality-isolated-same-shift-rehearsal-v1.md',
-   scope:'One test-only original in the existing isolate. Simulate a lost acknowledgement in the disposable test adapter. Reality must recover the saved receipt without replay and finish the original job on the same shift.',
-   finish:'Require an independent final Ledger receipt and outcome returned to Universe. Duplicate delivery must not add a claim, dispatch or receipt. No live #308, production change or release promotion.',
+   scope:'Proposed exception: one RLT-01 test shift, one original release-readiness job, and one existing signed worker lane in the current isolate. The only interruption is a lost acknowledgement in the disposable test adapter. The worker must recover the saved receipt without replay and resume the same original on the same shift.',
+   finish:'Require a separately verified final Ledger receipt for the original and its outcome returned to Universe, without an operator nudge. A readiness result may be HOLD; a passing test by itself does not close the original. Duplicate delivery must not add a claim, dispatch or receipt. Stop if the exact authority expires or is revoked. No standing permission, install, live #308, production change, release promotion, provider credits or CEO activation. Execution requires a separate exact approval in Reality Chat.',
    shift_started:false,execution_authorized:false,installation_authorized:false,signed_approval_ready:false});
 }
 
