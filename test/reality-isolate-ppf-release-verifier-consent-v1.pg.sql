@@ -154,7 +154,7 @@ BEGIN
   RAISE EXCEPTION 'existing verifier did not save and replay the exact claim';
  END IF;
  experience:=reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp());
- IF experience IS NULL OR (experience->'verification'-'known_at') IS DISTINCT FROM saved
+ IF experience IS NULL OR ((experience->'verification')-'known_at'::text) IS DISTINCT FROM saved
     OR experience->'observation'->>'claim' IS DISTINCT FROM claim
     OR reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,
        (experience->'verification'->>'known_at')::timestamptz-interval '1 microsecond') IS NOT NULL
