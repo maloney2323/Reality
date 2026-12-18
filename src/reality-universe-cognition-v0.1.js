@@ -521,7 +521,7 @@ export function projectStandaloneInquiryHorizons(rows) {
  const cutoff=Date.parse(anchor.known_at);
  const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
  const independentlyChecked=[],lateIndependentChecks=[];
- const causalInTime=[],causalAfterAnchor=[];
+ const causalInTime=[],causalAfterAnchor=[],byExactPremise=new Map();
  for(const row of [anchor,...related]){
   const known=Date.parse(row.known_at);
   const effective=Date.parse(row.effective_at);
@@ -548,9 +548,36 @@ export function projectStandaloneInquiryHorizons(rows) {
     const index={evidence_id:row.id,verdict_ref:premise.verdict_ref,knowledge_time:new Date(premise.known_at).toISOString(),
      exact_premise_disposition:premise.claim_disposition,evidence_origin_relationship:premise.evidence_origin_relationship,
      current_applicability_established:false};
-    (premise.known_at>cutoff?causalAfterAnchor:causalInTime).push(index);
+    const late=premise.known_at>cutoff;
+    (late?causalAfterAnchor:causalInTime).push(index);
+    // Text identity is a grouping key, not proof of equivalent conditions.
+    if(typeof premise.claim==='string'&&premise.claim.trim()&&premise.claim.length<=500){
+     const key=digest(premise.claim);
+     const group=byExactPremise.get(key)??{known:[],after:[]};
+     (late?group.after:group.known).push(index);
+     byExactPremise.set(key,group);
+    }
    }
   }
+ }
+ const divergent=[];
+ const addDivergence=(rows,visible)=>{
+  const affirmed=rows.filter(x=>x.exact_premise_disposition==='CONFIRMED');
+  const denied=rows.filter(x=>x.exact_premise_disposition==='DISPROVEN');
+  if(!affirmed.some(x=>denied.some(y=>x.verdict_ref!==y.verdict_ref)))return false;
+  const summarize=list=>Array.from(new Map(list.map(x=>[x.verdict_ref,{
+   evidence_id:x.evidence_id,verdict_ref:x.verdict_ref,knowledge_time:x.knowledge_time
+  }])).values());
+  divergent.push({
+   temporal_standing:visible,standing:'OPPOSING_EXACT_STATEMENT_CHECKS_UNRESOLVED',
+   affirmed:summarize(affirmed),denied:summarize(denied),
+   same_conditions_established:false,independence_established:false
+  });
+  return true;
+ };
+ for(const {known,after} of byExactPremise.values()){
+  if(!addDivergence(known,'KNOWN_BY_ANCHOR')&&after.length)
+   addDivergence([...known,...after],'BECAME_VISIBLE_AFTER_ANCHOR');
  }
  return {
   anchor_id:anchor.id,anchor_known_at:anchor.known_at,
@@ -561,7 +588,8 @@ export function projectStandaloneInquiryHorizons(rows) {
    source_window_is_bounded:true},
   future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},
   ...((causalInTime.length||causalAfterAnchor.length)?{checked_causal_premises:{
-   known_by_anchor:causalInTime,known_after_anchor:causalAfterAnchor,transferable_lesson_established:false}}:{}),
+   known_by_anchor:causalInTime,known_after_anchor:causalAfterAnchor,transferable_lesson_established:false,
+   ...(divergent.length?{opposing_checks:divergent}:{})}}:{}),
   missing_evidence_is_not_non_occurrence:true,
   causation_established_by_this_index:false,execution_authorized:false
  };

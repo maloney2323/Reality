@@ -488,6 +488,39 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
 });
 
 
+test('the inquiry retains opposing exact premise checks without backdating or inferring causes',async()=>{
+ const {projectStandaloneInquiryHorizons}=await import('../src/reality-universe-cognition-v0.1.js');
+ const anchor='2026-03-02T00:00:00.000Z';
+ const originalAt='2026-03-01T20:00:00.000Z';
+ const prior='2026-03-01T22:00:00.000Z';
+ const after='2026-03-02T00:05:00.000Z';
+ const base={scope:'EXACT_CHECKED_PREMISE_ONLY',claim:'The estimate used a shared baseline.',
+  evidence_origin_relationship:'ORIGIN_RELATION_UNKNOWN',origin_independence_established:false};
+ const pair=(same,late,distinct)=>[
+  {...base,verdict_ref:sha('1'),known_at:Date.parse(prior),claim_disposition:'CONFIRMED'},
+  {...base,claim:same?base.claim:'The estimate was sent before the cutoff.',
+   verdict_ref:sha(distinct?'2':'1'),known_at:Date.parse(late?after:prior),claim_disposition:'DISPROVEN'}
+ ];
+ const window=premises=>projectStandaloneInquiryHorizons([
+  {id:'evidence_1',observation:JSON.stringify({known_at:anchor})},
+  {id:'evidence_2',observation:JSON.stringify({kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
+   known_at:originalAt,verified_at:originalAt,checked_causal_premises:premises})}
+ ]).checked_causal_premises;
+ assert.equal(window(pair(false,false,true)).opposing_checks,undefined);
+ assert.equal(window(pair(true,false,false)).opposing_checks,undefined);
+ for(const late of [false,true]){
+  const x=window(pair(true,late,true));
+  assert.deepEqual(x.opposing_checks,[{
+   temporal_standing:late?'BECAME_VISIBLE_AFTER_ANCHOR':'KNOWN_BY_ANCHOR',
+   standing:'OPPOSING_EXACT_STATEMENT_CHECKS_UNRESOLVED',
+   affirmed:[{evidence_id:'evidence_2',verdict_ref:sha('1'),knowledge_time:prior}],
+   denied:[{evidence_id:'evidence_2',verdict_ref:sha('2'),knowledge_time:late?after:prior}],
+   same_conditions_established:false,independence_established:false
+  }]);
+  assert.equal(x.transferable_lesson_established,false);
+ }
+});
+
 test('a verified correction wakes a new advisory, never replays the old decision or renews spend',async()=>{
  const wake={...delivery,kind:'VERIFIED_VERDICT_CORRECTION',event_id:uuid(19),evidence_receipt_sha256:sha('a')};
  const base={...common,...wake};
