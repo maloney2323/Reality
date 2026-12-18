@@ -1,8 +1,11 @@
+import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
+import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {dispatchGovernedStandingCapabilityInquiry,queueGovernedStandingScheduleCommit} from './reality-governed-auto-trigger-v1.0.js';
 import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindCalendarEvidenceQueue,bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
-import {bindExternalUniverseEvidenceQueue} from './reality-external-universe-inquiry-queue-v1.js';
+import {bindExternalUniverseEvidenceQueue,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence} from './reality-model-gateway-v0.1.js';
 
 const isolate='txqgqqievsttobujcsli';
@@ -22,15 +25,29 @@ export async function configureIsolatedExternalUniverse({
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||!env.REALITY_STANDALONE_OPENAI_API_KEY))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
- if(!calendarIngress&&env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null){
-  // Hosts are configured out of band. A delivery cannot pick the release
-  // path, switch providers, or fall back to a Calendar grant.
-  let configured;
-  try{configured=JSON.parse(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION)}catch{throw unavailable()}
-  const bindings=Array.isArray(configured)?configured:[configured];
+ if(!calendarIngress&&(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
+     env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
+  // The same exact queue consumes both types. Host configuration, never a
+  // notice, supplies the source type; Calendar cannot enter through here.
+  const bindings=[];
+  for(const [raw,business] of [[env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION,false],
+                              [env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION,true]]){
+   if(raw==null)continue;
+   let configured;
+   try{configured=JSON.parse(raw)}catch{throw unavailable()}
+   const entries=Array.isArray(configured)?configured:[configured];
+   if(!entries.length)throw unavailable();
+   for(const entry of entries){
+    if(!entry||(business?
+      typeof entry.source_system!=='string'||['reality-release','google-calendar'].includes(entry.source_system):
+      entry.source_system!=null&&entry.source_system!=='reality-release'))throw unavailable();
+    bindings.push(entry);
+   }
+  }
   if(bindings.length===0||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const byEvent=new Map();
+  const standingByOwner=new Map();
   // A later observation can reuse verified experience without rotating the
   // first observation out of the host. No notice can add or widen a binding.
   for(const exact of bindings){
@@ -41,13 +58,54 @@ export async function configureIsolatedExternalUniverse({
    const bound=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
    if(!bound)throw unavailable();
    byEvent.set(key,bound);
+   if(typeof exact.source_system==='string'&&exact.source_system!=='reality-release'&&exact.standing_capability_inquiry===true)
+    if(!standingByOwner.has(exact.owner)||standingByOwner.get(exact.owner).expires<Date.parse(exact.expires_at))
+     standingByOwner.set(exact.owner,{db,expires:Date.parse(exact.expires_at)});
   }
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
    const bound=byEvent.get(payload.owner_id+':'+payload.event_id);
    return bound?bound(phase,payload):null;
   };
-  return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,
+  const queue=await createQueue();
+  const lookupStandingDb=owner=>{
+   const binding=standingByOwner.get(owner);
+   return binding&&binding.expires>now()?binding.db:undefined;
+  };
+  const invokeIntent=async (phase,fields)=>{
+   const db=lookupStandingDb(fields.owner_id);
+   if(!db)return {status:'EXACT_STANDING_SCHEDULE_INTENT_HELD',original_job_created:false,
+    verified_current_gap:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+   return shiftRpc(db,'reality_exact_standing_schedule_intent_v1',{p_operation:phase,p_request:fields},{fetchImpl});
+  };
+  const standingInquiry=standingByOwner.size?{
+   admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
+   invokeIntent,
+   publishInquiry:schedule=>publishStandingInquiry(schedule),
+   async invokeLedger(phase,fields){
+    const db=lookupStandingDb(fields.owner_id);
+    if(!db)return {...fields,status:'EXACT_STANDING_INQUIRY_HELD',original_job_created:false,
+     verified_current_gap:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+    return shiftRpc(db,'reality_exact_standing_capability_inquiry_v1',{p_operation:phase,p_payload:fields},{fetchImpl});
+   },
+   run({scope,broker}){
+    return advanceExactStandingCapabilityInquiry({scope,broker,db:lookupStandingDb(scope.owner_id),env,fetchImpl});
+   }
+  }:undefined;
+  const publishStandingInquiry=async schedule=>{
+   const db=lookupStandingDb(schedule?.owner_id);
+   if(!db)return {status:'STANDING_INQUIRY_NOT_ADMITTED',execution_authorized:false};
+   return dispatchGovernedStandingCapabilityInquiry({schedule,
+    readExactSchedule:locator=>shiftRpc(db,'reality_prepare_exact_standing_capability_inquiry_v1',{
+     p_owner_id:locator.owner_id,p_claim_id:locator.claim_id,p_evidence_fingerprint:locator.evidence_fingerprint
+    },{fetchImpl}),
+    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+   });
+  };
+  const queueStandingSchedule=proposal=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+   publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+  });
+  return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
    review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};
  }

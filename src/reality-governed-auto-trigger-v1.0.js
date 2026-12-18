@@ -1056,3 +1056,131 @@ export async function returnVerifiedReleaseExperience({result,owner,target,recei
  return Object.freeze({...result,ppf_experience:'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED',
   ppf_disposition:exact.disposition,execution_authorized:false});
 }
+
+// An authenticated transport can wake only the exact standing schedule the
+// private Ledger has already pinned. A notice carries no execution authority.
+export const STANDING_INQUIRY_WAKE_KIND='EXACT_STANDING_CAPABILITY_INQUIRY';
+const standingIds=['owner_id','event_id','claim_id'];
+const standingHashes=['schedule_binding_sha256','authority_receipt_sha256'];
+const standingKeys=[...standingIds,...standingHashes,'evidence_fingerprint'];
+const standingHash=/^sha256:[a-f0-9]{64}$/;
+const standingEvidence=/^[a-f0-9]{64}$/;
+const standingUUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const standingNoAuthority=r=>r?.original_job_created===false&&r?.verified_current_gap===false&&
+ r?.execution_authorized===false&&r?.installation_authorized===false&&r?.production_changed===false;
+function standingIdentity(value){
+ if(!value||!standingIds.every(k=>standingUUID.test(value[k]??''))||
+   !standingHashes.every(k=>standingHash.test(value[k]??''))||
+   !standingEvidence.test(value.evidence_fingerprint??''))return null;
+ return Object.freeze(Object.fromEntries(standingKeys.map(k=>[k,value[k]])));
+}
+
+export async function dispatchGovernedStandingCapabilityInquiry({schedule,readExactSchedule,publish}={}){
+ if(!standingUUID.test(schedule?.owner_id??'')||!standingUUID.test(schedule?.claim_id??'')||
+   !standingEvidence.test(schedule?.evidence_fingerprint??'')||
+   typeof readExactSchedule!=='function'||typeof publish!=='function')
+  throw Error('STANDING_INQUIRY_PUBLISH_SCOPE_REQUIRED');
+ const locator=Object.freeze({owner_id:schedule.owner_id,claim_id:schedule.claim_id,
+  evidence_fingerprint:schedule.evidence_fingerprint});
+ const current=await readExactSchedule(locator);
+ const identity=standingIdentity(current);
+ if(!identity||current.status!=='EXACT_STANDING_INQUIRY_DELIVERY_READY'||
+   !standingNoAuthority(current)||!Object.entries(locator).every(([k,v])=>identity[k]===v)||
+   (schedule.expected_event_id!=null&&identity.event_id!==schedule.expected_event_id))
+   return {status:'STANDING_INQUIRY_NOT_ADMITTED',execution_authorized:false};
+ const sent=await publish({...identity,kind:STANDING_INQUIRY_WAKE_KIND},{
+  idempotencyKey:'standing-inquiry:'+identity.event_id,retentionSeconds:86400
+ });
+ if(typeof sent?.messageId!=='string'||!sent.messageId)
+  throw Error('STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ return {status:'STANDING_INQUIRY_DELIVERY_ACCEPTED',event_id:identity.event_id,execution_authorized:false};
+}
+
+export async function routeGovernedStandingCapabilityInquiry({delivery,invokeLedger,run,workerLeaseId}={}){
+ const identity=standingIdentity(delivery);
+ if(!identity||delivery.kind!==STANDING_INQUIRY_WAKE_KIND||
+   Object.keys(delivery).length!==standingKeys.length+1||
+   !standingUUID.test(workerLeaseId??'')||typeof invokeLedger!=='function'||typeof run!=='function')
+  return {status:'STANDING_INQUIRY_DELIVERY_REJECTED',execution_authorized:false};
+ const scope=Object.freeze({...identity,worker_lease_id:workerLeaseId});
+ let held=false;
+ const broker=async(operation,fields)=>{
+  if(!['readback','claim','authorize','record'].includes(operation)||
+   !Object.entries(scope).every(([k,v])=>fields?.[k]===v))
+   throw Error('STANDING_INQUIRY_BROKER_SCOPE_MISMATCH');
+  const value=await invokeLedger(operation,fields);
+  if(value?.status==='EXACT_STANDING_INQUIRY_BUSY')throw Error(value.status);
+  if(value?.status==='EXACT_STANDING_INQUIRY_HELD'&&standingNoAuthority(value)&&
+    Object.entries(scope).every(([k,v])=>value[k]===v))held=true;
+  return value;
+ };
+ let result;
+ try{result=await run({scope,broker});}
+ catch(err){
+  if(held)return {status:'EXACT_STANDING_INQUIRY_HELD',execution_authorized:false};
+  throw err;
+ }
+ if(result?.status==='OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED'&&
+    standingHash.test(result.inquiry_receipt_sha256??'')&&standingNoAuthority(result))
+  return {status:result.status,execution_authorized:false};
+ if(result?.status==='EXACT_STANDING_INQUIRY_HELD'&&standingNoAuthority(result)&&held)
+  return {status:result.status,execution_authorized:false};
+ // An uncertain reply is not durable completion or a definitive denial.
+ // The authenticated queue may redeliver; the Ledger fences replay.
+ throw Error('STANDING_INQUIRY_RESULT_UNCONFIRMED');
+}
+
+export const STANDING_SCHEDULE_COMMIT_KIND='COMMIT_EXACT_STANDING_CAPABILITY_SCHEDULE';
+const standingCommitKeys=['owner_id','claim_id','evidence_fingerprint','intent_id'];
+function standingCommitIdentity(value){
+ if(!value||!['owner_id','claim_id','intent_id'].every(k=>standingUUID.test(value[k]??''))||
+   !standingEvidence.test(value.evidence_fingerprint??''))return null;
+ return Object.freeze(Object.fromEntries(standingCommitKeys.map(k=>[k,value[k]])));
+}
+
+export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish}={}){
+ if(!proposal||typeof invokeIntent!=='function'||typeof publish!=='function')
+  throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
+ const locator=Object.freeze({owner_id:proposal.p_owner_id,claim_id:proposal.p_claim_id,
+  evidence_fingerprint:proposal.p_evidence_fingerprint});
+ const staged=await invokeIntent('stage',{...locator,proposal});
+ const identity=standingCommitIdentity(staged);
+ if(!identity||staged.status!=='EXACT_STANDING_SCHEDULE_INTENT_STAGED'||!standingNoAuthority(staged)||
+   !Object.entries(locator).every(([k,v])=>identity[k]===v))
+   return {status:'STANDING_SCHEDULE_INTENT_NOT_ADMITTED',execution_authorized:false};
+ const queued=await publish({...identity,kind:STANDING_SCHEDULE_COMMIT_KIND},{
+  // Distinct from the downstream inquiry notice. Both identities are exact,
+  // stable across retries, and scoped to the same committed original.
+  idempotencyKey:'standing-schedule:'+identity.intent_id,retentionSeconds:86400
+ });
+ if(typeof queued?.messageId!=='string'||!queued.messageId)
+  throw Error('STANDING_SCHEDULE_INTENT_PUBLICATION_UNCONFIRMED');
+ return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id:identity.intent_id,execution_authorized:false};
+}
+
+export async function routeGovernedStandingScheduleCommit({delivery,invokeIntent,publishInquiry}={}){
+ const scope=standingCommitIdentity(delivery);
+ if(!scope||delivery.kind!==STANDING_SCHEDULE_COMMIT_KIND||
+   Object.keys(delivery).length!==standingCommitKeys.length+1||
+   typeof invokeIntent!=='function'||typeof publishInquiry!=='function')
+   return {status:'STANDING_SCHEDULE_COMMIT_REJECTED',execution_authorized:false};
+ const result=await invokeIntent('commit',scope);
+ if(!standingNoAuthority(result))throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_INTENT_HELD')
+  return {status:result.status,execution_authorized:false};
+ if(!Object.entries(scope).every(([k,v])=>result[k]===v)||!standingUUID.test(result.event_id??''))
+  throw Error('STANDING_SCHEDULE_ORIGINAL_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_ALREADY_DELIVERED')
+  return {status:result.status,execution_authorized:false};
+ if(result.status!=='EXACT_STANDING_SCHEDULE_COMMITTED')
+  throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ // ACK the authenticated parent message only after the child queue accepts
+ // the exact pinned event. A crash here causes the parent to be redelivered;
+ // commit is read back for that exact intent, never a second schedule.
+ const sent=await publishInquiry({owner_id:scope.owner_id,claim_id:scope.claim_id,
+  evidence_fingerprint:scope.evidence_fingerprint,expected_event_id:result.event_id});
+ if(sent?.status!=='STANDING_INQUIRY_DELIVERY_ACCEPTED'||sent.event_id!==result.event_id||
+   sent.execution_authorized!==false)
+   throw Error('STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ return {status:sent.status,execution_authorized:false};
+}

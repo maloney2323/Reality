@@ -54,7 +54,7 @@ export function validateCapabilityRoleProposal({response,claim,roles}={}){
 }
 export async function scheduleOneStandingCapability({
  db,env=process.env,call=shiftRpc,fetchImpl=fetch,invokeModel=null,
- rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,
+ rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,publishStandingInquiry,queueStandingSchedule,
  claimRpc='reality_claim_next_standing_capability_schedule_v1',
  recordRpc='reality_record_owner_capability_role_schedule_v1',
  blockRpc='reality_block_owner_capability_role_schedule_v1',
@@ -93,7 +93,7 @@ export async function scheduleOneStandingCapability({
    claimed.source_observation?.executable_job!==false||
    claimed.source_observation?.installation_authorized!==false)
   fail('TRUSTED_OWNER_FEED_CLAIM_REQUIRED');
- let stage='MODEL_ROLE_TRIAGE_UNVERIFIED';
+ let stage='MODEL_ROLE_TRIAGE_UNVERIFIED',scheduleCommitAttempted=false,exactPublicationSelected=false;
  try{
   const grant=await call(db,'reality_read_owner_routine_delegation_v1',{
    p_owner_id:claimed.owner_id
@@ -188,7 +188,7 @@ export async function scheduleOneStandingCapability({
   }
   const result=validateCapabilityRoleProposal({response,claim:claimed,roles});
   stage='INDEPENDENT_DATABASE_AND_OWNER_READBACK_UNVERIFIED';
-  const receipt=await call(db,recordRpc,{
+  const proposal=Object.freeze({
    p_owner_id:claimed.owner_id,p_claim_id:claimed.claim_id,
    p_evidence_fingerprint:claimed.evidence_fingerprint,
    p_function_id:result.employee_function_id,p_employee:result.employee,
@@ -200,7 +200,31 @@ export async function scheduleOneStandingCapability({
    p_estimate_low:result.estimate_minutes_low,
    p_estimate_high:result.estimate_minutes_high,
    p_model_response_id:result.model_response_id
-  },{fetchImpl});
+  });
+  if(recordRpc==='reality_record_owner_capability_role_schedule_v1'){
+   let enqueue=queueStandingSchedule;
+   const configured=typeof env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION==='string'?
+    JSON.parse(env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION):[];
+   const bindings=Array.isArray(configured)?configured:[configured];
+   if(typeof enqueue==='function'||bindings.some(x=>x?.owner===claimed.owner_id&&x.standing_capability_inquiry===true)){
+    exactPublicationSelected=true;
+    if(!enqueue){
+     const {configureIsolatedExternalUniverse}=await import('./reality-isolated-external-universe-host-v1.js');
+     const host=await configureIsolatedExternalUniverse({env,fetchImpl});
+     enqueue=host.queueStandingSchedule;
+    }
+    if(typeof enqueue!=='function')fail('EXACT_STANDING_SCHEDULE_QUEUE_UNAVAILABLE');
+    const ticket=await enqueue(proposal);
+    if(ticket?.status!=='STANDING_SCHEDULE_COMMIT_ACCEPTED'||!UUID.test(ticket.intent_id??'')||
+       ticket.execution_authorized!==false)fail('EXACT_STANDING_SCHEDULE_QUEUE_UNCONFIRMED');
+    return denied('STANDING_SCHEDULE_COMMIT_ACCEPTED',{
+     owner_id:claimed.owner_id,claim_id:claimed.claim_id,schedule_intent_id:ticket.intent_id,
+     model_calls_completed:1,existing_governed_worker_required:true
+    });
+   }
+  }
+  scheduleCommitAttempted=true;
+  const receipt=await call(db,recordRpc,proposal,{fetchImpl});
   if(receipt?.status!=='EMPLOYEE_CAPABILITY_INVESTIGATION_SCHEDULED'||
    receipt.owner_id!==claimed.owner_id||
    receipt.claim_id!==claimed.claim_id||
@@ -218,7 +242,10 @@ export async function scheduleOneStandingCapability({
    receipt.installation_authorized!==false||
    receipt.production_changed!==false)
    fail('SCHEDULE_INDEPENDENT_RECEIPT_UNVERIFIED');
+  const delivery=recordRpc==='reality_record_owner_capability_role_schedule_v1'?
+   await publishExactSavedStandingInquiry(publishStandingInquiry,claimed):null;
   return denied('EMPLOYEE_CAPABILITY_INVESTIGATION_SCHEDULED',{
+   ...(delivery?{standing_inquiry_delivery:delivery}:{}),
    owner_id:claimed.owner_id,capability_key:claimed.capability_key,
    employee:result.employee,reviewer:result.reviewer,
    planned_inquiry_at:receipt.planned_inquiry_at,
@@ -228,6 +255,21 @@ export async function scheduleOneStandingCapability({
    existing_governed_worker_required:true
   });
  }catch{
+  if(exactPublicationSelected)return denied('STANDING_SCHEDULE_COMMIT_UNCONFIRMED',{
+   owner_id:claimed.owner_id,claim_id:claimed.claim_id,model_calls_completed:1,
+   existing_governed_worker_required:true
+  });
+  if(scheduleCommitAttempted&&recordRpc==='reality_record_owner_capability_role_schedule_v1'&&
+     typeof publishStandingInquiry==='function'){
+   // The write reply may have been lost. Only the existing Ledger can read
+   // back a pinned, committed original; never replay triage or block it here.
+   const delivery=await publishExactSavedStandingInquiry(publishStandingInquiry,claimed);
+   return denied(delivery==='STANDING_INQUIRY_DELIVERY_ACCEPTED'?
+    'EMPLOYEE_CAPABILITY_INVESTIGATION_DELIVERY_RECOVERED':'STANDING_INQUIRY_PUBLICATION_UNCONFIRMED',{
+     owner_id:claimed.owner_id,claim_id:claimed.claim_id,standing_inquiry_delivery:delivery,
+     model_calls_completed:1,existing_governed_worker_required:true
+   });
+  }
   try{await call(db,blockRpc,{
    p_owner_id:claimed.owner_id,p_claim_id:claimed.claim_id
   },{fetchImpl})}catch{}
@@ -236,6 +278,19 @@ export async function scheduleOneStandingCapability({
    model_calls_completed:0
   });
  }
+}
+
+async function publishExactSavedStandingInquiry(publish,claimed){
+ if(typeof publish!=='function')return null;
+ try{
+  const result=await publish(Object.freeze({owner_id:claimed.owner_id,claim_id:claimed.claim_id,
+   evidence_fingerprint:claimed.evidence_fingerprint}));
+  if(result?.status==='STANDING_INQUIRY_DELIVERY_ACCEPTED'&&UUID.test(result.event_id??'')&&
+     result.execution_authorized===false)return result.status;
+ }catch{}
+ // Saved work remains open. Queue-acceptance uncertainty must not be reported
+ // as an investigation receipt or cause another triage under a different ID.
+ return 'STANDING_INQUIRY_PUBLICATION_UNCONFIRMED';
 }
 
 /** Reuse the SAME dynamic model, existing employee roster, and standing grant

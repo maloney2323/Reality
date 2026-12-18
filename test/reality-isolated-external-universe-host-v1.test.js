@@ -188,3 +188,56 @@ test('two exact release observations can arrive on one isolate without widening 
  for(const bad of [[],[first,{...first,receipt:second.receipt}],[first,{...second,expires_at:'unknown'}],
   Array.from({length:17},()=>second)])await assert.rejects(bind(bad),/NOT_CONFIGURED/);
 });
+
+test('existing isolate host publishes and reads back only an opted-in exact standing original',async()=>{
+ const claim_id='10000000-0000-4000-8000-000000000004';
+ const sha=(n)=>'sha256:'+n.repeat(64);
+ const scope={owner_id:owner,event_id,claim_id,schedule_binding_sha256:sha('a'),
+  authority_receipt_sha256:sha('b'),evidence_fingerprint:'c'.repeat(64)};
+ const safe={verified_current_gap:false,original_job_created:false,execution_authorized:false,
+  installation_authorized:false,production_changed:false};
+ const config={owner,event:event_id,attestation,source_system:'business-fixture',
+  source_ref:'provider:business-fixture:independent-observation',receipt:sha('d'),scope_revision:sha('e'),
+  standing_capability_inquiry:true,expires_at:'2026-12-18T20:00:00Z'};
+ let now=Date.parse('2026-12-18T19:00:00Z'),notice;
+ const rpc=[];
+ const host=await configureIsolatedExternalUniverse({
+  env:{...env,REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION:JSON.stringify(config)},now:()=>now,
+  makeQueue:()=>({handleNodeCallback:fn=>fn,async send(topic,payload,options){
+   assert.equal(topic,'reality-universe-external-evidence-v1');
+   assert.equal(options.idempotencyKey,'standing-inquiry:'+event_id);
+   notice=payload;
+   return {messageId:'fixture'};
+  }}),
+  readDatabase:session=>{
+   assert.equal(session.user_id,owner);
+   return {strictSecrets:true,project,url,secretKey:'fixture-db-key'};
+  },
+  async fetchImpl(target,options){
+   assert.equal(options.headers.authorization,'Bearer fixture-db-key');
+   const p=JSON.parse(options.body);
+   rpc.push(target);
+   if(target.endsWith('/reality_prepare_exact_standing_capability_inquiry_v1')){
+    assert.deepEqual(p,{p_owner_id:owner,p_claim_id:claim_id,p_evidence_fingerprint:scope.evidence_fingerprint});
+    return {status:200,ok:true,json:async()=>({...scope,...safe,status:'EXACT_STANDING_INQUIRY_DELIVERY_READY'})};
+   }
+   assert.equal(target,url+'/rest/v1/rpc/reality_exact_standing_capability_inquiry_v1');
+   assert.equal(p.p_operation,'readback');
+   const {worker_lease_id,...binding}=p.p_payload;
+   assert.match(worker_lease_id,/^[0-9a-f-]{36}$/);
+   assert.deepEqual(binding,scope);
+   return {status:200,ok:true,json:async()=>({...p.p_payload,...safe,
+    status:'OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED',independent_current_gap_verified:false,inquiry_receipt_sha256:sha('f')})};
+  }
+ });
+ const locator={owner_id:owner,claim_id,evidence_fingerprint:scope.evidence_fingerprint};
+ assert.equal((await host.publishStandingInquiry({...locator,owner_id:channel})).status,'STANDING_INQUIRY_NOT_ADMITTED');
+ assert.equal(rpc.length,0);
+ assert.equal((await host.publishStandingInquiry(locator)).status,'STANDING_INQUIRY_DELIVERY_ACCEPTED');
+ assert.equal((await host.callback(notice,{topicName:'reality-universe-external-evidence-v1'})).status,'OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED');
+ assert.equal(rpc.length,2);
+ now=Date.parse(config.expires_at);
+ assert.equal((await host.publishStandingInquiry(locator)).status,'STANDING_INQUIRY_NOT_ADMITTED');
+ assert.equal((await host.callback(notice,{topicName:'reality-universe-external-evidence-v1'})).status,'STANDING_INQUIRY_DELIVERY_REJECTED');
+ assert.equal(rpc.length,2);
+});
