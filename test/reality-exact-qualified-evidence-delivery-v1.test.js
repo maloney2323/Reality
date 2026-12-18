@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
+import {validExactScheduledEvidenceReleaseScope} from '../src/reality-signed-worker-capability-delivery-v1.js';
 import {advanceExactQualifiedEmployeeEvidenceJob as advance}
  from '../src/reality-automatic-qualified-evidence-worker-v1.js';
 
@@ -149,4 +151,31 @@ test('the existing Auto Trigger canonical verifier accepts only an exact RESUME 
  assert.equal(verifyCanonicalGovernedWakeDelivery({...event,kind:'START',event_id:event.shift_id},env),false);
  assert.equal(verifyCanonicalGovernedWakeDelivery({...event,kind:'DIAGNOSTIC'},env),false);
  assert.equal(verifyCanonicalGovernedWakeDelivery({...event,shift_id:id(99)},env),false);
+});
+
+test('scheduled release qualification permits only an exact read-only preflight RPC',async()=>{
+ const scope={capability_key:'EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY',shift_id:id(2),
+  scheduled_evidence_job_id:id(3),scheduled_evidence_event_id:id(4),scheduled_evidence_inquiry_claim_id:id(8),
+  scheduled_evidence_work_key:'schedule:'+('d'.repeat(64)),scheduled_evidence_qualification_receipt_sha256:hash('a'),
+  scheduled_evidence_source_epoch_sha256:hash('c'),scheduled_evidence_read_only:true,
+  independent_scheduled_evidence_delivery_ci_verified:true,scheduled_evidence_delivery_ci_run_id:18,gateway_ci_run_id:19,
+  child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false};
+ assert.equal(validExactScheduledEvidenceReleaseScope(scope),true);
+ for(const change of [{scheduled_evidence_job_id:null},{scheduled_evidence_event_id:id(2)},
+  {scheduled_evidence_source_epoch_sha256:hash('x')},{scheduled_evidence_delivery_ci_run_id:19},
+  {additional_source_authority:'ANY'},{child_execution_enabled:true}])
+  assert.equal(validExactScheduledEvidenceReleaseScope({...scope,...change}),false);
+ const db={url:'https://fixture.supabase.co',secretKey:'fixture',strictSecrets:true,project:'isolate'};
+ const rpc='reality_check_exact_scheduled_evidence_release_scope_v1';
+ const args={p_owner:id(1),p_shift:id(2),p_alias:'isolated.example',p_scope:scope};
+ let calls=0;
+ const fetchImpl=async(url,request)=>{
+  calls++;
+  assert.equal(url,db.url+'/rest/v1/rpc/'+rpc);
+  assert.deepEqual(JSON.parse(request.body),args);
+  return {ok:true,json:async()=>({status:'EXACT_SCHEDULED_EVIDENCE_RELEASE_SCOPE_CURRENT_READ_ONLY',execution_authorized:false})};
+ };
+ assert.equal((await shiftRpc(db,rpc,args,{fetchImpl})).execution_authorized,false);
+ await assert.rejects(shiftRpc(db,'reality_activate_arbitrary_scheduled_evidence_v1',args,{fetchImpl}),/SHIFT_RPC_NOT_ALLOWLISTED/);
+ assert.equal(calls,1);
 });
