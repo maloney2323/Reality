@@ -276,7 +276,8 @@ jobs:
         if: github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108'
         run: |
           node --check api/reality/personal-chat.js
-          node --test test/reality-isolated-ppf-release-handoff-v1.test.js
+          node --check api/reality/universe-independent-outcome-queue.js
+          node --test test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
       - name: Verify exact PPF release handoff without standing authority
         if: github.ref == 'refs/heads/reality/isolated-openai-governance-gateway-20261108'
         env:

@@ -1,4 +1,4 @@
-import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
+import {bindGitHubActionsTestOutcome,preflightPublicPpfGitHubJob,PUBLIC_PPF_RELEASE_JOB_REF} from './reality-github-actions-test-outcome-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindLedgerIndependentExternalOutcomeReadback} from './reality-independent-external-outcome-readback-v1.js';
@@ -34,6 +34,17 @@ const json=async(r,limit)=>{
 // The outcome source is preconfigured on the independently controlled
 // verifier deployment. The exact HTTPS read endpoint and scoped credential
 // never come from a notice, the model, Calendar or an observation.
+let publicProbe;
+export async function checkIsolatedPublicPpfGitHubTransport({env=process.env,fetchImpl=fetch,now=Date.now}={}){
+ if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
+  env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
+  env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)return null;
+ if(!publicProbe||publicProbe.until<=now()){
+  publicProbe={until:now()+60000,
+   result:preflightPublicPpfGitHubJob({fetchImpl,now,json}).catch(()=>null)};
+ }
+ return publicProbe.result;
+}
 export async function configureIsolatedIndependentOutcomeVerifier({
  env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,readDatabase=resolvePrivateConversationDatabase
 }={}){
@@ -71,6 +82,8 @@ export async function configureIsolatedIndependentOutcomeVerifier({
 const targetKey=(owner,target)=>owner+':'+target;
 function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
  const github=cfg?.source_system==='github-actions';
+ const publicPpf=cfg?.public_ppf_release_job===true;
+ if(publicPpf&&(!github||cfg.source_ref!==PUBLIC_PPF_RELEASE_JOB_REF||cfg.access_token!=null))throw unavailable();
  let url;
  if(github&&cfg.proof_url!=null)throw unavailable();
  if(!github){try{url=new URL(cfg?.proof_url);}catch{throw unavailable();}}
@@ -81,7 +94,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
     typeof source_ref!=='string'||source_ref.length>1024||/[\x00-\x1f\x7f]/.test(source_ref)||
     !source_ref.startsWith('provider:'+source_system+':')||source_ref.length<=10+source_system.length||
     (!github&&(url.protocol!=='https:'||url.username||url.password||url.hash))||
-    typeof access_token!=='string'||!(/^[\x21-\x7e]{1,4096}$/).test(access_token)||
+    (!publicPpf&&(typeof access_token!=='string'||!(/^[\x21-\x7e]{1,4096}$/).test(access_token)))||
     !Number.isFinite(until))throw unavailable();
  const db=readDatabase({user_id:owner,config:auth},env);
  if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey||
@@ -110,7 +123,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return {rows:[{value:await json(r,16384)}]};
  }};
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
-  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,fetchImpl,now,json}):null;
+  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json}):null;
  if(github&&!githubReader)throw unavailable();
  const readers=new Map([[source_system,async scope=>{
   if(scope.owner_id!==owner||scope.target_observation_id!==target||scope.target_receipt_sha256!==receipt||
