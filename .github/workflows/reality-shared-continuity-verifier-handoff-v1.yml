@@ -83,6 +83,10 @@ on:
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
       - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
       - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
+      - 'test/reality-isolated-external-outcome-verifier-host-v1.test.js'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'sql/reality-exact-weekly-investigation-receipt-v1.sql'
       - 'sql/reality-signed-weekly-investigation-v1.sql'
       - 'src/reality-signed-weekly-investigation-v1.js'
@@ -256,6 +260,10 @@ on:
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
       - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
       - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-isolated-external-outcome-verifier-host-v1.js'
+      - 'test/reality-isolated-external-outcome-verifier-host-v1.test.js'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'sql/reality-exact-weekly-investigation-receipt-v1.sql'
       - 'sql/reality-signed-weekly-investigation-v1.sql'
       - 'src/reality-signed-weekly-investigation-v1.js'
@@ -793,6 +801,40 @@ jobs:
           path: /tmp/reality-saved-builder-triage-acceptance/proof.json
           if-no-files-found: error
           retention-days: 7
+
+  prove-scoped-forecast-investigation-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: forecast-fixture-only
+          POSTGRES_DB: reality_forecast_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check exact forecast investigation delivery and receipt recovery without a provider
+        run: node --test test/reality-isolated-external-outcome-verifier-host-v1.test.js
+      - name: Exercise the existing bitemporal source and forecast fixture
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: forecast-fixture-only
+          PGDATABASE: reality_forecast_fixture
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-owner-time-observations-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
 
   verify-isolated-prepared-ci-red:
     needs: prove-recovery-ledger-postgres
