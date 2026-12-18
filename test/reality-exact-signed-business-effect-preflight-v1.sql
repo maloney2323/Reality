@@ -111,8 +111,8 @@ END $fixture$;
 RESET ROLE;
 CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
 RETURNS jsonb LANGUAGE sql AS $guard$
- SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',effect_fixture_id(1),
-  'shift_id',$1,'continuity_head_sha256','sha256:'||repeat('e',64),'continuity_root_id',effect_fixture_id(9),'revision',1)
+ SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',public.effect_fixture_id(1),
+  'shift_id',$1,'continuity_head_sha256','sha256:'||repeat('e',64),'continuity_root_id',public.effect_fixture_id(9),'revision',1)
 $guard$;
 \i sql/reality-exact-business-effect-wake-stage-v1.sql
 -- Clear the prior consumer's synthetic queued row; test the real staging path
