@@ -118,7 +118,7 @@ CREATE OR REPLACE FUNCTION reality_internal.record_independent_external_outcome_
 DECLARE
  a reality_internal.external_business_observation_outbox_v1%rowtype;
  w record;
- o jsonb; v jsonb; saved jsonb; checked timestamptz; claim_sha text;
+ o jsonb; v jsonb; saved jsonb; checked timestamptz; actual timestamptz; claim_sha text;
 BEGIN
  IF p_owner IS NULL OR p_event IS NULL OR jsonb_typeof(p_proof) IS DISTINCT FROM 'object'
   OR p_proof->>'schema' IS DISTINCT FROM 'reality-independent-outcome-source-readback-v1'
@@ -134,7 +134,14 @@ BEGIN
   OR coalesce(p_proof->>'source_receipt_sha256','') !~ '^sha256:[0-9a-f]{64}$'
   OR coalesce(p_proof->>'verified_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$'
  THEN RETURN NULL; END IF;
- BEGIN checked:=(p_proof->>'verified_at')::timestamptz;
+ BEGIN
+  checked:=(p_proof->>'verified_at')::timestamptz;
+  IF p_proof?'actual_event_at' THEN
+   IF p_proof->>'source_system' IS DISTINCT FROM 'github-actions'
+    OR coalesce(p_proof->>'actual_event_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$' THEN RETURN NULL; END IF;
+   actual:=(p_proof->>'actual_event_at')::timestamptz;
+   IF actual>checked THEN RETURN NULL; END IF;
+  END IF;
  EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
  SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1
  WHERE event_id=p_event AND owner_id=p_owner;
@@ -159,14 +166,16 @@ BEGIN
   'known_at',a.known_at,'effective_at',CASE WHEN a.effective_at<=a.known_at THEN a.effective_at END,
   'source_read_authorized',true);
  v:=jsonb_build_object('owner_id',p_owner,'source_ref',p_proof->>'source_ref','standing','CURRENT_VERIFIED',
-  'receipt_sha256','sha256:'||encode(sha256(convert_to(jsonb_build_array(p_event,a.evidence_receipt_sha256,
+  'receipt_sha256','sha256:'||encode(sha256(convert_to((jsonb_build_array(p_event,a.evidence_receipt_sha256,
     claim_sha,p_proof->>'source_system',p_proof->>'source_ref',p_proof->>'source_receipt_sha256',
-    p_proof->>'outcome_check',checked)::text,'UTF8')),'hex'),
+    p_proof->>'outcome_check',checked)||
+    CASE WHEN actual IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(actual) END)::text,'UTF8')),'hex'),
   'source_system',p_proof->>'source_system','source_receipt_sha256',p_proof->>'source_receipt_sha256',
   'target_observation_id',p_event,'target_receipt_sha256',a.evidence_receipt_sha256,
   'disposition',CASE WHEN p_proof->>'outcome_check'='MATCH' THEN 'CONFIRMED' ELSE 'DISPROVEN' END,
   'read_only',true,'target_claim_sha256',claim_sha,'verified_at',checked,
-  'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1');
+  'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1')||
+   CASE WHEN actual IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('actual_event_at',actual) END;
  INSERT INTO reality_internal.external_universe_verified_readback_v1(target_event_id,external_observation,verifier_readback)
  VALUES(p_event,o,v||jsonb_build_object('verification_id',pg_catalog.gen_random_uuid())) ON CONFLICT DO NOTHING;
  SELECT verifier_readback INTO saved FROM reality_internal.external_universe_verified_readback_v1
@@ -2204,3 +2213,135 @@ BEGIN
 END $release$;
 REVOKE ALL ON FUNCTION public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb) TO service_role;
+
+-- Append-only expectations and their exact independent outcome comparison.
+-- Only the existing private Ledger can use this seam; no public endpoint,
+-- no new source permission, and no model eligibility or execution decision.
+CREATE TABLE IF NOT EXISTS reality_internal.ppf_exact_forecast_v1(
+ forecast_id uuid PRIMARY KEY,
+ owner_id uuid NOT NULL,
+ target_event_id uuid NOT NULL REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ target_receipt_sha256 text NOT NULL,
+ target_claim_sha256 text NOT NULL,
+ source_grant_id uuid NOT NULL REFERENCES reality_internal.external_outcome_source_allowance_v1(source_grant_id),
+ scope_revision text NOT NULL,
+ grant_activated_at timestamptz NOT NULL,
+ previous_forecast_id uuid UNIQUE REFERENCES reality_internal.ppf_exact_forecast_v1(forecast_id),
+ issued_at timestamptz NOT NULL,
+ evidence_known_as_of timestamptz NOT NULL CHECK(evidence_known_as_of<=issued_at),
+ expected_from timestamptz NOT NULL CHECK(expected_from>issued_at),
+ expected_by timestamptz NOT NULL CHECK(expected_by>=expected_from),
+ success_probability numeric NOT NULL CHECK(success_probability BETWEEN 0 AND 1),
+ basis jsonb NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ppf_exact_forecast_initial_v1 ON reality_internal.ppf_exact_forecast_v1(source_grant_id)
+ WHERE previous_forecast_id IS NULL;
+ALTER TABLE reality_internal.ppf_exact_forecast_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.ppf_exact_forecast_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE TABLE IF NOT EXISTS reality_internal.ppf_exact_forecast_evaluation_v1(
+ forecast_id uuid PRIMARY KEY REFERENCES reality_internal.ppf_exact_forecast_v1(forecast_id),
+ outcome_receipt_sha256 text NOT NULL,
+ evaluation jsonb NOT NULL
+);
+ALTER TABLE reality_internal.ppf_exact_forecast_evaluation_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.ppf_exact_forecast_evaluation_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.record_ppf_exact_forecast_v1(
+ p_id uuid,p_previous uuid,p_owner uuid,p_event uuid,p_receipt text,
+ p_from timestamptz,p_by timestamptz,p_probability numeric,p_basis jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast$
+DECLARE a jsonb; w record; stamp timestamptz; saved reality_internal.ppf_exact_forecast_v1%rowtype; grant_id uuid;
+BEGIN
+ IF p_id IS NULL OR p_owner IS NULL OR p_event IS NULL OR p_id IS NOT DISTINCT FROM p_previous
+  OR p_from IS NULL OR p_by IS NULL OR NOT isfinite(p_from) OR NOT isfinite(p_by) OR p_by<p_from
+  OR p_probability IS NULL OR p_probability NOT BETWEEN 0 AND 1
+  OR jsonb_typeof(p_basis) IS DISTINCT FROM 'object' OR octet_length(p_basis::text)>4096
+  OR (p_basis-ARRAY['rationale','causal_assumptions','reconsider_when'])<>'{}'::jsonb
+  OR jsonb_typeof(p_basis->'rationale') IS DISTINCT FROM 'string'
+  OR jsonb_typeof(p_basis->'causal_assumptions') IS DISTINCT FROM 'array'
+  OR jsonb_typeof(p_basis->'reconsider_when') IS DISTINCT FROM 'array'
+ THEN RETURN NULL; END IF;
+ IF length(btrim(p_basis->>'rationale')) NOT BETWEEN 1 AND 800
+  OR jsonb_array_length(p_basis->'causal_assumptions')>8 OR jsonb_array_length(p_basis->'reconsider_when')>8
+  OR EXISTS(SELECT 1 FROM jsonb_array_elements((p_basis->'causal_assumptions')||(p_basis->'reconsider_when')) item
+   WHERE jsonb_typeof(item)<>'string' OR length(btrim(item#>>'{}')) NOT BETWEEN 1 AND 280)
+ THEN RETURN NULL; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(p_event,p_owner,p_receipt);
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
+ WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
+  AND activated_at=w.grant_activated_at AND expires_at>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_event,p_receipt);
+ IF a IS NULL OR a->>'source_system' IS DISTINCT FROM 'github-actions' THEN RETURN NULL; END IF;
+ grant_id:=(a->>'source_grant_id')::uuid;
+ SELECT * INTO saved FROM reality_internal.ppf_exact_forecast_v1 WHERE forecast_id=p_id;
+ IF FOUND THEN
+  IF saved.owner_id=p_owner AND saved.target_event_id=p_event AND saved.target_receipt_sha256=p_receipt
+   AND saved.source_grant_id=grant_id AND saved.scope_revision=w.scope_revision AND saved.grant_activated_at=w.grant_activated_at
+   AND saved.previous_forecast_id IS NOT DISTINCT FROM p_previous AND saved.expected_from=p_from AND saved.expected_by=p_by
+   AND saved.success_probability=p_probability AND saved.basis=p_basis
+  THEN RETURN to_jsonb(saved); END IF;
+  RETURN NULL;
+ END IF;
+ stamp:=clock_timestamp();
+ IF p_from<=stamp OR EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=p_event)
+  OR (p_previous IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reality_internal.ppf_exact_forecast_v1 v
+    WHERE v.forecast_id=p_previous AND v.owner_id=p_owner AND v.target_event_id=p_event
+    AND v.target_receipt_sha256=p_receipt AND v.target_claim_sha256=a->>'target_claim_sha256'
+    AND v.source_grant_id=grant_id AND v.scope_revision=w.scope_revision
+    AND v.grant_activated_at=w.grant_activated_at AND v.issued_at<stamp))
+ THEN RETURN NULL; END IF;
+ INSERT INTO reality_internal.ppf_exact_forecast_v1(forecast_id,owner_id,target_event_id,target_receipt_sha256,target_claim_sha256,
+  source_grant_id,scope_revision,grant_activated_at,previous_forecast_id,issued_at,evidence_known_as_of,expected_from,
+  expected_by,success_probability,basis)
+ VALUES(p_id,p_owner,p_event,p_receipt,a->>'target_claim_sha256',grant_id,w.scope_revision,w.grant_activated_at,
+  p_previous,stamp,stamp,p_from,p_by,p_probability,p_basis)
+ ON CONFLICT DO NOTHING RETURNING * INTO saved;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN to_jsonb(saved);
+END $forecast$;
+REVOKE ALL ON FUNCTION reality_internal.record_ppf_exact_forecast_v1(
+ uuid,uuid,uuid,uuid,text,timestamptz,timestamptz,numeric,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.evaluate_ppf_exact_forecast_from_verifier_v1()
+ RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $score$
+DECLARE v jsonb:=NEW.verifier_readback; at_event timestamptz; at_verify timestamptz; a jsonb; w record; success boolean;
+BEGIN
+ IF v->>'source_system' IS DISTINCT FROM 'github-actions' OR v->>'standing' IS DISTINCT FROM 'CURRENT_VERIFIED'
+  OR coalesce(v->>'disposition','') NOT IN ('CONFIRMED','DISPROVEN') OR NOT (v?'actual_event_at') OR
+  NOT EXISTS(SELECT 1 FROM reality_internal.ppf_exact_forecast_v1 WHERE target_event_id=NEW.target_event_id)
+ THEN RETURN NEW; END IF;
+ at_event:=(v->>'actual_event_at')::timestamptz;
+ at_verify:=(v->>'verified_at')::timestamptz;
+ IF at_event IS NULL OR at_event>at_verify OR at_verify>NEW.recorded_at THEN RETURN NEW; END IF;
+ a:=reality_internal.read_exact_external_outcome_allowance_v1(
+  (v->>'owner_id')::uuid,NEW.target_event_id,v->>'target_receipt_sha256');
+ IF a IS NULL OR a->>'source_ref' IS DISTINCT FROM v->>'source_ref'
+  OR a->>'target_claim_sha256' IS DISTINCT FROM v->>'target_claim_sha256'
+ THEN RETURN NEW; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
+  NEW.target_event_id,(v->>'owner_id')::uuid,v->>'target_receipt_sha256');
+ IF NOT FOUND THEN RETURN NEW; END IF;
+ success:=v->>'disposition'='CONFIRMED';
+ INSERT INTO reality_internal.ppf_exact_forecast_evaluation_v1(forecast_id,outcome_receipt_sha256,evaluation)
+ SELECT f.forecast_id,v->>'receipt_sha256',jsonb_build_object(
+  'status',CASE WHEN f.issued_at<at_event THEN 'SCORED' ELSE 'ISSUED_AFTER_OR_AT_EVENT' END,
+  'issued_at',f.issued_at,'actual_event_at',at_event,'verified_at',at_verify,'outcome_known_at',NEW.recorded_at,
+  'actual_success',success,'completion_timing',CASE WHEN f.issued_at>=at_event THEN NULL
+    WHEN at_event<f.expected_from THEN 'EARLY' WHEN at_event>f.expected_by THEN 'LATE' ELSE 'IN_WINDOW' END,
+  'brier_loss',CASE WHEN f.issued_at<at_event THEN (f.success_probability-(success::int))*(f.success_probability-(success::int)) END,
+  'causal_assumptions_verified',false,'non_occurrence_verified',false,'learning_established',false,'execution_authorized',false)
+ FROM reality_internal.ppf_exact_forecast_v1 f WHERE f.target_event_id=NEW.target_event_id
+  AND f.owner_id=(v->>'owner_id')::uuid AND f.target_receipt_sha256=v->>'target_receipt_sha256'
+  AND f.target_claim_sha256=v->>'target_claim_sha256' AND f.source_grant_id=(a->>'source_grant_id')::uuid
+  AND f.scope_revision=w.scope_revision AND f.grant_activated_at=w.grant_activated_at
+ ON CONFLICT DO NOTHING;
+ RETURN NEW;
+END $score$;
+REVOKE ALL ON FUNCTION reality_internal.evaluate_ppf_exact_forecast_from_verifier_v1() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS ppf_exact_forecast_after_verified_outcome_v1 ON reality_internal.external_universe_verified_readback_v1;
+CREATE TRIGGER ppf_exact_forecast_after_verified_outcome_v1
+ AFTER INSERT ON reality_internal.external_universe_verified_readback_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.evaluate_ppf_exact_forecast_from_verifier_v1();

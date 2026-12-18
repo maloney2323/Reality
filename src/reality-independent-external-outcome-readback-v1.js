@@ -91,11 +91,16 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
      !['MATCH','CONTRADICTS'].includes(proof.outcome_check)||
      !sha.test(proof.source_receipt_sha256??'')||proof.source_receipt_sha256===scope.target_receipt_sha256||
      !Number.isFinite(time(proof.verified_at))||time(proof.verified_at)<time(target.target_known_at)||
-     time(proof.verified_at)>now())return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+     time(proof.verified_at)>now()||
+     (Object.hasOwn(proof,'actual_event_at')&&
+      (exact.source_system!=='github-actions'||typeof proof.actual_event_at!=='string'||
+       !Number.isFinite(time(proof.actual_event_at))||time(proof.actual_event_at)>time(proof.verified_at))))
+   return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
   const proposed=Object.freeze({
    schema:proof.schema,...scope,target_claim_sha256:exact.target_claim_sha256,
    source_system:exact.source_system,source_ref:exact.source_ref,
    source_receipt_sha256:proof.source_receipt_sha256,verified_at:proof.verified_at,outcome_check:proof.outcome_check,
+   ...(proof.actual_event_at===undefined?{}:{actual_event_at:proof.actual_event_at}),
    read_only:true,source_read_authorized:true,execution_authorized:false
   });
   const inputs=[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:proposed},
@@ -124,13 +129,16 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
    receipt.schema!=='reality-independent-external-outcome-readback-v1'||
    !uuid.test(receipt.verification_id??'')||!sha.test(receipt.receipt_sha256??'')||
    receipt.disposition!==(proposed.outcome_check==='MATCH'?'CONFIRMED':'DISPROVEN')||
-   time(receipt.verified_at)!==time(proposed.verified_at))
+   time(receipt.verified_at)!==time(proposed.verified_at)||
+   (proposed.actual_event_at===undefined?receipt.actual_event_at!=null:
+    time(receipt.actual_event_at)!==time(proposed.actual_event_at)))
    return held('EXTERNAL_OUTCOME_VERIFICATION_NOT_RECORDED');
   // Inspect the exact independently written finding, not inferred success
   // from a model. The private receipt remains the authority on disposition.
   inspectInternalSignalTransfer({inputs,output:{verification_id:receipt.verification_id,
    receipt_sha256:receipt.receipt_sha256,disposition:receipt.disposition,verified_at:receipt.verified_at,
-   source_receipt_sha256:receipt.source_receipt_sha256,execution_authorized:false},
+   source_receipt_sha256:receipt.source_receipt_sha256,execution_authorized:false,
+   ...(receipt.actual_event_at==null?{}:{actual_event_at:receipt.actual_event_at})},
    outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:receipt.receipt_sha256,observedAt:proof.verified_at});
   return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',
    verification_id:receipt.verification_id,receipt_sha256:receipt.receipt_sha256,

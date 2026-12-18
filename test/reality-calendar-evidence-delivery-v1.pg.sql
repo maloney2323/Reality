@@ -666,6 +666,63 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic outcome source revocation rollback' THEN RAISE; END IF;
  END;
+ IF verifier_source='github-actions' THEN
+  DECLARE
+   f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); hindsight uuid:=gen_random_uuid();
+   forecast1 jsonb; forecast2 jsonb; late_submission jsonb; first_score jsonb; revised_score jsonb; late_score jsonb;
+   effective timestamptz; inspected timestamptz; from_at timestamptz:=clock_timestamp()+interval '10 minutes';
+   by_at timestamptz:=clock_timestamp()+interval '20 minutes';
+   assumptions jsonb:='{"rationale":"The pinned job is expected to pass.","causal_assumptions":["The test environment remains stable."],"reconsider_when":["The pinned dependency changes."]}'::jsonb;
+   outcome jsonb; checked_proof jsonb;
+  BEGIN
+   forecast1:=reality_internal.record_ppf_exact_forecast_v1(f1,NULL,own,prior_id,stored_receipt,from_at,by_at,.8,assumptions);
+   forecast2:=reality_internal.record_ppf_exact_forecast_v1(f2,f1,own,prior_id,stored_receipt,from_at,by_at,.6,assumptions);
+   IF forecast1->>'forecast_id' IS DISTINCT FROM f1::text OR forecast2->>'previous_forecast_id' IS DISTINCT FROM f1::text
+    OR has_function_privilege('service_role','reality_internal.record_ppf_exact_forecast_v1(uuid,uuid,uuid,uuid,text,timestamptz,timestamptz,numeric,jsonb)','EXECUTE')
+    OR reality_internal.record_ppf_exact_forecast_v1(f1,NULL,own,prior_id,stored_receipt,from_at,by_at,.2,assumptions) IS NOT NULL
+    OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),f1,own,prior_id,stored_receipt,from_at,by_at,.1,assumptions) IS NOT NULL
+    OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),NULL,foreign_owner,prior_id,stored_receipt,from_at,by_at,.6,assumptions) IS NOT NULL
+    OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),f2,own,prior_id,stored_receipt,from_at,by_at,1.1,assumptions) IS NOT NULL
+   THEN RAISE EXCEPTION 'forecast revision rewrote history, forked, or crossed scope'; END IF;
+   IF EXISTS(SELECT 1 FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id IN (f1,f2))
+   THEN RAISE EXCEPTION 'missing outcome was scored as non-occurrence'; END IF;
+   effective:=clock_timestamp();
+   late_submission:=reality_internal.record_ppf_exact_forecast_v1(hindsight,f2,own,prior_id,stored_receipt,from_at,by_at,.2,assumptions);
+   inspected:=clock_timestamp();
+   checked_proof:=proof||jsonb_build_object('outcome_check','CONTRADICTS',
+    'actual_event_at',to_char(effective AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'verified_at',to_char(inspected AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+   IF reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,checked_proof||
+    jsonb_build_object('actual_event_at',to_char((inspected+interval '1 second') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
+    allowance) IS NOT NULL THEN RAISE EXCEPTION 'forecast scorer could accept a future completion'; END IF;
+   outcome:=reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,checked_proof,allowance);
+   SELECT evaluation INTO first_score FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id=f1;
+   SELECT evaluation INTO revised_score FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id=f2;
+   SELECT evaluation INTO late_score FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id=hindsight;
+   IF outcome->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+    OR (outcome->>'actual_event_at')::timestamptz IS DISTINCT FROM effective
+    OR first_score->>'status' IS DISTINCT FROM 'SCORED'
+    OR first_score->>'completion_timing' IS DISTINCT FROM 'EARLY'
+    OR (first_score->>'brier_loss')::numeric IS DISTINCT FROM .64
+    OR (revised_score->>'brier_loss')::numeric IS DISTINCT FROM .36
+    OR (first_score->>'verified_at')::timestamptz IS DISTINCT FROM inspected
+    OR (first_score->>'outcome_known_at')::timestamptz<inspected
+    OR first_score->'actual_success' IS DISTINCT FROM 'false'::jsonb
+    OR first_score->'causal_assumptions_verified' IS DISTINCT FROM 'false'::jsonb
+    OR first_score->'non_occurrence_verified' IS DISTINCT FROM 'false'::jsonb
+    OR first_score->'learning_established' IS DISTINCT FROM 'false'::jsonb
+    OR late_submission->>'forecast_id' IS DISTINCT FROM hindsight::text
+    OR late_score->>'status' IS DISTINCT FROM 'ISSUED_AFTER_OR_AT_EVENT'
+    OR late_score->>'brier_loss' IS NOT NULL
+    OR reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,checked_proof,allowance) IS DISTINCT FROM outcome
+    OR (SELECT count(*) FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id IN (f1,f2,hindsight))<>3
+    OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),hindsight,own,prior_id,stored_receipt,from_at,by_at,.1,assumptions) IS NOT NULL
+   THEN RAISE EXCEPTION 'predictive accountability lost uncertain timing, hindsight, the earlier forecast, or the exact receipt'; END IF;
+   RAISE EXCEPTION 'rollback standalone forecast qualification';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback standalone forecast qualification' THEN RAISE; END IF;
+  END;
+ END IF;
  -- The hosted boundary is distinct from Calendar/Universe credentials and
  -- pinned to this active allowance and exact owner/receipt.
  INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)

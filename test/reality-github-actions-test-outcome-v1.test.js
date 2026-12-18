@@ -26,6 +26,8 @@ test('one GET reads the exact run attempt and distinguishes success from failure
   const proof=await f(scope);
   assert.deepEqual(calls,[[run+'/attempts/2/jobs?per_page=100','GET','error']]);
   assert.equal(proof.outcome_check,check);
+  assert.equal(proof.actual_event_at,'2026-12-17T17:50:00.000Z');
+  assert.equal(proof.verified_at,'2026-12-17T18:00:00.000Z');
   assert.match(proof.source_receipt_sha256,/^sha256:[0-9a-f]{64}$/);
   assert.equal(proof.execution_authorized,false);
  }
@@ -76,6 +78,7 @@ test('proof enters the existing independent Ledger writer only while its exact a
    status:'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED'}:{...scope,...fence,status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
   assert.match(sql,/record_external_outcome_under_allowance/);
   assert.equal(JSON.parse(args[2]).source_ref,source_ref);
+  assert.equal(JSON.parse(args[2]).actual_event_at,'2026-12-17T17:50:00.000Z');
   assert.equal(JSON.parse(args[3]).source_grant_id,scope.source_grant_id);
   writes++;
   if(!current)return row(null);
