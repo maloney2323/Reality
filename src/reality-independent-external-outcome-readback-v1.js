@@ -10,6 +10,7 @@ const time=v=>typeof v==='string'?Date.parse(v):NaN;
 const matches=(r,s,keys)=>keys.every(k=>r?.[k]===s[k]);
 const confined=r=>r?.read_only===true&&r.execution_authorized===false;
 const held=status=>Object.freeze({status,execution_authorized:false});
+const unresolvedReasons=new Set(['SOURCE_PENDING','SOURCE_INCONCLUSIVE','SOURCE_RECORD_AMBIGUOUS']);
 
 export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,recordUnderAllowance,readPriorOutcome,now=Date.now}={}){
  const atomicWrite=typeof recordUnderAllowance==='function'&&withLockedAllowance===undefined;
@@ -59,6 +60,21 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
       !matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_NOT_OPEN_FOR_VERIFICATION');
   }
   const proof=await readers.get(exact.source_system)(exact);
+  // An authenticated source may return a bounded reason it could not
+  // establish the claim. It is not evidence of success, failure or absence.
+  if(proof?.schema==='reality-independent-source-assessment-v1'){
+   if(!confined(proof)||!matches(proof,exact,[...fields,...sourceFields])||
+      !unresolvedReasons.has(proof.reason)||!Number.isFinite(time(proof.assessed_at))||
+      time(proof.assessed_at)<time(target.target_known_at)||time(proof.assessed_at)>now())
+    return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+   const current=await readCurrentAllowance(scope);
+   const freshTarget=await readTarget(scope);
+   if(!currentTarget(freshTarget)||!matches(freshTarget,target,[
+      'target_claim_sha256','target_source_system','target_source_ref','target_known_at'])||
+      !authorized(current)||!matches(current,exact,sourceFields)||current.expires_at!==allowance.expires_at)
+    return held('EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
+   return Object.freeze({...held('EXTERNAL_OUTCOME_NOT_ESTABLISHED'),reason:proof.reason});
+  }
   // A reported event, future expectation, unavailable source, or mere
   // same-provider echo cannot produce an independently checked outcome.
   if(!confined(proof)||!matches(proof,exact,[...fields,...sourceFields])||

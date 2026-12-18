@@ -28,13 +28,22 @@ export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,acces
   const list=await json(response,262144);
   if(!Array.isArray(list?.jobs)||list.jobs.length>100)return null;
   const exact=list.jobs.filter(entry=>entry?.id===Number(job));
-  if(exact.length!==1)return null;
-  const entry=exact[0],at=now();
-  const started=Date.parse(entry.started_at), completed=Date.parse(entry.completed_at);
+  const at=now();
+  const assess=reason=>Object.freeze({
+   schema:'reality-independent-source-assessment-v1',...scope,
+   reason,assessed_at:new Date(at).toISOString(),read_only:true,execution_authorized:false
+  });
+  if(exact.length===0)return null; // A missing row is not verified non-occurrence.
+  if(exact.length!==1)return assess('SOURCE_RECORD_AMBIGUOUS');
+  const entry=exact[0];
   if(entry.run_id!==Number(run)||entry.run_url!==runUrl||entry.head_sha!==head||
-     (entry.run_attempt!=null&&entry.run_attempt!==Number(attempt))||
-     entry.status!=='completed'||!['success','failure'].includes(entry.conclusion)||
-     !Number.isFinite(started)||!Number.isFinite(completed)||started>completed||completed>at)return null;
+     (entry.run_attempt!=null&&entry.run_attempt!==Number(attempt)))return null;
+  if(['queued','in_progress','waiting','pending','requested'].includes(entry.status))
+   return assess('SOURCE_PENDING');
+  if(entry.status!=='completed')return null;
+  const started=Date.parse(entry.started_at), completed=Date.parse(entry.completed_at);
+  if(!Number.isFinite(started)||!Number.isFinite(completed)||started>completed||completed>at)return null;
+  if(!['success','failure'].includes(entry.conclusion))return assess('SOURCE_INCONCLUSIVE');
   // Digest only the authoritative fields establishing the bounded assertion.
   const source_receipt_sha256='sha256:'+createHash('sha256').update(JSON.stringify([
    repo,run,attempt,job,head,entry.status,entry.conclusion,entry.started_at,entry.completed_at

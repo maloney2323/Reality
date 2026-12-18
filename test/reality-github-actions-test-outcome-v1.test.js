@@ -40,10 +40,21 @@ test('unapproved source refs never reach the service',async()=>{
 test('unknown, stale, cancelled and foreign outcomes are not treated as contradictions or completion',async()=>{
  for(const patch of [
   {id:999},{run_id:999},{head_sha:'e'.repeat(40)},{run_attempt:1},
-  {run_url:run.replace('Reality','Foreign')},{status:'in_progress'},{conclusion:'cancelled'},{conclusion:'skipped'},
+  {run_url:run.replace('Reality','Foreign')},{status:'unknown'},
   {completed_at:'2026-12-18T18:00:00Z'},{started_at:'2026-12-17T17:55:00Z'}
  ])assert.equal(await reader([{...job,...patch}]).f(scope),null);
- assert.equal(await reader([job,job]).f(scope),null);
+ for(const [jobs,reason] of [
+  [[{...job,status:'in_progress'}],'SOURCE_PENDING'],
+  [[{...job,conclusion:'cancelled'}],'SOURCE_INCONCLUSIVE'],
+  [[{...job,conclusion:'skipped'}],'SOURCE_INCONCLUSIVE'],
+  [[job,job],'SOURCE_RECORD_AMBIGUOUS']
+ ]){
+  const assessment=await reader(jobs).f(scope);
+  assert.equal(assessment.reason,reason);
+  assert.equal(assessment.outcome_check,undefined);
+  assert.equal(assessment.source_receipt_sha256,undefined);
+  assert.equal(assessment.execution_authorized,false);
+ }
  assert.equal(await reader([job],{http:403}).f(scope),null);
 });
 test('proof enters the existing independent Ledger writer only while its exact allowance is current',async()=>{
@@ -94,11 +105,12 @@ test('isolate queue host refuses alternate GitHub URLs and uses only the preboun
   REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_test',
   REALITY_CHAT_RECEIPT_HMAC_KEY:'workspace-test-only'};
  const fence={read_only:true,execution_authorized:false};const hits=[];
+ let providerJob={...job,conclusion:'cancelled'};
  const options=(data)=>({env:{...env,REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify(data)},now,
   makeQueue:async()=>({handleNodeCallback:fn=>fn}),readDatabase:()=>({strictSecrets:true,project,url,secretKey:'synthetic'}),
   fetchImpl:async(request,opts)=>{
    hits.push([request,opts.method]);
-   if(request===run+'/attempts/2/jobs?per_page=100')return Response.json({jobs:[job]});
+   if(request===run+'/attempts/2/jobs?per_page=100')return Response.json({jobs:[providerJob]});
    assert.equal(request,url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1');
    const rpc=JSON.parse(opts.body);
    assert.equal(rpc.p_receipt,notice.target_receipt_sha256);
@@ -118,8 +130,48 @@ test('isolate queue host refuses alternate GitHub URLs and uses only the preboun
  assert.equal((await callback({...notice,target_receipt_sha256:hash('9')},{topicName:EXTERNAL_OUTCOME_TOPIC})).status,
   'EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
  assert.deepEqual(hits,[]);
+ assert.deepEqual(await callback(notice,{topicName:EXTERNAL_OUTCOME_TOPIC}),{
+  status:'EXTERNAL_OUTCOME_NOT_ESTABLISHED',reason:'SOURCE_INCONCLUSIVE',execution_authorized:false});
+ assert.equal(hits.filter(([,method])=>method==='GET').length,1);
+ assert.equal(hits.length,6); // target, allowance, replay, read, and two read-only scope rechecks
+ hits.length=0;
+ providerJob=job;
  const receipt=await callback(notice,{topicName:EXTERNAL_OUTCOME_TOPIC});
  assert.equal(receipt.status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
  assert.equal(receipt.execution_authorized,false);
  assert.deepEqual(hits.map(([,method])=>method),['POST','POST','POST','GET','POST']);
+});
+
+
+test('unresolved assessments can describe the gap but never write a verdict, and changed grants suppress details',async()=>{
+ const row=value=>({rows:[{value}]});const fence={read_only:true,execution_authorized:false};
+ let valid=true,everWrite=false,targetChanged=false, assessmentOverride={};
+ const ledger={async query(sql){
+  if(sql.includes('read_external_outcome_verification_target'))return row({...notice,...fence,
+   status:'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',target_claim_sha256:scope.target_claim_sha256,
+   target_source_system:'google-calendar',target_source_ref:'provider:google-calendar:'+ (targetChanged?'new':'old'),
+   target_known_at:'2026-12-17T17:00:00Z'});
+  if(sql.includes('read_exact_external_outcome_allowance'))return row(valid?{...scope,...fence,
+   status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',source_read_authorized:true,
+   expires_at:'2026-12-17T18:15:00Z'}:null);
+  if(sql.includes('read_external_outcome_verifier_replay'))return row({...scope,...fence,
+   status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
+  everWrite=true; throw new Error('Assessment must not be persisted as verified truth');
+ }};
+ const {f}=reader([{...job,status:'in_progress'}]);
+ let afterRead=()=>{};
+ const invoke=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:new Map([['github-actions',async exact=>{
+  const result=await f(exact);afterRead();return {...result,...assessmentOverride};
+ }]]),now});
+ assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_NOT_ESTABLISHED',
+  execution_authorized:false,reason:'SOURCE_PENDING'});
+ assessmentOverride={target_claim_sha256:hash('f')};
+ assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_NOT_ESTABLISHED',execution_authorized:false});
+ assessmentOverride={};
+ afterRead=()=>{valid=false;};
+ assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_READ_BASIS_CHANGED',execution_authorized:false});
+ valid=true;
+ afterRead=()=>{targetChanged=true;};
+ assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_READ_BASIS_CHANGED',execution_authorized:false});
+ assert.equal(everWrite,false);
 });
