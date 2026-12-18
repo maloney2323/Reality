@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {advanceExactStandingCapabilityInquiry as advance} from '../src/reality-standing-scheduled-capability-inquiry-v1.js';
 
+import {dispatchGovernedStandingCapabilityInquiry,STANDING_INQUIRY_WAKE_KIND} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {bindExternalUniverseEvidenceQueue,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe-inquiry-queue-v1.js';
+
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=c=>'sha256:'+c.repeat(64);
 const issue='https://github.com/maloney2323/Reality/issues/1';
@@ -117,4 +120,88 @@ test('a normal write completes only when readback matches the acknowledged recei
  assert.equal(result.inquiry_receipt_sha256,receipt.inquiry_receipt_sha256);
  assert.deepEqual(seen.slice(-2),[['record',null],['readback',null]]);
  assert.deepEqual(calls,{source:1,model:1,record:1});
+});
+
+
+test('existing Auto Trigger publishes and delivers only the pinned standing inquiry; lost write reply redelivers without new work',async()=>{
+ const {worker_lease_id,...identity}=scope;
+ let notice, callback, persisted;
+ const publications=[];
+ const queue={handleNodeCallback(fn){callback=fn;return fn;},async send(topic,body,options){
+  assert.equal(topic,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC);
+  publications.push(options.idempotencyKey);
+  notice=body;
+  if(publications.length===1)throw Error('fixture lost queue acceptance reply');
+  return {messageId:'existing-queue-receipt'};
+ }};
+ const schedule={owner_id:scope.owner_id,claim_id:scope.claim_id,evidence_fingerprint:scope.evidence_fingerprint};
+ let addressed;
+ const publish=readExactSchedule=>dispatchGovernedStandingCapabilityInquiry({schedule,readExactSchedule,
+  publish:(body,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,body,options)});
+ assert.equal((await publish(async()=>({...invariant,claim_id:id(99),status:'EXACT_STANDING_INQUIRY_DELIVERY_READY'}))).status,
+  'STANDING_INQUIRY_NOT_ADMITTED');
+ assert.equal(publications.length,0);
+ const exactLookup=async request=>{
+  assert.deepEqual(request,schedule);
+  return {...invariant,status:'EXACT_STANDING_INQUIRY_DELIVERY_READY'};
+ };
+ await assert.rejects(publish(exactLookup),/lost queue acceptance/);
+ assert.equal((await publish(exactLookup)).status,'STANDING_INQUIRY_DELIVERY_ACCEPTED');
+ assert.equal(new Set(publications).size,1);
+ assert.deepEqual(notice,{...identity,kind:STANDING_INQUIRY_WAKE_KIND});
+ const {options,calls}=fixture();
+ const leases=new Set();
+ let claims=0, ordinaryLedgerCalls=0, recordAttempts=0;
+ bindExternalUniverseEvidenceQueue({queue,invokeLedger:async()=>{ordinaryLedgerCalls++;},standingInquiry:{
+  admitsOwner:owner=>owner===identity.owner_id,
+  invokeLedger:async(phase,request)=>{
+   assert.notEqual(request.worker_lease_id,worker_lease_id);
+   leases.add(request.worker_lease_id);
+   const binding={...request,verified_current_gap:false,original_job_created:false,execution_authorized:false,
+    installation_authorized:false,production_changed:false};
+   if(!Object.entries(identity).every(([k,v])=>request[k]===v))
+    return {...binding,status:'EXACT_STANDING_INQUIRY_HELD'};
+   if(phase==='readback')return {...binding,...(persisted??{status:'EXACT_STANDING_INQUIRY_RECEIPT_NOT_FOUND'})};
+   if(phase==='claim'){
+    addressed=request.claim_id; claims++;
+    return {...claim,...binding};
+   }
+   if(phase==='authorize')return {...binding,status:'EXACT_STANDING_INQUIRY_STAGE_AUTHORIZED',model_inquiry_authorized:true};
+   assert.equal(phase,'record');
+   recordAttempts++;
+   const {worker_lease_id:_lease,...readback}=receipt;
+   persisted=readback;
+   throw Error('fixture lost write reply after durable commit');
+  },
+  run:args=>advance({...options,...args})
+ }});
+ assert.equal((await callback(notice,{topicName:'other-topic'})).status,'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED');
+ assert.equal((await callback({...notice,owner_id:id(999)},{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC})).status,
+  'STANDING_INQUIRY_DELIVERY_REJECTED');
+ assert.equal((await callback({...notice,claim_id:id(999)},{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC})).status,
+  'EXACT_STANDING_INQUIRY_HELD');
+ assert.deepEqual(calls,{source:0,model:0,record:0});
+ for(let i=0;i<2;i++){
+  const result=await callback(notice,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  assert.deepEqual(result,{status:'OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED',execution_authorized:false});
+ }
+ assert.equal(addressed,identity.claim_id);
+ assert.equal(claims,1);
+ assert.equal(recordAttempts,1);
+ assert.equal(ordinaryLedgerCalls,0);
+ assert.equal(leases.size,3);
+ assert.equal(persisted.inquiry_receipt_sha256,receipt.inquiry_receipt_sha256);
+ assert.deepEqual(calls,{source:1,model:1,record:0});
+});
+
+test('temporary exact Ledger uncertainty keeps authenticated delivery retryable',async()=>{
+ const {worker_lease_id,...notice}=scope;
+ let callback;
+ bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback(fn){callback=fn;}},
+  invokeLedger:async()=>assert.fail('ordinary Ledger lane not authorized'),standingInquiry:{
+   invokeLedger:async(_phase,request)=>({...invariant,...request,status:'EXACT_STANDING_INQUIRY_BUSY'}),
+   run:args=>advance({...fixture().options,...args})
+  }});
+ await assert.rejects(callback({...notice,kind:STANDING_INQUIRY_WAKE_KIND},{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC}),
+  /EXACT_STANDING_INQUIRY_BUSY/);
 });

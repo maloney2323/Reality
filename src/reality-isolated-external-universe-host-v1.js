@@ -1,8 +1,11 @@
+import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
+import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {dispatchGovernedStandingCapabilityInquiry} from './reality-governed-auto-trigger-v1.0.js';
 import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindCalendarEvidenceQueue,bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
-import {bindExternalUniverseEvidenceQueue} from './reality-external-universe-inquiry-queue-v1.js';
+import {bindExternalUniverseEvidenceQueue,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence,reviewVerifierRecheck} from './reality-model-gateway-v0.1.js';
 
 const isolate='txqgqqievsttobujcsli';
@@ -44,6 +47,7 @@ export async function configureIsolatedExternalUniverse({
   if(bindings.length===0||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const byEvent=new Map();
+  const standingByOwner=new Map();
   // A later observation can reuse verified experience without rotating the
   // first observation out of the host. No notice can add or widen a binding.
   for(const exact of bindings){
@@ -54,6 +58,9 @@ export async function configureIsolatedExternalUniverse({
    const bound=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
    if(!bound)throw unavailable();
    byEvent.set(key,bound);
+   if(typeof exact.source_system==='string'&&exact.source_system!=='reality-release'&&exact.standing_capability_inquiry===true)
+    if(!standingByOwner.has(exact.owner)||standingByOwner.get(exact.owner).expires<Date.parse(exact.expires_at))
+     standingByOwner.set(exact.owner,{db,expires:Date.parse(exact.expires_at)});
   }
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
@@ -61,7 +68,34 @@ export async function configureIsolatedExternalUniverse({
    const bound=byEvent.get(payload.owner_id+':'+locator);
    return bound?bound(phase,payload):null;
   };
-  return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,
+  const queue=await createQueue();
+  const lookupStandingDb=owner=>{
+   const binding=standingByOwner.get(owner);
+   return binding&&binding.expires>now()?binding.db:undefined;
+  };
+  const standingInquiry=standingByOwner.size?{
+   admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
+   async invokeLedger(phase,fields){
+    const db=lookupStandingDb(fields.owner_id);
+    if(!db)return {...fields,status:'EXACT_STANDING_INQUIRY_HELD',original_job_created:false,
+     verified_current_gap:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+    return shiftRpc(db,'reality_exact_standing_capability_inquiry_v1',{p_operation:phase,p_payload:fields},{fetchImpl});
+   },
+   run({scope,broker}){
+    return advanceExactStandingCapabilityInquiry({scope,broker,db:lookupStandingDb(scope.owner_id),env,fetchImpl});
+   }
+  }:undefined;
+  const publishStandingInquiry=async schedule=>{
+   const db=lookupStandingDb(schedule?.owner_id);
+   if(!db)return {status:'STANDING_INQUIRY_NOT_ADMITTED',execution_authorized:false};
+   return dispatchGovernedStandingCapabilityInquiry({schedule,
+    readExactSchedule:locator=>shiftRpc(db,'reality_prepare_exact_standing_capability_inquiry_v1',{
+     p_owner_id:locator.owner_id,p_claim_id:locator.claim_id,p_evidence_fingerprint:locator.evidence_fingerprint
+    },{fetchImpl}),
+    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+   });
+  };
+  return {publishStandingInquiry,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:env.OPENAI_API_KEY,fetchImpl}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),

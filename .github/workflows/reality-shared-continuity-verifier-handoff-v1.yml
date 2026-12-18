@@ -114,6 +114,12 @@ on:
       - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
       - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
       - 'test/reality-exact-standing-capability-inquiry-v1.test.js'
+      - 'sql/reality-exact-standing-capability-inquiry-broker-v1.sql'
+      - 'test/reality-exact-standing-capability-inquiry-broker-v1.sql'
+      - 'test/reality-exact-standing-capability-inquiry-delivery-v1.mjs'
+      - 'src/reality-capability-role-schedule-worker-v1.js'
+      - 'test/reality-capability-role-schedule-v1.test.js'
+      - 'test/reality-isolated-external-universe-host-v1.test.js'
       - 'test/reality-shift-continuity-independent-review-v1.test.js'
       - 'src/reality-chat-self-visibility-v1.js'
       - 'src/reality-chat-optional-evidence-v1.js'
@@ -294,6 +300,12 @@ on:
       - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
       - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
       - 'test/reality-exact-standing-capability-inquiry-v1.test.js'
+      - 'sql/reality-exact-standing-capability-inquiry-broker-v1.sql'
+      - 'test/reality-exact-standing-capability-inquiry-broker-v1.sql'
+      - 'test/reality-exact-standing-capability-inquiry-delivery-v1.mjs'
+      - 'src/reality-capability-role-schedule-worker-v1.js'
+      - 'test/reality-capability-role-schedule-v1.test.js'
+      - 'test/reality-isolated-external-universe-host-v1.test.js'
       - 'test/reality-shift-continuity-independent-review-v1.test.js'
       - 'src/reality-chat-self-visibility-v1.js'
       - 'src/reality-chat-optional-evidence-v1.js'
@@ -409,8 +421,10 @@ jobs:
         run: node --test --test-name-pattern='one live source generates|invalid model source, shape and authority-like|employee inquiry consumes bounded' test/reality-dynamic-employee-inquiry-worker-v1.test.js
       - name: Verify standing inquiry receives bounded Continuity evidence
         run: node --test --test-name-pattern='standing inquiry reads an exact Continuity gap' test/reality-standing-scheduled-capability-inquiry-v1.test.js
-      - name: Prove exact standing inquiry consumer with no broad claim
-        run: node --test test/reality-exact-standing-capability-inquiry-v1.test.js
+      - name: Prove exact standing inquiry delivery and recovery without a broad claim
+        run: |
+          node --test test/reality-exact-standing-capability-inquiry-v1.test.js test/reality-isolated-external-universe-host-v1.test.js
+          node --test --test-name-pattern='recovers an indeterminate commit reply|unconfirmed queue response' test/reality-capability-role-schedule-v1.test.js
       - name: Verify fresh signed Universe feedback without execution authority
         run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
       - name: Verify independent historical pin and separately claimed current source
@@ -809,6 +823,40 @@ jobs:
           path: /tmp/reality-saved-builder-triage-acceptance/proof.json
           if-no-files-found: error
           retention-days: 7
+
+  prove-exact-standing-inquiry-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: standing-inquiry-fixture-only
+          POSTGRES_DB: reality_exact_standing_inquiry_smoke
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Prove exact standing inquiry admission and automatic delivery with original-receipt recovery
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: standing-inquiry-fixture-only
+          PGDATABASE: reality_exact_standing_inquiry_smoke
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-standing-capability-inquiry-broker-v1.sql
+          createdb reality_exact_standing_inquiry_delivery
+          PGDATABASE=reality_exact_standing_inquiry_delivery psql -X -v ON_ERROR_STOP=1 -v standing_host_fixture=1 -f test/reality-exact-standing-capability-inquiry-broker-v1.sql
+          PGDATABASE=reality_exact_standing_inquiry_delivery node test/reality-exact-standing-capability-inquiry-delivery-v1.mjs
 
   prove-scoped-forecast-investigation-postgres:
     runs-on: ubuntu-latest

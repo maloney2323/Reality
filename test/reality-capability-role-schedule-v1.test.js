@@ -241,3 +241,36 @@ test('capability schedule is the SAME ledger in the employee audit, not a new di
  assert.match(employees,/independent_current_gap_proven/);
  assert.match(employees,/execution_authorized_by_schedule===false/);
 });
+
+test('the scheduler recovers an indeterminate commit reply with exact publication, not another model or triage',async()=>{
+ const st=stub();
+ const event_id='33333333-4444-4555-8666-777777777777';
+ const x=await schedule({db,env,invokeModel:st.invokeModel,async call(d,name,args){
+  const result=await st.call(d,name,args);
+  if(name==='reality_record_owner_capability_role_schedule_v1')throw Error('simulated committed response loss');
+  return result;
+ },async publishStandingInquiry(locator){
+  assert.deepEqual(locator,{owner_id:owner,claim_id:claimId,evidence_fingerprint:hash});
+  assert.equal(st.calls.at(-1).name,'reality_record_owner_capability_role_schedule_v1');
+  return {status:'STANDING_INQUIRY_DELIVERY_ACCEPTED',event_id,execution_authorized:false};
+ }});
+ assert.equal(x.status,'EMPLOYEE_CAPABILITY_INVESTIGATION_DELIVERY_RECOVERED');
+ assert.equal(x.standing_inquiry_delivery,'STANDING_INQUIRY_DELIVERY_ACCEPTED');
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.filter(c=>c.name==='reality_record_owner_capability_role_schedule_v1').length,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_block_owner_capability_role_schedule_v1'),false);
+});
+
+test('an unconfirmed queue response preserves the already committed schedule and does not block or replace it',async()=>{
+ const st=stub();
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async publishStandingInquiry(locator){
+  assert.equal(locator.claim_id,claimId);
+  throw Error('simulated queue timeout');
+ }});
+ assert.equal(x.status,'EMPLOYEE_CAPABILITY_INVESTIGATION_SCHEDULED');
+ assert.equal(x.standing_inquiry_delivery,'STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_block_owner_capability_role_schedule_v1'),false);
+});

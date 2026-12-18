@@ -1,0 +1,488 @@
+-- Pin an existing owner-scoped standing inquiry in the same commit as its
+-- current schedule row. This is not new authorization or a new queue.
+alter table reality_internal.owner_capability_employee_schedule_v1
+ add column if not exists exact_event_id uuid unique,
+ add column if not exists exact_grant_activated_at timestamptz,
+ add column if not exists exact_grant_expires_at timestamptz,
+ add column if not exists exact_schedule_binding_sha256 text,
+ add column if not exists exact_authority_receipt_sha256 text,
+ add column if not exists exact_worker_lease_id uuid,
+ add column if not exists exact_model_admitted_at timestamptz;
+
+create or replace function reality_internal.pin_exact_scheduled_capability_inquiry_v1()
+returns trigger language plpgsql security invoker set search_path to '' as $fn$
+declare
+ g reality_internal.owner_routine_delegations_v1%rowtype;
+begin
+ -- Do not relabel a historical or once-pinned schedule with a new grant.
+ if old.phase <> 'CLAIMED_FOR_ROLE_TRIAGE' or
+    new.phase <> 'INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF' or
+    old.exact_event_id is not null or
+    new.owner_id is distinct from old.owner_id or
+    new.claim_id is distinct from old.claim_id or
+    new.evidence_fingerprint is distinct from old.evidence_fingerprint
+ then raise exception 'CAPABILITY_EXACT_SCHEDULE_TRANSITION_REQUIRED'; end if;
+ select * into g from reality_internal.owner_routine_delegations_v1
+ where owner_id=new.owner_id and enabled is true
+  and scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  and activated_at<=old.claimed_at and expires_at>clock_timestamp()
+ for update;
+ if not found then raise exception 'CAPABILITY_EXACT_SCHEDULE_ORIGINAL_GRANT_REQUIRED';end if;
+ new.exact_event_id:=gen_random_uuid();
+ new.exact_grant_activated_at:=g.activated_at;
+ new.exact_grant_expires_at:=g.expires_at;
+ new.exact_schedule_binding_sha256:='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(pg_catalog.jsonb_build_array(new.owner_id,new.claim_id,new.exact_event_id,
+    new.capability_key,new.evidence_fingerprint,new.source_url,extract(epoch from new.planned_inquiry_at),
+    new.assigned_function_id,new.reviewer_function_id,new.model_response_id)::text,'UTF8')),'hex');
+ new.exact_authority_receipt_sha256:='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(pg_catalog.jsonb_build_array(g.owner_id,g.scope,
+    extract(epoch from g.activated_at),extract(epoch from g.expires_at),new.exact_schedule_binding_sha256)::text,'UTF8')),'hex');
+ new.exact_worker_lease_id:=null;
+ new.exact_model_admitted_at:=null;
+ return new;
+end $fn$;
+revoke all on function reality_internal.pin_exact_scheduled_capability_inquiry_v1() from public,anon,authenticated;
+grant execute on function reality_internal.pin_exact_scheduled_capability_inquiry_v1() to service_role;
+drop trigger if exists pin_exact_scheduled_capability_inquiry_v1
+ on reality_internal.owner_capability_employee_schedule_v1;
+create trigger pin_exact_scheduled_capability_inquiry_v1
+ before update of phase on reality_internal.owner_capability_employee_schedule_v1
+ for each row when (old.phase='CLAIMED_FOR_ROLE_TRIAGE'
+  and new.phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF')
+ execute function reality_internal.pin_exact_scheduled_capability_inquiry_v1();
+
+create or replace function public.reality_claim_next_scheduled_capability_inquiry_v1()
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+declare g reality_internal.owner_routine_delegations_v1%rowtype;
+ t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+ feed jsonb;found_item jsonb;fp text;
+begin
+ if current_user<>'service_role'
+ then raise exception 'SCHEDULED_CAPABILITY_INQUIRY_SERVICE_WORKER_REQUIRED';end if;
+ for g in select * from reality_internal.owner_routine_delegations_v1
+  where enabled=true and expires_at>clock_timestamp()
+  and scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  and (case when daily_date=current_date then daily_reserved else 0 end)
+   <max_daily_inquiries
+  order by last_reserved_at nulls first,updated_at
+  for update skip locked
+ loop
+  select * into t from reality_internal.owner_capability_employee_schedule_v1
+  where owner_id=g.owner_id and exact_event_id is null
+   and phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF'
+   and planned_inquiry_at<=clock_timestamp()
+   and assigned_employee is not null and independent_reviewer is not null
+   and assigned_employee<>independent_reviewer
+   and model_response_id ~ '^resp_[A-Za-z0-9_-]{4,160}$'
+   and source_url ~ '^https://'
+  order by priority,planned_inquiry_at,claimed_at
+  limit 1 for update skip locked;
+  if not found then continue;end if;
+  feed:=public.reality_read_owner_capability_gap_feed_v1(g.owner_id);
+  if feed->>'status'<>'OWNER_GAP_INTAKE_RECONCILED' or
+    feed->>'owner_id'<>g.owner_id::text or
+    feed->>'ok'<>'true' or feed->>'read_only'<>'true' or
+    feed->>'production_changed'<>'false'
+  then raise exception 'SCHEDULED_CAPABILITY_CURRENT_FEED_PROOF_UNAVAILABLE';end if;
+  select value into found_item from pg_catalog.jsonb_array_elements(feed->'items') value
+  where value->>'key'=t.capability_key limit 1;
+  if not found or found_item->>'executable_job'<>'false'
+    or found_item->>'verified_missing_capability'<>'false'
+    or found_item->>'installation_authorized'<>'false'
+    or found_item->>'source_url'<>t.source_url
+  then
+   update reality_internal.owner_capability_employee_schedule_v1
+   set phase='INQUIRY_BLOCKED_NEEDS_PROVIDER_PROOF',
+    inquiry_block_reason='SOURCE_EPOCH_OR_CURRENT_PROOF_UNVERIFIED',
+    inquiry_recorded_at=clock_timestamp()
+   where claim_id=t.claim_id and exact_event_id is null;
+   continue;
+  end if;
+  fp:=pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(found_item::text,'UTF8')),'hex');
+  if fp<>t.evidence_fingerprint then
+   update reality_internal.owner_capability_employee_schedule_v1
+   set phase='INQUIRY_BLOCKED_NEEDS_PROVIDER_PROOF',
+    inquiry_block_reason='SOURCE_EPOCH_OR_CURRENT_PROOF_UNVERIFIED',
+    inquiry_recorded_at=clock_timestamp()
+   where claim_id=t.claim_id and exact_event_id is null;
+   continue;
+  end if;
+  update reality_internal.owner_capability_employee_schedule_v1
+  set phase='INQUIRY_CLAIMED',inquiry_lease_id=gen_random_uuid(),
+   inquiry_claimed_at=clock_timestamp()
+  where claim_id=t.claim_id and exact_event_id is null
+   and phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF'
+  returning * into t;
+  if not found then continue;end if;
+  update reality_internal.owner_routine_delegations_v1
+  set daily_reserved=case when daily_date=current_date then daily_reserved+1 else 1 end,
+   daily_date=current_date,last_reserved_at=clock_timestamp(),
+   updated_at=clock_timestamp()
+  where owner_id=g.owner_id;
+  return pg_catalog.jsonb_build_object(
+   'status','OWNER_SCHEDULED_CAPABILITY_INQUIRY_LEASED',
+   'owner_id',t.owner_id,'claim_id',t.claim_id,'inquiry_lease_id',t.inquiry_lease_id,
+   'capability_key',t.capability_key,'evidence_fingerprint',t.evidence_fingerprint,
+   'source_url',t.source_url,'source_last_seen_at',t.source_last_seen_at,
+   'source_title',t.source_title,'source_kind',t.capability_kind,
+   'assigned_employee',t.assigned_employee,
+   'independent_reviewer',t.independent_reviewer,
+   'investigation_scope',t.investigation_scope,
+   'independent_test_requirement',t.independent_test_requirement,
+   'source_observation',found_item,
+   'scope',g.scope,'model_inquiry_authorized',true,
+   'original_job_created',false,'verified_current_gap',false,
+   'execution_authorized',false,'installation_authorized',false,
+   'production_changed',false);
+ end loop;
+ return pg_catalog.jsonb_build_object(
+  'status','NO_STANDING_SCHEDULED_CAPABILITY_INQUIRY_DUE',
+  'model_inquiry_authorized',false,'original_job_created',false,
+  'verified_current_gap',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+end $fn$;
+
+create or replace function reality_internal.record_scheduled_capability_inquiry_shared_v1(
+ p_owner_id uuid,p_claim_id uuid,p_inquiry_lease_id uuid,
+ p_capability_key text,p_evidence_fingerprint text,
+ p_inquiry_model_response_id text,p_source_kind text,
+ p_source_proof_sha256 text,p_question text,
+ p_findings text,p_next_evidence_action text,p_exact boolean)
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+declare t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+ proof jsonb;hash text;
+begin
+ if current_user<>'service_role' or p_owner_id is null or
+  p_claim_id is null or p_inquiry_lease_id is null or
+  p_capability_key is null or
+  coalesce(p_evidence_fingerprint,'') !~ '^[a-f0-9]{64}$' or
+  coalesce(p_inquiry_model_response_id,'') !~ '^resp_[A-Za-z0-9_-]{4,160}$' or
+  coalesce(p_source_kind,'') not in ('GITHUB_ISSUE_INDEPENDENT_READBACK',
+   'HISTORICAL_SOURCE_REQUIRES_CURRENT_PROVIDER_READBACK') or
+  (p_source_proof_sha256 is not null and
+   p_source_proof_sha256 !~ '^sha256:[a-f0-9]{64}$') or
+  length(trim(coalesce(p_question,''))) not between 15 and 1000 or
+  length(trim(coalesce(p_findings,''))) not between 30 and 1500 or
+  length(trim(coalesce(p_next_evidence_action,''))) not between 30 and 1600
+ then raise exception 'SCHEDULED_CAPABILITY_INQUIRY_EXACT_EVIDENCE_REQUIRED';end if;
+ select * into t
+ from reality_internal.owner_capability_employee_schedule_v1
+ where owner_id=p_owner_id and claim_id=p_claim_id
+  and capability_key=p_capability_key
+  and evidence_fingerprint=p_evidence_fingerprint
+  and inquiry_lease_id=p_inquiry_lease_id
+  and phase='INQUIRY_CLAIMED'
+  and (exact_event_id is not null)=p_exact
+ for update;
+ if not found then raise exception 'SCHEDULED_CAPABILITY_INQUIRY_LEASE_STALE';end if;
+ if not exists(select 1 from reality_internal.owner_routine_delegations_v1 g
+  where g.owner_id=p_owner_id and g.enabled=true
+   and g.expires_at>clock_timestamp()
+   and g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1')
+ then raise exception 'SCHEDULED_CAPABILITY_OWNER_GRANT_REVOKED';end if;
+ proof:=pg_catalog.jsonb_build_object(
+  'owner_id',p_owner_id,'claim_id',p_claim_id,
+  'inquiry_lease_id',p_inquiry_lease_id,'capability_key',p_capability_key,
+  'source_fingerprint',p_evidence_fingerprint,
+  'assigned_employee',t.assigned_employee,
+  'independent_reviewer',t.independent_reviewer,
+  'model_response_id',p_inquiry_model_response_id,
+  'source_kind',p_source_kind,'source_proof_sha256',p_source_proof_sha256,
+  'question',p_question,'findings',p_findings,
+  'next_evidence_action',p_next_evidence_action,
+  'independent_current_gap_verified',false,
+  'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false);
+ hash:='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(proof::text,'UTF8')),'hex');
+ update reality_internal.owner_capability_employee_schedule_v1
+ set phase='INQUIRY_RECORDED_NEEDS_INDEPENDENT_GAP_PROOF',
+  inquiry_recorded_at=clock_timestamp(),
+  inquiry_model_response_id=p_inquiry_model_response_id,
+  inquiry_receipt_sha256=hash,
+  inquiry_source_proof_sha256=p_source_proof_sha256,
+  inquiry_source_kind=p_source_kind,
+  inquiry_question=trim(p_question),
+  inquiry_findings=trim(p_findings),
+  inquiry_next_evidence_action=trim(p_next_evidence_action)
+ where owner_id=p_owner_id and claim_id=p_claim_id
+  and inquiry_lease_id=p_inquiry_lease_id and phase='INQUIRY_CLAIMED'
+  and (exact_event_id is not null)=p_exact
+ returning * into t;
+ if not found then raise exception 'SCHEDULED_CAPABILITY_INQUIRY_REPLAY';end if;
+ return pg_catalog.jsonb_build_object(
+  'status','OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED',
+  'owner_id',t.owner_id,'claim_id',t.claim_id,
+  'capability_key',t.capability_key,
+  'assigned_employee',t.assigned_employee,
+  'independent_reviewer',t.independent_reviewer,
+  'inquiry_receipt_sha256',t.inquiry_receipt_sha256,
+  'inquiry_source_kind',t.inquiry_source_kind,
+  'model_response_id',t.inquiry_model_response_id,
+  'independent_current_gap_verified',false,
+  'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+end $fn$;
+create or replace function public.reality_block_scheduled_capability_inquiry_v1(
+ p_owner_id uuid,p_claim_id uuid,p_inquiry_lease_id uuid,
+ p_reason text)
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+begin
+ if current_user<>'service_role' or p_owner_id is null or
+  p_claim_id is null or p_inquiry_lease_id is null or
+  p_reason not in ('SOURCE_PROVIDER_UNAVAILABLE',
+   'MODEL_OR_REVIEW_PROOF_UNAVAILABLE','SIGNED_WORKER_INQUIRY_TIMED_OUT')
+ then raise exception 'CAPABILITY_INQUIRY_FAILURE_OWNER_SCOPE_REQUIRED';end if;
+ update reality_internal.owner_capability_employee_schedule_v1
+ set phase='INQUIRY_BLOCKED_NEEDS_PROVIDER_PROOF',
+  inquiry_block_reason=p_reason,
+  inquiry_recorded_at=clock_timestamp()
+ where owner_id=p_owner_id and claim_id=p_claim_id
+  and inquiry_lease_id=p_inquiry_lease_id and exact_event_id is null
+  and phase='INQUIRY_CLAIMED';
+ return pg_catalog.jsonb_build_object(
+  'status','OWNER_SCHEDULED_CAPABILITY_INQUIRY_BLOCKED',
+  'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+end $fn$;
+
+-- Legacy receipts remain supported for rows never carried by this exact path.
+create or replace function public.reality_record_scheduled_capability_inquiry_v1(
+ p_owner_id uuid,p_claim_id uuid,p_inquiry_lease_id uuid,
+ p_capability_key text,p_evidence_fingerprint text,
+ p_inquiry_model_response_id text,p_source_kind text,
+ p_source_proof_sha256 text,p_question text,
+ p_findings text,p_next_evidence_action text)
+returns jsonb language sql security invoker set search_path to '' as $fn$
+ select reality_internal.record_scheduled_capability_inquiry_shared_v1(
+  p_owner_id,p_claim_id,p_inquiry_lease_id,p_capability_key,p_evidence_fingerprint,
+  p_inquiry_model_response_id,p_source_kind,p_source_proof_sha256,
+  p_question,p_findings,p_next_evidence_action,false);
+$fn$;
+
+revoke all on function reality_internal.record_scheduled_capability_inquiry_shared_v1(
+ uuid,uuid,uuid,text,text,text,text,text,text,text,text,boolean) from public,anon,authenticated;
+grant execute on function reality_internal.record_scheduled_capability_inquiry_shared_v1(
+ uuid,uuid,uuid,text,text,text,text,text,text,text,text,boolean) to service_role;
+
+create or replace function public.reality_prepare_exact_standing_capability_inquiry_v1(
+ p_owner_id uuid,p_claim_id uuid,p_evidence_fingerprint text)
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+declare t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+begin
+ if current_user<>'service_role' then
+  raise exception 'EXACT_STANDING_INQUIRY_SERVICE_REQUIRED';
+ end if;
+ select s.* into t from reality_internal.owner_capability_employee_schedule_v1 s
+ join reality_internal.owner_routine_delegations_v1 g on g.owner_id=s.owner_id
+ where s.owner_id=p_owner_id and s.claim_id=p_claim_id
+  and s.evidence_fingerprint=p_evidence_fingerprint
+  and s.exact_event_id is not null
+  and s.phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF'
+  and g.enabled and g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  and g.activated_at=s.exact_grant_activated_at and g.expires_at=s.exact_grant_expires_at
+  and g.expires_at>clock_timestamp();
+ if not found then
+  return pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_HELD',
+   'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+ end if;
+ return pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_DELIVERY_READY',
+  'owner_id',t.owner_id,'event_id',t.exact_event_id,'claim_id',t.claim_id,
+  'schedule_binding_sha256',t.exact_schedule_binding_sha256,
+  'authority_receipt_sha256',t.exact_authority_receipt_sha256,
+  'evidence_fingerprint',t.evidence_fingerprint,
+  'verified_current_gap',false,'original_job_created',false,
+  'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+end $fn$;
+
+create or replace function reality_internal.reconcile_stalled_scheduled_capability_inquiries_v1()
+returns text language plpgsql security invoker set search_path to '' as $fn$
+declare n integer;
+begin
+ update reality_internal.owner_capability_employee_schedule_v1
+ set phase='INQUIRY_BLOCKED_NEEDS_PROVIDER_PROOF',
+  inquiry_block_reason='SIGNED_WORKER_INQUIRY_TIMED_OUT',
+  inquiry_recorded_at=clock_timestamp()
+ where phase='INQUIRY_CLAIMED' and exact_event_id is null
+ and inquiry_claimed_at<clock_timestamp()-interval '10 minutes';
+ get diagnostics n=row_count;
+ return 'SCHEDULED_CAPABILITY_INQUIRY_STALE_CLAIMS_FENCED_'||n;
+end $fn$;
+
+create or replace function public.reality_exact_standing_capability_inquiry_v1(
+ p_operation text,p_payload jsonb)
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+declare
+ t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+ g reality_internal.owner_routine_delegations_v1%rowtype;
+ v_owner uuid; v_claim uuid; v_event uuid; v_worker uuid;
+ v_fingerprint text; v_schedule text; v_authority text; v_stage text;
+ v_binding jsonb; v_held jsonb; v_result jsonb; v_feed jsonb; v_item jsonb;
+ v_reclaim boolean:=false;
+ v_scope text:='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1';
+ v_uuid text:='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
+ v_sha text:='^sha256:[a-f0-9]{64}$';
+begin
+ if current_user<>'service_role' then
+  raise exception 'EXACT_STANDING_INQUIRY_SERVICE_REQUIRED';
+ end if;
+ if pg_catalog.jsonb_typeof(p_payload) is distinct from 'object'
+  or coalesce(p_operation,'') not in ('readback','claim','authorize','record')
+  or coalesce(p_payload->>'owner_id','') !~ v_uuid
+  or coalesce(p_payload->>'claim_id','') !~ v_uuid
+  or coalesce(p_payload->>'event_id','') !~ v_uuid
+  or coalesce(p_payload->>'worker_lease_id','') !~ v_uuid
+  or coalesce(p_payload->>'evidence_fingerprint','') !~ '^[a-f0-9]{64}$'
+  or coalesce(p_payload->>'schedule_binding_sha256','') !~ v_sha
+  or coalesce(p_payload->>'authority_receipt_sha256','') !~ v_sha
+ then raise exception 'EXACT_STANDING_INQUIRY_BINDING_REQUIRED'; end if;
+ v_owner:=(p_payload->>'owner_id')::uuid;
+ v_claim:=(p_payload->>'claim_id')::uuid;
+ v_event:=(p_payload->>'event_id')::uuid;
+ v_worker:=(p_payload->>'worker_lease_id')::uuid;
+ v_fingerprint:=p_payload->>'evidence_fingerprint';
+ v_schedule:=p_payload->>'schedule_binding_sha256';
+ v_authority:=p_payload->>'authority_receipt_sha256';
+ v_binding:=pg_catalog.jsonb_build_object('owner_id',v_owner,'claim_id',v_claim,
+  'event_id',v_event,'worker_lease_id',v_worker,
+  'schedule_binding_sha256',v_schedule,'authority_receipt_sha256',v_authority,
+  'evidence_fingerprint',v_fingerprint,'verified_current_gap',false,
+  'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+ v_held:=v_binding||pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_HELD',
+  'model_inquiry_authorized',false);
+ -- Completed history is read-only. No grant renewal is needed to obtain the
+ -- exact historical hash, and a new transport attempt is not a new work lease.
+ if p_operation='readback' then
+  select * into t from reality_internal.owner_capability_employee_schedule_v1
+  where owner_id=v_owner and claim_id=v_claim and exact_event_id=v_event
+   and evidence_fingerprint=v_fingerprint and exact_schedule_binding_sha256=v_schedule
+   and exact_authority_receipt_sha256=v_authority;
+  if not found then return v_held;end if;
+  if t.phase='INQUIRY_RECORDED_NEEDS_INDEPENDENT_GAP_PROOF'
+   and t.inquiry_receipt_sha256 ~ v_sha then
+   return v_binding||pg_catalog.jsonb_build_object(
+    'status','OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED',
+    'inquiry_receipt_sha256',t.inquiry_receipt_sha256,'independent_current_gap_verified',false);
+  end if;
+  return v_held||pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_RECEIPT_NOT_FOUND');
+ end if;
+
+ -- Reserve and inspect exactly one owner/row. Hold the current grant lock
+ -- through claim or final write so a concurrent revoke must serialize.
+ select * into g from reality_internal.owner_routine_delegations_v1
+ where owner_id=v_owner and enabled and scope=v_scope
+  and expires_at>clock_timestamp() for update;
+ if not found then return v_held;end if;
+ select * into t from reality_internal.owner_capability_employee_schedule_v1
+ where owner_id=v_owner and claim_id=v_claim and exact_event_id=v_event
+  and evidence_fingerprint=v_fingerprint and exact_schedule_binding_sha256=v_schedule
+  and exact_authority_receipt_sha256=v_authority
+  and exact_grant_activated_at=g.activated_at and exact_grant_expires_at=g.expires_at
+ for update;
+ if not found or g.expires_at<=clock_timestamp() then return v_held;end if;
+ if p_operation='claim' then
+  if t.phase='INQUIRY_CLAIMED' and
+     t.inquiry_claimed_at>clock_timestamp()-interval '10 minutes' then
+   return v_held||pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_BUSY');
+  end if;
+  -- Resume only a claim interrupted before a model attempt was admitted.
+  -- Once admitted, an ambiguous external model result must never be replayed.
+  v_reclaim:=t.phase='INQUIRY_CLAIMED' and t.inquiry_claimed_at is not null
+   and t.inquiry_claimed_at<=clock_timestamp()-interval '10 minutes'
+   and t.exact_model_admitted_at is null;
+  if not v_reclaim and (t.phase<>'INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF'
+   or t.exact_worker_lease_id is not null or t.planned_inquiry_at>clock_timestamp()
+   or (case when g.daily_date=current_date then g.daily_reserved else 0 end)>=g.max_daily_inquiries)
+  then return v_held;end if;
+ else
+  if t.phase<>'INQUIRY_CLAIMED' or t.exact_worker_lease_id is distinct from v_worker
+   or t.inquiry_lease_id is null or t.inquiry_claimed_at is null
+   or t.inquiry_claimed_at<=clock_timestamp()-interval '10 minutes'
+  then return v_held;end if;
+  if p_operation='authorize' then
+   v_stage:=p_payload->>'stage';
+   if coalesce(v_stage,'') not in ('SOURCE_READBACK','CUSTOMER_MISSION_READ','CONTINUITY_READ','MODEL_INVESTIGATION','RECORD')
+    or p_payload->>'inquiry_lease_id' is distinct from t.inquiry_lease_id::text
+   then return v_held;end if;
+  elsif p_payload->>'p_owner_id' is distinct from v_owner::text
+   or p_payload->>'p_claim_id' is distinct from v_claim::text
+   or p_payload->>'p_inquiry_lease_id' is distinct from t.inquiry_lease_id::text
+   or p_payload->>'p_capability_key' is distinct from t.capability_key
+   or p_payload->>'p_evidence_fingerprint' is distinct from v_fingerprint
+  then return v_held;end if;
+ end if;
+ 
+ -- Check present source validity, never infer current authorization from a
+ -- historical digest or a matching signed transport notice alone.
+ v_feed:=public.reality_read_owner_capability_gap_feed_v1(v_owner);
+ if v_feed->>'status' is distinct from 'OWNER_GAP_INTAKE_RECONCILED'
+  or v_feed->>'owner_id' is distinct from v_owner::text
+  or v_feed->>'ok' is distinct from 'true' or v_feed->>'read_only' is distinct from 'true'
+  or v_feed->>'production_changed' is distinct from 'false'
+  or pg_catalog.jsonb_typeof(v_feed->'items') is distinct from 'array'
+ then return v_held;end if;
+ select value into v_item from pg_catalog.jsonb_array_elements(v_feed->'items') value
+ where value->>'key'=t.capability_key
+  and value->>'source_url'=t.source_url
+  and value->>'executable_job'='false' and value->>'verified_missing_capability'='false'
+  and value->>'installation_authorized'='false'
+  and pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(value::text,'UTF8')),'hex')=v_fingerprint
+ limit 1;
+ if not found or g.expires_at<=clock_timestamp() then return v_held;end if;
+ if p_operation<>'claim' and t.inquiry_claimed_at<=clock_timestamp()-interval '10 minutes'
+ then return v_held;end if;
+
+ if p_operation='authorize' then
+  if v_stage='MODEL_INVESTIGATION' then
+   update reality_internal.owner_capability_employee_schedule_v1
+   set exact_model_admitted_at=clock_timestamp()
+   where owner_id=v_owner and claim_id=v_claim and exact_event_id=v_event
+    and exact_worker_lease_id=v_worker and inquiry_lease_id=t.inquiry_lease_id
+    and exact_model_admitted_at is null;
+   if not found then return v_held;end if;
+  elsif v_stage='RECORD' and t.exact_model_admitted_at is null then
+   return v_held;
+  end if;
+  return v_binding||pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_STAGE_AUTHORIZED',
+   'stage',v_stage,'inquiry_lease_id',t.inquiry_lease_id,'model_inquiry_authorized',true);
+ end if;
+ if p_operation='record' then
+  if t.exact_model_admitted_at is null then return v_held;end if;
+  v_result:=reality_internal.record_scheduled_capability_inquiry_shared_v1(
+   v_owner,v_claim,t.inquiry_lease_id,t.capability_key,v_fingerprint,
+   p_payload->>'p_inquiry_model_response_id',p_payload->>'p_source_kind',
+   p_payload->>'p_source_proof_sha256',p_payload->>'p_question',
+   p_payload->>'p_findings',p_payload->>'p_next_evidence_action',true);
+  return v_result||v_binding;
+ end if;
+
+ update reality_internal.owner_capability_employee_schedule_v1
+ set phase='INQUIRY_CLAIMED',exact_worker_lease_id=v_worker,
+  inquiry_lease_id=gen_random_uuid(),inquiry_claimed_at=clock_timestamp()
+ where owner_id=v_owner and claim_id=v_claim and exact_event_id=v_event
+  and ((not v_reclaim and phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF')
+   or (v_reclaim and phase='INQUIRY_CLAIMED' and exact_model_admitted_at is null))
+ returning * into t;
+ if not found then return v_held;end if;
+ if not v_reclaim then
+ update reality_internal.owner_routine_delegations_v1
+ set daily_reserved=case when daily_date=current_date then daily_reserved+1 else 1 end,
+  daily_date=current_date,last_reserved_at=clock_timestamp(),updated_at=clock_timestamp()
+ where owner_id=v_owner;
+ end if;
+ return v_binding||pg_catalog.jsonb_build_object(
+  'status','OWNER_SCHEDULED_CAPABILITY_INQUIRY_LEASED','inquiry_lease_id',t.inquiry_lease_id,
+  'capability_key',t.capability_key,'source_url',t.source_url,'source_last_seen_at',t.source_last_seen_at,
+  'source_title',t.source_title,'source_kind',t.capability_kind,'assigned_employee',t.assigned_employee,
+  'independent_reviewer',t.independent_reviewer,'investigation_scope',t.investigation_scope,
+  'independent_test_requirement',t.independent_test_requirement,'source_observation',v_item,
+  'scope',g.scope,'model_inquiry_authorized',true);
+end $fn$;
+
+revoke all on function public.reality_prepare_exact_standing_capability_inquiry_v1(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.reality_prepare_exact_standing_capability_inquiry_v1(uuid,uuid,text) to service_role;
+revoke all on function public.reality_exact_standing_capability_inquiry_v1(text,jsonb) from public,anon,authenticated;
+grant execute on function public.reality_exact_standing_capability_inquiry_v1(text,jsonb) to service_role;
