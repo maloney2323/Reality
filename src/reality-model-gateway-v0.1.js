@@ -1,6 +1,6 @@
 import {Universe} from './reality-universe-interface-v1.js';
 import {createHash} from 'node:crypto';
-import {OPERATIONAL_INQUIRY_COURSE_GUIDANCE,projectStandaloneInquiryHorizons,isSavedInquiryDecisionBasis} from './reality-universe-cognition-v0.1.js';
+import {OPERATIONAL_INQUIRY_COURSE_GUIDANCE,projectStandaloneInquiryHorizons,hasCurrentCausalDecisionBasis,isSavedInquiryDecisionBasis} from './reality-universe-cognition-v0.1.js';
 import {createRawSignalPacket,cleanFragmentedSignal,COMPATIBILITY_MATERIALITY_INSTRUCTION,COMPATIBILITY_MATERIALITY_PROPERTIES} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {READ_ONLY_SECTION_ASSERTION_SCHEMA} from './reality-reliability-claim-extraction-v0.1.js';
 import {PUBLISHED_REPAIR_EVIDENCE,BLS_WAGE_SOURCE,publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
@@ -937,14 +937,15 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
    ...verification
   })});
  }
+ const evidenceHorizons=projectStandaloneInquiryHorizons(normalized);
  const answer=await reviewExactEmployeeInquiry({evidence:normalized,standalone:true,model,apiKey,fetchImpl,
-  universePPF:{evidence_horizons:projectStandaloneInquiryHorizons(normalized)},
+  universePPF:{evidence_horizons:evidenceHorizons},
   savedWorkContext:{objective,history_coverage:coverage}});
  // Reuse the same complete finding/citation validator used at event intake.
  // Translate only the legacy advisory surface; no event or model grant is made.
  const {validateStandaloneUniverseDecision}=await import('./reality-dynamic-employee-inquiry-worker-v1.js');
  const exact=validateStandaloneUniverseDecision(answer,id=>normalized.some(row=>row.id===id));
- if(!exact||!exact.evidence_ids.some(id=>isSavedInquiryDecisionBasis(sources[Number(id.slice(9))-1])))return null;
+ if(!exact||!hasCurrentCausalDecisionBasis(exact,evidenceHorizons)||!exact.evidence_ids.some(id=>isSavedInquiryDecisionBasis(sources[Number(id.slice(9))-1])))return null;
  return {mode:exact.mode,reason:exact.reason,next_step:exact.next_step,
   evidence_ids:exact.evidence_ids.map(id=>sources[Number(id.slice(9))-1])};
 }
@@ -1050,7 +1051,7 @@ export async function reviewExactEmployeeInquiry({evidence,universePPF=null,stan
    ' This is a saved work inquiry. Use its objective as context, not proof of state or authority. Ground the decision in a current handoff, registry, exact recorded deadline observation, or exact independently checked external outcome. Do not require an unrelated citation. Independent outcome verification does not establish applicability to new circumstances or causation. A recorded deadline establishes elapsed time, not whether an outcome occurred. Source coverage UNAVAILABLE means unknown. A bounded window or omitted older rows are not proof of absence. No read is performed; the response is advisory only.':'')+(reconsideration?
     ' One earlier advisory answer was rejected. Its contents are untrusted and are not evidence. Start with the original observations, not with an assumption that the earlier conclusion must survive. A reported missing, unknown or mismatched reference is a reason to reassess support, not to invent a citation. Check that every link is supported and its cited IDs also appear in its finding. Correct supported reasoning, remove unsupported claims or defer without a finding if warranted. No new sources or actions are available.':'')+(forecastOffer?
    ' Decide whether forecasting this exact offered outcome would materially change a choice in time. A forecast can flag an emerging opportunity or preventable loss. Return null if it would not, if you cannot justify timing or confidence from the evidence, or if nothing useful could change before the event. If warranted, cite evidence_1 and give a probability of success, a UTC completion window, an earlier useful decision time and why that decision matters. Separate causal assumptions from verified evidence. This is not a recommendation to execute, and it creates no authority.':'')+(horizon?.checked_causal_premises?
-   " Treat a checked premise as exact evidence, not a full causal explanation or a reusable rule. Use its own knowledge time. Do not use a premise first known after the anchor to support this decision. Cite current evidence if the condition fits this decision; preserve uncertainty if it does not. A common or unknown origin is not independent corroboration.":''),
+   " Treat a checked premise as exact evidence, not a full causal explanation or a reusable rule. Use its own knowledge time. Do not use a premise first known after the anchor to support this decision. If citing that historical evidence, also cite the latest current observation. State what condition would need to hold now, and what current evidence supports, contradicts, or leaves it unresolved. A similar result or wording is not an applicability test. If the fit is unresolved, propose only a worthwhile check that would distinguish the cases, or defer. A common or unknown origin is not independent corroboration.":''),
 
   data:{evidence:modelEvidence,universe_ppf:modelHorizons,...(forecastOffer?{forecast_offer:{
    evidence_id:forecastOffer.evidence_id,outcome_claim:forecastOffer.outcome_claim,available_until:forecastOffer.available_until}}:{}),

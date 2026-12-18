@@ -812,7 +812,7 @@ export async function stimulateStandaloneUniverse({
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
- const [{createHash},{inspectSignalIntegrity,inspectInternalSignalTransfer},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
+ const [{createHash},{inspectSignalIntegrity,inspectInternalSignalTransfer},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons,hasCurrentCausalDecisionBasis},
   {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
@@ -1051,6 +1051,7 @@ export async function stimulateStandaloneUniverse({
   if(!output||typeof output!=='object'||Array.isArray(output))return null;
   const {forecast,...advisory}=output;
   const decision=validateStandaloneUniverseDecision(advisory,validId);
+  if(decision&&!hasCurrentCausalDecisionBasis(decision,evidenceHorizons))return null;
   if(result.forecastOffer&&forecast!=null){
    const fields=['success_probability','expected_from','expected_by','decision_before','decision_value',
     'rationale','causal_assumptions','reconsider_when'];

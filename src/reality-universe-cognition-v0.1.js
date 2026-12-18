@@ -567,6 +567,18 @@ export function projectStandaloneInquiryHorizons(rows) {
  };
 }
 
+// Citation shape is a minimum grounding check, not proof of applicability.
+export function hasCurrentCausalDecisionBasis(decision,horizon) {
+ const causal=horizon?.checked_causal_premises;
+ if(!causal)return true;
+ const prior=new Set([...causal.known_by_anchor,...causal.known_after_anchor].map(row=>row.evidence_id));
+ const current=horizon.selected_source_read?.current_evidence_id??horizon.anchor_id;
+ const grounded=ids=>!ids.some(id=>prior.has(id))||
+  (!prior.has(current)&&ids.includes(current));
+ return grounded(decision.evidence_ids)&&
+  (decision.findings??[]).every(finding=>grounded(finding.evidence_ids));
+}
+
 export function projectOperationalInquiryHorizon({
   binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
   scopedDiscovery=false, priorSourceReadback=null,

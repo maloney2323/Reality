@@ -418,10 +418,13 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   source_receipt_sha256:sha('3'),known_at:Date.parse('2026-03-01T22:00:00.000Z'),scope:'EXACT_CHECKED_PREMISE_ONLY',
   evidence_origin_relationship:'ORIGIN_RELATION_UNKNOWN',origin_independence_established:false};
  const compared={...comparison,causal_conclusion_established:false,independently_checked_causal_premises:[causal]};
- for(const {verified,recorded,visible,feedback} of [
+ for(const {verified,recorded,visible,feedback,advice} of [
   {verified:checkedAt,recorded:checkedAt,visible:true},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:comparison},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'history_only'},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'unsupported_finding'},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:compared,advice:'current_condition'},
   {verified:checkedAt,recorded:checkedAt,visible:true,feedback:{...compared,independently_checked_causal_premises:[{...causal,evidence_origin_relationship:'COMMON_RECORDED_ORIGIN'}]}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,independently_checked_causal_premises:[{...causal,origin_independence_established:true}]}},
   {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...compared,causal_conclusion_established:true}},
@@ -434,7 +437,7 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   {verified:checkedAt,recorded:laterAt,visible:false},
   {verified:laterAt,recorded:laterAt,visible:false}
  ]){
-  let reviewed=0;
+  let reviewed=0,writes=0;
   const base={...common,...release};
   const callback=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},
    now:()=>Date.parse('2026-03-02T00:10:00.000Z'),
@@ -451,9 +454,15 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
       current_applicability_established:false}],known_after_anchor:[],transferable_lesson_established:false});
      assert.equal(input.universePPF.evidence_horizons.past.independently_checked_outcomes[0].verification_known_at,checkedAt);
     }else assert.equal(index,undefined);
-    return null; // No language-model answer, simulated or otherwise.
+    if(!advice)return null;
+    return {mode:'defer',reason:'The old dependency result does not establish the cause in this release.',
+     next_step:'',evidence_ids:advice==='history_only'?['evidence_2']:['evidence_1','evidence_2'],
+     findings:advice==='history_only'?[]:[{kind:'MATERIAL_UNCERTAINTY',
+      finding:'The old dependency result does not resolve the new readiness review.',
+      reconsider_if:'The current release provides evidence about use of that dependency.',
+      evidence_ids:advice==='unsupported_finding'?['evidence_2']:['evidence_1','evidence_2']}]};
    },
-   invokeLedger:async phase=>{
+   invokeLedger:async (phase,req)=>{
     if(phase==='claim')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
      scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};
     if(phase==='read')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
@@ -462,11 +471,17 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
       evidence_basis_sha256:sha('8'),observation:'A different release entered readiness review.'}],
      external_experiences:[{observation:old,verification:{...proof,verified_at:verified,known_at:recorded,actual_event_at:actual},
       ...(feedback?{forecastComparison:feedback}:{})}]};
-    assert.fail('No advisory write without a model decision');
+    assert.equal(advice,'current_condition');writes++;
+    const decision=JSON.parse(req.decision_text);
+    assert.deepEqual(decision.findings[0].evidence_ids,['evidence_1','evidence_2']);
+    return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:req.basis_sha256,decision_sha256:req.decision_sha256,decision_receipt_sha256:sha('d'),decision};
    }});
   const result=await callback(release,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
   assert.equal(reviewed,visible?1:0);
-  assert.equal(result.status,visible?'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND':'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+  assert.equal(writes,advice==='current_condition'?1:0);
+  assert.equal(result.status,advice==='current_condition'?'UNIVERSE_WAKE_DECISION_RECORDED':
+   visible?'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND':'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  }
 });
 
