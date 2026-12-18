@@ -7111,7 +7111,30 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   el('privatePinnedRehearsalRegister').hidden=true;
   el('privatePinnedRehearsalRegister').onclick=null;
   title.textContent='Isolated rehearsal scope';body.textContent='';
-  if(!yes||realityCurrentRoute()!=='chat'||new URLSearchParams(location.search).get('review')!=='RLT-01')return;
+  if(!yes||realityCurrentRoute()!=='chat')return;
+  const reviewId=new URLSearchParams(location.search).get('review');
+  if(reviewId==='PPF-RELEASE-01'){
+   panel.hidden=false;title.textContent='Universe PPF release evidence';body.textContent='Checking the exact scope…';
+   try{
+    const r=await fetch('/api/reality/personal-chat?scope_review=PPF-RELEASE-01',{
+     credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});
+    const out=await r.json(),s=out?.scope;
+    if(read!==pinnedRehearsalRead)return;
+    if(!r.ok||out?.ok!==true||s?.status!=='ISOLATED_PPF_RELEASE_EVIDENCE_REVIEW_ONLY'||
+       s.review_id!==reviewId||typeof s.scope!=='string'||typeof s.hold!=='string'||
+       ['owner_approval_ready','provider_read_authorized','execution_authorized','installation_authorized',
+        'shift_started','model_inquiry_authorized','production_changed'].some(key=>s[key]!==false)||
+       s.verifier?.repository!=='maloney2323/Reality'||s.verifier?.run_id!=='50180424580'||
+       s.verifier?.attempt!==1||s.verifier?.job_id!=='154751544021')throw Error('PPF_RELEASE_SCOPE_UNVERIFIED');
+    body.textContent=s.scope+' '+s.hold;
+   }catch{
+    if(read!==pinnedRehearsalRead)return;
+    body.textContent='The exact release evidence scope could not be verified. Nothing was approved.';
+    retry.hidden=false;
+   }
+   return;
+  }
+  if(reviewId!=='RLT-01')return;
   panel.hidden=false;body.textContent='Checking the pinned scope…';
   try{
    const r=await fetch('/api/reality/personal-chat?scope_review=RLT-01',{

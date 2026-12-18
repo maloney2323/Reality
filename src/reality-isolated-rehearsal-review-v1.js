@@ -32,3 +32,24 @@ function pinnedScope(){
    finish:'Require an independent final Ledger receipt and outcome returned to Universe. Duplicate delivery must not add a claim, dispatch or receipt. No live #308, production change or release promotion.',
    shift_started:false,execution_authorized:false,installation_authorized:false,signed_approval_ready:false});
 }
+
+const ppfReleaseHead='98ad939d63ac8ae4fd7a2f6695ece13ff93f33d5';
+export function projectIsolatedPpfReleaseEvidenceScope(){
+ return Object.freeze({
+  status:'ISOLATED_PPF_RELEASE_EVIDENCE_REVIEW_ONLY',review_id:'PPF-RELEASE-01',
+  preview:Object.freeze({id:'dpl_DnUyWSRoxYJ5T4Tt1gL8V9VBCK8h',revision:ppfReleaseHead}),
+  verifier:Object.freeze({
+   repository:'maloney2323/Reality',run_id:'50180424580',attempt:1,job_id:'154751544021',
+   revision:ppfReleaseHead,result_field:'conclusion'
+  }),
+  scope:'Read one existing isolated preview’s deployment state and one GitHub Actions job result for the same code revision. A ready preview is not an independently accepted release.',
+  hold:'The hosted approval writer and a trusted release observation receipt are not yet verified. There is no action to approve on this card.',
+  owner_approval_ready:false,provider_read_authorized:false,execution_authorized:false,
+  installation_authorized:false,shift_started:false,model_inquiry_authorized:false,production_changed:false
+ });
+}
+export function directIsolatedPpfReleaseEvidenceScope({session,env=process.env}={}){
+ if(env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+    !env.VERCEL_DEPLOYMENT_ID||!directIsolatedRehearsalScope({session,env}))return null;
+ return projectIsolatedPpfReleaseEvidenceScope();
+}
