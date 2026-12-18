@@ -135,3 +135,27 @@ test('missing claim or lost admission cannot publish a candidate judgment',async
   assert.equal(called,kind==='no claim'?0:1);
  }
 });
+
+test('both Cleaner checkpoints preserve contradictions without letting the judge change the original or confer authority',async()=>{
+ const s=snapshot();
+ s.signals[0].description='Dock desk: delivery is claimed complete.\nCarrier: delivery is NOT confirmed.';
+ const extra={...s.signals[0],ref:id(9),known_at:125,description:'Carrier states the record is ambiguous.',
+  source_receipt_sha256:id(10)};
+ s.signals.push(extra);
+ let checkpoint;
+ const result=await call(s,{observeTransfer:value=>{checkpoint=value;},judge:async(packet)=>{
+  assert.equal(packet.signals[0].description,s.signals[0].description);
+  assert.equal(packet.signals[1].source_receipt_sha256,id(10));
+  assert.equal(packet.signals[1].description,extra.description);
+  packet.signals[0].description='Altered working copy';
+  return {decision:'WAIT',why_now:'The disputed delivery is not established.'};
+ }});
+ assert.equal(result.status,'WAIT');
+ assert.equal(s.signals[0].description,'Dock desk: delivery is claimed complete.\nCarrier: delivery is NOT confirmed.');
+ assert.equal(checkpoint.output.parent_packet_id,checkpoint.input[0].packet_id);
+ assert.equal(checkpoint.semantic_accuracy_verified,false);
+ assert.equal(checkpoint.execution_authorized,false);
+ assert.equal(checkpoint.output.interpretation_status,'CANDIDATE_NOT_VERIFIED');
+ assert.notEqual(checkpoint.output.raw_content_digest,checkpoint.input[0].raw_content_digest);
+ assert.equal(result.learning_established,false);
+});

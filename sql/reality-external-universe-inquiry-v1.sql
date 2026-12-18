@@ -347,6 +347,7 @@ ALTER TABLE reality_internal.external_verifier_recheck_judgment_v1
  ADD COLUMN IF NOT EXISTS previous_check_allowance_id uuid UNIQUE
   REFERENCES reality_internal.external_verifier_recheck_judgment_v1(allowance_id)
   CHECK (previous_check_allowance_id<>allowance_id),
+ ADD COLUMN IF NOT EXISTS signal_checkpoint jsonb,
  ADD COLUMN IF NOT EXISTS check_lease_id uuid,
  ADD COLUMN IF NOT EXISTS check_lease_until timestamptz,
  ADD COLUMN IF NOT EXISTS check_started_at timestamptz,
@@ -358,7 +359,13 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
   'ref','sha256:'||encode(sha256(convert_to(jsonb_build_array(p.allowance_id,p.check_receipt)::text,'UTF8')),'hex'),
   'known_at',p.check_receipt->'known_at_ms',
   'description',CASE p.check_receipt->>'status'
-   WHEN 'ADAPTIVE_CHECK_UNRESOLVED' THEN 'The preceding independent attempt did not establish an outcome. This is uncertainty, not disproof.'
+   WHEN 'ADAPTIVE_CHECK_UNRESOLVED' THEN
+    'The preceding independent attempt did not establish an outcome. This is uncertainty, not disproof.'||
+    CASE p.check_receipt->>'source_assessment_reason'
+     WHEN 'SOURCE_PENDING' THEN ' The source reported the record as pending.'
+     WHEN 'SOURCE_INCONCLUSIVE' THEN ' The source reported inconclusive evidence.'
+     WHEN 'SOURCE_RECORD_AMBIGUOUS' THEN ' The source reported an ambiguous record.'
+     ELSE '' END
    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
   END,
   'source_receipt_sha256',p.check_receipt->'source_receipt_sha256')
@@ -401,7 +408,7 @@ DECLARE
  observed reality_internal.external_business_observation_outbox_v1%rowtype;
  now_scope record; old_scope record;
  source_grant reality_internal.external_outcome_source_allowance_v1%rowtype;
- packet jsonb; followup jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
+ packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
 BEGIN
  IF phase IS NULL OR phase NOT IN ('claim','read','record') THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_verifier_recheck_candidate_v1
@@ -500,6 +507,30 @@ BEGIN
     'useful_until',floor(extract(epoch from ad.useful_until)*1000)::bigint,
     'offer_expires_at',floor(extract(epoch from end_time)*1000)::bigint)));
  IF phase='read' THEN RETURN packet; END IF;
+ advisory:=p_result-'signal_checkpoint';
+ checkpoint:=p_result->'signal_checkpoint';
+ IF p_result?'signal_checkpoint' THEN
+  IF jsonb_typeof(checkpoint) IS DISTINCT FROM 'object' OR octet_length(checkpoint::text)>5000
+   OR (checkpoint-ARRAY['input_digest','output_digest','output_text','input_packet','output_packet',
+       'parent_packet','semantic_accuracy_verified','execution_authorized'])<>'{}'::jsonb
+   OR checkpoint->'semantic_accuracy_verified' IS DISTINCT FROM 'false'::jsonb
+   OR checkpoint->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+   OR coalesce(checkpoint->>'input_digest','') !~ '^sha256:[0-9a-f]{64}$'
+   OR coalesce(checkpoint->>'input_packet','') !~ '^rsp:[0-9a-f]{32}$'
+   OR coalesce(checkpoint->>'output_packet','') !~ '^rsp:[0-9a-f]{32}$'
+   OR checkpoint->>'parent_packet' IS DISTINCT FROM checkpoint->>'input_packet'
+   OR checkpoint->>'output_digest' IS DISTINCT FROM
+       'sha256:'||encode(sha256(convert_to(checkpoint->>'output_text','UTF8')),'hex')
+  THEN RETURN NULL; END IF;
+  BEGIN
+   IF (checkpoint->>'output_text')::jsonb IS DISTINCT FROM advisory THEN RETURN NULL; END IF;
+  EXCEPTION WHEN invalid_text_representation THEN RETURN NULL; END;
+  -- The Ledger records its own current evidence basis independently
+  -- instead of accepting the inspector's input digest as evidence proof.
+  checkpoint:=(checkpoint-'output_text')||jsonb_build_object('ledger_basis_sha256','sha256:'||
+   encode(sha256(convert_to((packet-'expires_at'-'admission_ref')::text,'UTF8')),'hex'));
+ END IF;
+ p_result:=advisory;
  IF jsonb_typeof(p_result) IS DISTINCT FROM 'object' OR octet_length(p_result::text)>5000
    OR p_result->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
    OR p_result->'external_read_authorized' IS DISTINCT FROM 'false'::jsonb
@@ -529,7 +560,8 @@ BEGIN
  THEN RETURN NULL; END IF;
  IF ad.receipt IS NOT NULL AND ad.receipt IS DISTINCT FROM p_result THEN RETURN NULL; END IF;
  IF ad.receipt IS NULL THEN
-  UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET receipt=p_result WHERE allowance_id=ad.allowance_id;
+  UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET receipt=p_result,signal_checkpoint=checkpoint
+   WHERE allowance_id=ad.allowance_id;
  END IF;
  RETURN jsonb_build_object('status','JUDGMENT_RECORDED','receipt',p_result);
 END $judgment$;
@@ -1659,9 +1691,13 @@ BEGIN
   OR j.check_lease_until<=stamp OR j.check_receipt IS NOT NULL THEN RETURN NULL; END IF;
  IF p_phase='adaptive_unresolved' THEN
   IF coalesce(p_payload#>>'{operation,status}','') NOT IN ('EXTERNAL_OUTCOME_NOT_ESTABLISHED','EXTERNAL_OUTCOME_READ_BASIS_CHANGED')
+    OR ((p_payload->'operation')?'reason' AND
+      (p_payload#>>'{operation,status}' IS DISTINCT FROM 'EXTERNAL_OUTCOME_NOT_ESTABLISHED' OR
+       coalesce(p_payload#>>'{operation,reason}','') NOT IN ('SOURCE_PENDING','SOURCE_INCONCLUSIVE','SOURCE_RECORD_AMBIGUOUS')))
   THEN RETURN NULL; END IF;
-  out:=jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
-    'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
+  out:=jsonb_strip_nulls(jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
+    'source_assessment_reason',p_payload#>>'{operation,reason}',
+    'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint));
  ELSIF p_phase='adaptive_record' THEN
   proof:=p_payload#>'{operation,proof}';
   IF jsonb_typeof(proof) IS DISTINCT FROM 'object' OR

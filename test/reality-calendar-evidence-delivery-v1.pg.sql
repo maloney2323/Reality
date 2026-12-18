@@ -810,8 +810,26 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
    IF SQLERRM IS DISTINCT FROM 'rollback elapsed judgment lease' THEN RAISE; END IF;
   END;
-  reply:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
-   wake_request||jsonb_build_object('lease_id',lease,'result',rec));
+  DECLARE marker jsonb:=jsonb_build_object('input_digest',current_receipt,
+     'output_digest','sha256:'||encode(sha256(convert_to(rec::text,'UTF8')),'hex'),'output_text',rec::text,
+     'input_packet','rsp:'||repeat('a',32),'output_packet','rsp:'||repeat('b',32),'parent_packet','rsp:'||repeat('a',32),
+     'semantic_accuracy_verified',false,'execution_authorized',false);
+  BEGIN
+   IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+    wake_request||jsonb_build_object('lease_id',lease,'result',rec||jsonb_build_object('signal_checkpoint',
+     marker||jsonb_build_object('output_text','{"status":"VERIFIED"}')))) IS NOT NULL
+    OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+     wake_request||jsonb_build_object('lease_id',lease,'result',rec||jsonb_build_object('signal_checkpoint',
+     marker||'{"semantic_accuracy_verified":true}'::jsonb))) IS NOT NULL
+   THEN RAISE EXCEPTION 'altered output or manufactured truth passed signal checkpoint'; END IF;
+   reply:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'recheck_record',
+     wake_request||jsonb_build_object('lease_id',lease,'result',rec||jsonb_build_object('signal_checkpoint',marker)));
+   IF NOT EXISTS(SELECT 1 FROM reality_internal.external_verifier_recheck_judgment_v1 j WHERE j.allowance_id=model_allowance
+      AND j.signal_checkpoint->>'output_digest'=marker->>'output_digest'
+      AND j.signal_checkpoint->>'ledger_basis_sha256' ~ '^sha256:[0-9a-f]{64}$'
+      AND NOT (j.signal_checkpoint?'output_text'))
+   THEN RAISE EXCEPTION 'cleaner checkpoint was not stored separately from original evidence'; END IF;
+  END;
   IF reply->>'status' IS DISTINCT FROM 'JUDGMENT_RECORDED'
    OR reply->'receipt' IS DISTINCT FROM rec
    OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS DISTINCT FROM reply

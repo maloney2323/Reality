@@ -1,3 +1,4 @@
+import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 export const EXTERNAL_OUTCOME_TOPIC='reality-universe-independent-outcome-v1';
 // Runs only inside the existing independently controlled Verifier. The
 // caller provides a private Ledger connection and approved source bindings.
@@ -76,7 +77,12 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
       'target_claim_sha256','target_source_system','target_source_ref','target_known_at'])||
       !authorized(current)||!matches(current,exact,sourceFields)||current.expires_at!==allowance.expires_at)
     return held('EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
-   return Object.freeze({...held('EXTERNAL_OUTCOME_NOT_ESTABLISHED'),reason:proof.reason});
+   const assessment=Object.freeze({...held('EXTERNAL_OUTCOME_NOT_ESTABLISHED'),reason:proof.reason});
+   inspectInternalSignalTransfer({inputs:[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:{
+    target_receipt_sha256:scope.target_receipt_sha256,source_ref:proof.source_ref,
+    assessed_at:proof.assessed_at,reason:proof.reason}}],output:assessment,
+    outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:scope.target_receipt_sha256,observedAt:proof.assessed_at});
+   return assessment;
   }
   // A reported event, future expectation, unavailable source, or mere
   // same-provider echo cannot produce an independently checked outcome.
@@ -92,6 +98,12 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
    source_receipt_sha256:proof.source_receipt_sha256,verified_at:proof.verified_at,outcome_check:proof.outcome_check,
    read_only:true,source_read_authorized:true,execution_authorized:false
   });
+  const inputs=[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:proposed},
+    {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:target.target_source_ref,value:{
+     target_receipt_sha256:scope.target_receipt_sha256,target_claim_sha256:target.target_claim_sha256,
+     target_known_at:target.target_known_at}}];
+  inspectInternalSignalTransfer({inputs,output:proposed,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
+   outputRef:scope.target_receipt_sha256,observedAt:proof.verified_at});
   // The verifier host must atomically lock the actual approved source
   // allowance and use that same transaction for the private receipt write.
   const committed=atomicWrite?
@@ -114,6 +126,12 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
    receipt.disposition!==(proposed.outcome_check==='MATCH'?'CONFIRMED':'DISPROVEN')||
    time(receipt.verified_at)!==time(proposed.verified_at))
    return held('EXTERNAL_OUTCOME_VERIFICATION_NOT_RECORDED');
+  // Inspect the exact independently written finding, not inferred success
+  // from a model. The private receipt remains the authority on disposition.
+  inspectInternalSignalTransfer({inputs,output:{verification_id:receipt.verification_id,
+   receipt_sha256:receipt.receipt_sha256,disposition:receipt.disposition,verified_at:receipt.verified_at,
+   source_receipt_sha256:receipt.source_receipt_sha256,execution_authorized:false},
+   outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:receipt.receipt_sha256,observedAt:proof.verified_at});
   return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',
    verification_id:receipt.verification_id,receipt_sha256:receipt.receipt_sha256,
    execution_authorized:false});

@@ -1,3 +1,4 @@
+import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import crypto from 'node:crypto';
 
 export const LEARNING_CHAIN_VERSION = '0.1.1';
@@ -325,7 +326,7 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
     at(o.known_at)>at(v.verified_at)||at(v.verified_at)>asOf||
     (v.known_at!=null&&(!Number.isFinite(at(v.known_at))||at(v.known_at)<at(v.verified_at)||at(v.known_at)>asOf))||
     (o.effective_at!=null&&(!Number.isFinite(at(o.effective_at))||at(o.effective_at)>at(o.known_at))))return null;
- return freeze({
+ const checked=freeze({
   kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
   observation_id:o.observation_id,verification_id:v.verification_id,
   observation_source_ref:o.source_ref,verification_source_ref:v.source_ref,
@@ -336,5 +337,19 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
   current_applicability_verified:false,causal_explanation_verified:false,
   execution_authorized:false
  });
+ // At the Learning Chain boundary, bind the outgoing experience to both
+ // exact input receipts without exposing private fields or changing the
+ // lesson projection. Neither incoming nor outgoing inspection grants trust.
+ inspectInternalSignalTransfer({inputs:[
+  {source:'PROVIDER_OBSERVATION',sourceRef:o.source_ref,value:{
+   observation_id:o.observation_id,claim:o.claim,receipt_sha256:o.receipt_sha256,
+   known_at:o.known_at,effective_at:o.effective_at??null}},
+  {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:v.source_ref,value:{
+   verification_id:v.verification_id,receipt_sha256:v.receipt_sha256,
+   target_claim_sha256:v.target_claim_sha256,target_receipt_sha256:v.target_receipt_sha256,
+   source_receipt_sha256:v.source_receipt_sha256,disposition:v.disposition,standing:v.standing,
+   verified_at:v.verified_at,known_at:v.known_at}}],output:checked,
+  outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:v.receipt_sha256,observedAt:v.known_at??v.verified_at});
+ return checked;
 }
 

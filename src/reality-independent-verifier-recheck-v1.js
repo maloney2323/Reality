@@ -1,3 +1,4 @@
+import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Advisory-only step for the Independent Verifier. The caller must source
 // snapshots from the private Ledger under a one-use review allowance.
 // This contract does not issue that allowance, fetch evidence, or write a verdict.
@@ -53,7 +54,7 @@ function packetFrom(s, now){
 // readAdmission is a private capability (initial read and post-judgment recheck).
 // judge is a separately admitted, bounded semantic reasoner with no tools.
 // This function intentionally does not receive a provider client or a writer.
-export async function assessIndependentVerifierRecheck({readAdmission,judge,now=Date.now}={}){
+export async function assessIndependentVerifierRecheck({readAdmission,judge,observeTransfer,now=Date.now}={}){
   if(typeof readAdmission!=='function')return answer('NOT_ADMITTED');
   const before=await readAdmission();
   const initial=packetFrom(before,now());
@@ -62,6 +63,18 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,now=
   if(!initial.signals.length || !initial.checks.length)return answer('NO_USEFUL_ADMITTED_CHECK');
   if(typeof judge!=='function')return answer('JUDGMENT_UNAVAILABLE');
   let result;
+  const observedAt=new Date(initial.as_of).toISOString();
+  const inputs=[{source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:before.admission_ref,value:initial}];
+  // Inspect the bounded Ledger packet before it goes to the reasoner. The
+  // packet itself, including both sides of a contradiction, is not rewritten.
+  inspectInternalSignalTransfer({inputs,output:initial,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
+    outputRef:before.admission_ref,observedAt});
+  const finish=advisory=>{
+   const signal=inspectInternalSignalTransfer({inputs,output:advisory,outputSource:'MODEL_INVESTIGATION',
+    outputRef:initial.verdict.ref,observedAt});
+   observeTransfer?.(signal);
+   return advisory;
+  };
   // Retain the original projected packet independently of anything the judge does to its input.
   try{result=await judge(structuredClone(initial),VERIFIER_RECHECK_GUIDANCE);}
   catch{return answer('JUDGMENT_UNAVAILABLE');}
@@ -73,7 +86,7 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,now=
      JSON.stringify({...current,as_of:initial.as_of})!==JSON.stringify(initial))
     return answer('ADMISSION_CHANGED');
   if(result?.decision==='WAIT' && Object.keys(result).length===2 && label(result.why_now))
-    return answer('WAIT',{verdict_ref:current.verdict.ref,why_now:result.why_now});
+    return finish(answer('WAIT',{verdict_ref:current.verdict.ref,why_now:result.why_now}));
   if(result?.decision!=='RECOMMEND_CHECK' || Object.keys(result).length!==7 ||
      result.verdict_ref!==current.verdict.ref ||
      !current.checks.some(x=>x.ref===result.check_ref) ||
@@ -83,11 +96,11 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,now=
      !result.dependency_refs.every(r=>current.dependencies.some(x=>x.ref===r)) ||
      !label(result.why_now) || !label(result.resolving_evidence))
     return answer('JUDGMENT_NOT_GROUNDED');
-  return answer('RECHECK_RECOMMENDED',{
+  return finish(answer('RECHECK_RECOMMENDED',{
     verdict_ref:current.verdict.ref, check_ref:result.check_ref,
     signal_refs:[...result.signal_refs], dependency_refs:[...result.dependency_refs],
     why_now:result.why_now, resolving_evidence:result.resolving_evidence
-  });
+  }));
 }
 
 // Private dispatcher adapter for trusted candidate IDs. It cannot mint
@@ -108,8 +121,18 @@ export async function runLedgerIndependentVerifierRecheck({ledger,candidate,judg
   const claim=await call('claim');
   if(claim?.status==='JUDGMENT_RECORDED')return claim;
   if(claim?.status!=='JUDGMENT_LEASED'||!uuid(claim.lease_id))return answer('NOT_ADMITTED');
-  const result=await assessIndependentVerifierRecheck({readAdmission:()=>call('read',claim.lease_id),judge,now});
+  let checkpoint;
+  const result=await assessIndependentVerifierRecheck({readAdmission:()=>call('read',claim.lease_id),judge,now,
+   observeTransfer:mark=>{checkpoint=mark;}});
+
   if(!['WAIT','RECHECK_RECOMMENDED'].includes(result.status))return result;
-  const saved=await call('record',claim.lease_id,result);
+  if(!checkpoint)return answer('SIGNAL_INTEGRITY_NOT_ESTABLISHED');
+  // Keep the semantic receipt unchanged for routing. The private Ledger
+  // stores the checkpoint separately and verifies its exact advisory bytes.
+  const saved=await call('record',claim.lease_id,{...result,signal_checkpoint:{
+   input_digest:checkpoint.input[0].raw_content_digest,output_digest:checkpoint.output.raw_content_digest,
+   output_text:JSON.stringify(result),input_packet:checkpoint.input[0].packet_id,output_packet:checkpoint.output.packet_id,
+   parent_packet:checkpoint.output.parent_packet_id,semantic_accuracy_verified:false,execution_authorized:false
+  }});
   return saved?.status==='JUDGMENT_RECORDED'?saved:answer('ADMISSION_CHANGED');
 }

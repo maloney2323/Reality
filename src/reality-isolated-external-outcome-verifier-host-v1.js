@@ -1,3 +1,4 @@
+import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {dispatchGovernedVerifierFollowup} from './reality-governed-auto-trigger-v1.0.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
@@ -155,8 +156,16 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   const exact={owner_id:notice.owner_id,target_observation_id:notice.target_observation_id,
    target_receipt_sha256:notice.target_receipt_sha256};
   const identity={trigger_event_id:notice.trigger_event_id,verdict_receipt_sha256:notice.verdict_receipt_sha256};
+  const inspectResult=result=>{
+   if(['ADAPTIVE_CHECK_UNRESOLVED','ADAPTIVE_CHECK_VERDICT_UNCHANGED'].includes(result?.status)){
+    inspectInternalSignalTransfer({inputs:[{source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:identity.verdict_receipt_sha256,
+     value:{...exact,...identity,ledger_result:result}}],output:result,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
+     outputRef:receipt,observedAt:new Date(result.known_at_ms??now()).toISOString()});
+   }
+   return result;
+  };
   const admission=await call('adaptive_admit',identity);
-  if(admission?.status==='ADAPTIVE_CHECK_RECOVERED')return {...admission.result,recovered:true,execution_authorized:false};
+  if(admission?.status==='ADAPTIVE_CHECK_RECOVERED')return {...inspectResult(admission.result),recovered:true,execution_authorized:false};
   if(admission?.status!=='ADAPTIVE_CHECK_LEASED'||!uuid.test(admission.check_lease_id??''))
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
   const envelope={...identity,check_lease_id:admission.check_lease_id};
@@ -166,10 +175,11 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
    if(value?.status==='ADAPTIVE_CHECK_SAME_VERDICT'){terminal=value.result;return null;}
    return value;
   })(exact);
-  if(terminal)return terminal;
+  if(terminal)return inspectResult(terminal);
   if(result.status==='EXTERNAL_OUTCOME_NOT_ESTABLISHED'||result.status==='EXTERNAL_OUTCOME_READ_BASIS_CHANGED'){
-   const recorded=await call('adaptive_unresolved',{...envelope,operation:{status:result.status}});
-   if(recorded?.status==='ADAPTIVE_CHECK_UNRESOLVED')return recorded;
+   const recorded=await call('adaptive_unresolved',{...envelope,operation:{status:result.status,
+    ...(result.reason?{reason:result.reason}:{})}});
+   if(recorded?.status==='ADAPTIVE_CHECK_UNRESOLVED')return inspectResult(recorded);
   }
   return result;
  }:null;
