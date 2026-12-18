@@ -244,6 +244,10 @@ BEGIN
    OR v->>'source_system' IS DISTINCT FROM a->>'source_system'
    OR v->>'source_ref' IS DISTINCT FROM a->>'source_ref'
  THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 c
+  WHERE c.target_event_id=p_event AND c.prior_verifier_receipt_sha256=v->>'receipt_sha256') THEN
+  RETURN shape||jsonb_build_object('status','EXTERNAL_OUTCOME_VERDICT_SUPERSEDED');
+ END IF;
  RETURN shape||jsonb_build_object('status','EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',
   'receipt_sha256',v->>'receipt_sha256','verification_id',v->>'verification_id');
 END $replay$;

@@ -779,6 +779,8 @@ BEGIN
    OR correction->>'prior_verifier_receipt_sha256' IS DISTINCT FROM verified->>'receipt_sha256'
    OR correction IS DISTINCT FROM reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof)
    OR correction->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+   OR reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance)->>'status'
+        IS DISTINCT FROM 'EXTERNAL_OUTCOME_VERDICT_SUPERSEDED'
    OR (SELECT count(*) FROM reality_internal.external_universe_verdict_reconsideration_v1)<>1
    OR (SELECT d.decision_receipt_sha256 FROM reality_internal.external_universe_verdict_reconsideration_v1 d
         WHERE d.decision_event_id=current_id) IS DISTINCT FROM advice->>'decision_receipt_sha256'

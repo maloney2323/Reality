@@ -58,7 +58,7 @@ test('unknown, stale, cancelled and foreign outcomes are not treated as contradi
  assert.equal(await reader([job],{http:403}).f(scope),null);
 });
 test('proof enters the existing independent Ledger writer only while its exact allowance is current',async()=>{
- const {f,calls}=reader();let writes=0;let current=true,terminal=null;
+ const {f,calls}=reader();let writes=0;let current=true,terminal=null,superseded=false;
  const fence={read_only:true,execution_authorized:false};
  const row=value=>({rows:[{value}]});
  const ledger={async query(sql,args){
@@ -70,6 +70,8 @@ test('proof enters the existing independent Ledger writer only while its exact a
   if(sql.includes('read_exact_external_outcome_allowance'))return row(current?{...scope,...fence,
    status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',source_read_authorized:true,
    expires_at:'2026-12-17T18:15:00Z'}:null);
+  if(sql.includes('read_external_outcome_verifier_replay')&&superseded)return row({...scope,...fence,
+   status:'EXTERNAL_OUTCOME_VERDICT_SUPERSEDED'});
   if(sql.includes('read_external_outcome_verifier_replay'))return row(terminal?{...scope,...fence,...terminal,
    status:'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED'}:{...scope,...fence,status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
   assert.match(sql,/record_external_outcome_under_allowance/);
@@ -90,6 +92,9 @@ test('proof enters the existing independent Ledger writer only while its exact a
  current=true;
  assert.equal((await invoke(notice)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
  assert.equal((await invoke(notice)).recovered,true);
+ assert.equal(calls.length,2);
+ superseded=true;
+ assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_VERDICT_SUPERSEDED',execution_authorized:false});
  assert.equal(calls.length,2);
  assert.equal(writes,2);
 });

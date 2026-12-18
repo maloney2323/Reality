@@ -56,6 +56,8 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
     return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',verification_id:prior.verification_id,
      receipt_sha256:prior.receipt_sha256,recovered:true,execution_authorized:false});
    }
+   if(prior?.status==='EXTERNAL_OUTCOME_VERDICT_SUPERSEDED'&&confined(prior)&&
+      matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_VERDICT_SUPERSEDED');
    if(prior?.status!=='EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'||!confined(prior)||
       !matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_NOT_OPEN_FOR_VERIFICATION');
   }
