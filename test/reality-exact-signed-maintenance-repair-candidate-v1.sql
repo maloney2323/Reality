@@ -201,6 +201,26 @@ BEGIN
   OR public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[1],a,review) IS NOT NULL
   OR public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,head) IS NOT NULL
  THEN RAISE EXCEPTION 'mismatched candidate return accepted'; END IF;
+ IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review)
+  IS DISTINCT FROM out THEN RAISE EXCEPTION 'lost reply did not recover the same receipt'; END IF;
+ BEGIN
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+  IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review) IS NOT NULL
+  THEN RAISE EXCEPTION 'revoked authority advanced a saved candidate'; END IF;
+  IF (SELECT count(*) FROM reality_internal.owner_maintenance_repair_candidates_v1
+      WHERE maintenance_id=jobs[2] AND request_id=a AND candidate_receipt_sha256=review)<>1
+  THEN RAISE EXCEPTION 'revocation erased or duplicated the historical candidate'; END IF;
+  RAISE SQLSTATE 'P7002' USING MESSAGE='roll back revocation fixture';
+ EXCEPTION WHEN SQLSTATE 'P7002' THEN NULL;
+ END;
+ BEGIN
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+   SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE claim_id=leases[2];
+  IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review) IS NOT NULL
+  THEN RAISE EXCEPTION 'expired lease advanced a saved candidate'; END IF;
+  RAISE SQLSTATE 'P7003' USING MESSAGE='roll back expiry fixture';
+ EXCEPTION WHEN SQLSTATE 'P7003' THEN NULL;
+ END;
  UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET candidate_patch='{}' WHERE maintenance_id=jobs[2];
  IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review) IS NOT NULL
  THEN RAISE EXCEPTION 'altered candidate return accepted'; END IF;

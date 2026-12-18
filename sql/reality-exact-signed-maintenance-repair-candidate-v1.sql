@@ -143,6 +143,27 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_maintenance_candidat
  WHERE current_user='service_role' AND e.event_id=p_event_id AND e.state='SHADOW_PENDING'
   AND e.governed_wake_worker_run_id=p_worker_run_id AND e.signal_kind='QUALIFIER_PROOF_CHANGED'
   AND e.signal_next_action='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'
+  -- This is an active worker handoff, not a historical receipt reader.
+  -- Preserve the candidate row but do not advance it after authority ends.
+  AND EXISTS(
+   SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+   JOIN reality_internal.governed_employee_shifts_v1 s
+    ON s.shift_id=a.shift_id AND s.owner_id=a.owner_id AND s.plan_fingerprint=a.runtime_scope->>'plan_fingerprint'
+   JOIN reality_internal.governed_employee_completion_warrants_v1 w
+    ON w.owner_id=s.owner_id AND w.shift_id=s.shift_id AND w.plan_fingerprint=s.plan_fingerprint
+   WHERE a.claim_id=sw.release_claim_id AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id
+    AND a.state='CLAIMED_ONCE' AND a.release_sha=sw.running_release_sha
+    AND a.release_ref=sw.running_release_ref AND a.capability_key=e.signal_next_action
+    AND a.runtime_scope @> pg_catalog.jsonb_build_object('maintenance_id',c.maintenance_id::text,
+     'original_work_id',e.original_work_id,'source_ref',e.source_ref)
+    AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
+    AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
+    AND w.state='ACTIVE' AND w.authorized_at IS NOT NULL
+    AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) item
+     WHERE item @> pg_catalog.jsonb_build_object('maintenance_id',h.maintenance_id,'origin_shift_id',h.origin_shift_id,
+      'source_ref',e.source_ref,'independent_review_receipt_sha256',e.source_receipt_sha256))
+  )
   AND c.state='MODEL_CANDIDATE_RECORDED' AND c.recorded_at>=l.claimed_at
   AND NOT c.installation_authorized AND NOT c.original_job_completed AND NOT c.production_changed
   AND c.candidate_receipt_sha256=p_candidate_receipt_sha256
