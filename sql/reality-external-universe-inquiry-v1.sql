@@ -439,7 +439,10 @@ CREATE OR REPLACE FUNCTION reality_internal.read_verifier_dependency_evidence_v1
   AND v.verifier_readback->>'receipt_sha256'=l.mechanism_verdict_sha256
   AND v.verifier_readback->>'owner_id'=c.owner_id::text
   AND v.verifier_readback->>'target_receipt_sha256'=e.evidence_receipt_sha256
-  AND v.verifier_readback->>'source_receipt_sha256' IS DISTINCT FROM p.check_receipt->>'source_receipt_sha256'
+  AND (v.verifier_readback->>'source_receipt_sha256' IS DISTINCT FROM p.check_receipt->>'source_receipt_sha256'
+    OR (p.check_receipt->>'source_assessment_reason'='DEPENDENCY_CLAIM_CHECKED'
+      AND p.check_receipt->>'mechanism_verdict_sha256'=l.mechanism_verdict_sha256
+      AND p.check_source_grant_id=l.mechanism_source_grant_id))
   AND NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 old
     WHERE old.target_event_id=c.previous_event_id AND
      old.verifier_readback->>'source_receipt_sha256'=v.verifier_readback->>'source_receipt_sha256')
