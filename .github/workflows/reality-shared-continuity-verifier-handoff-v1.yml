@@ -8,6 +8,10 @@ on:
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
+      - 'test/reality-exact-business-effect-alias-observation-v1.test.js'
+      - 'sql/reality-final-loop-source-admission-broker-v1.sql'
+      - 'src/reality-governed-signed-worker-control-plane-adapters-v1.js'
+      - 'api/reality/governed-worker-release-control-plane.js'
       - 'test/reality-exact-owner-effect-handoff-readback-v1.test.js'
       - 'api/reality/personal-exact-business-effect-approval.js'
       - 'src/reality-final-loop-*.js'
@@ -167,6 +171,10 @@ on:
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
+      - 'test/reality-exact-business-effect-alias-observation-v1.test.js'
+      - 'sql/reality-final-loop-source-admission-broker-v1.sql'
+      - 'src/reality-governed-signed-worker-control-plane-adapters-v1.js'
+      - 'api/reality/governed-worker-release-control-plane.js'
       - 'test/reality-exact-owner-effect-handoff-readback-v1.test.js'
       - 'api/reality/personal-exact-business-effect-approval.js'
       - 'src/reality-final-loop-*.js'
@@ -696,7 +704,7 @@ jobs:
             -f sql/reality-exact-business-effect-wake-connection-v1.sql \
             -f sql/reality-exact-business-effect-wake-connection-v1.sql
           echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
-          node --test test/reality-exact-signed-business-effect-preflight-v1.test.js test/reality-exact-owner-effect-handoff-readback-v1.test.js
+          node --test test/reality-exact-signed-business-effect-preflight-v1.test.js test/reality-exact-owner-effect-handoff-readback-v1.test.js test/reality-exact-business-effect-alias-observation-v1.test.js
           awk '/^CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_business_effect_preflight_v1\(/{active=1} active{print}' \
             sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-exact-business-effect-rpc.sql
           awk '/^CREATE OR REPLACE FUNCTION (public.reality_claim_canonical_governed_wake_v1|reality_internal.notify_final_loop_governed_trigger_v1|reality_internal.on_final_loop_governed_wake_v1|reality_internal.canonical_worker_release_scope_current_v1)\(/{active=1} active{print} active && /^END \$function\$;/{active=0}' \
