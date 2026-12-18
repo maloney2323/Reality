@@ -58,17 +58,18 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   byTarget.set(binding.key,binding);
  }
  const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
- return {callback:queue.handleNodeCallback(async(notice,metadata)=>{
+ return {callback:queue.handleNodeCallback((notice,metadata)=>{
   if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||!uuid.test(notice?.owner_id??'')||
      !uuid.test(notice?.target_observation_id??'')||!sha.test(notice?.target_receipt_sha256??''))
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
   const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
   if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  const result=await binding.run(notice);
-  if(binding.publish&&result.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')
-   await binding.publish(queue,result.receipt_sha256);
-  return result;
+  const result=binding.run(notice);
+  return binding.publish?result.then(async outcome=>{
+   if(outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')await binding.publish(queue,outcome.receipt_sha256);
+   return outcome;
+  }):result;
  },{retry:()=>({afterSeconds:35})})};
 }
 
