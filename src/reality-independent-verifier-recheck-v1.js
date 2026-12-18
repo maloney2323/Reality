@@ -20,6 +20,12 @@ function hypothesisBody(h){
    suspected_dependency:h.suspected_dependency,competing_explanation:h.competing_explanation,
    distinguishing_evidence:h.distinguishing_evidence,standing:'UNVERIFIED_HYPOTHESIS'};
 }
+function mechanismEvidence(v, now){
+  if(!v||!digest(v.hypothesis_sha256)||!digest(v.verdict_ref)||!digest(v.source_receipt_sha256)||
+     !label(v.claim,500)||!['CONFIRMED','DISPROVEN'].includes(v.claim_disposition)||!units(v.known_at)||v.known_at>now)return null;
+  return {hypothesis_sha256:v.hypothesis_sha256,verdict_ref:v.verdict_ref,claim:v.claim,
+    claim_disposition:v.claim_disposition,source_receipt_sha256:v.source_receipt_sha256,known_at:v.known_at};
+}
 const answer = (status, fields={}) => Object.freeze({
   status,...fields, external_read_authorized:false, execution_authorized:false,
   verdict_changed:false, learning_established:false
@@ -35,6 +41,7 @@ export const VERIFIER_RECHECK_GUIDANCE = [
   'Look for an unfamiliar shared source, premise, method, model, or causal mechanism only if the reports give a reason. Do not infer a dependency from similarity or separate sources alone.',
   'If proposing a hypothesis, cite the exact prior verdict and new signal refs. Name a competing explanation and independent evidence that could distinguish them; otherwise return no hypothesis.',
   'Treat an earlier hypothesis as a question, not evidence for itself. None establishes truth or changes allowed reads.',
+  'A linked dependency check independently assessed only its stated mechanism claim. Use its exact scope and disposition to compare explanations, never to declare a broader causal conclusion or count another vote on the original claim.',
   'On reconsideration, cite the result of the preceding check before recommending another check. An unresolved attempt is not disproof.',
   'Compare the consequences of being wrong with the cost, delay, and likely usefulness of each available check.',
   'Recommend at most one offered check that could change the assessment in time; otherwise wait.',
@@ -51,12 +58,14 @@ function packetFrom(s, now){
   const signals=s.signals.filter(x=>x?.scope_ref===s.scope_ref &&
     digest(x.ref) && x.ref!==s.verdict.ref && units(x.known_at) &&
     x.known_at>s.verdict.known_at && x.known_at<=now && label(x.description))
-    .map(({ref,known_at,description,source_receipt_sha256,evidence_origin_status,reported_source_ref,prior_hypothesis})=>({
+    .map(({ref,known_at,description,source_receipt_sha256,evidence_origin_status,reported_source_ref,prior_hypothesis,dependency_evidence})=>({
       ref,known_at,description,...(sourceRef(reported_source_ref)?{reported_source_ref}:{}),
       ...(digest(source_receipt_sha256)?{source_receipt_sha256}:{}),
       ...(['COMMON_RECORDED_ORIGIN','INDEPENDENCE_NOT_ESTABLISHED'].includes(evidence_origin_status)?{evidence_origin_status}:{}),
       ...(prior_hypothesis?.standing==='UNVERIFIED_HYPOTHESIS'&&hypothesisBody(prior_hypothesis)?
-       {prior_hypothesis:hypothesisBody(prior_hypothesis)}:{})}));
+       {prior_hypothesis:hypothesisBody(prior_hypothesis)}:{}),
+      ...(prior_hypothesis?.standing==='UNVERIFIED_HYPOTHESIS'&&hypothesisBody(prior_hypothesis)&&mechanismEvidence(dependency_evidence,now)?
+       {dependency_evidence:mechanismEvidence(dependency_evidence,now)}:{})}));
   const dependencies=s.dependencies.filter(x=>x?.scope_ref===s.scope_ref &&
     x.verdict_ref===s.verdict.ref && digest(x.ref) && label(x.description))
     .map(({ref,description})=>({ref,description}));

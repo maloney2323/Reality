@@ -203,3 +203,26 @@ test('unlabeled parallel reports can produce a scoped hypothesis without certify
   })})).status,'JUDGMENT_NOT_GROUNDED');
  }
 });
+
+test('independently checked mechanism is distinct from the original verdict and from the hypothesis',async()=>{
+ const s=snapshot();
+ const h={kind:'METHOD',verdict_ref:verdict,signal_refs:[signal],suspected_dependency:'A normalization rule may be shared.',
+  competing_explanation:'Independent systems could have used different methods.',
+  distinguishing_evidence:'Compare their actual calculation records.',standing:'UNVERIFIED_HYPOTHESIS'};
+ const mechanism={hypothesis_sha256:id(70),verdict_ref:id(71),source_receipt_sha256:id(72),
+  claim:'Both calculations applied the same normalization.',claim_disposition:'DISPROVEN',known_at:s.signals[0].known_at};
+ Object.assign(s.signals[0],{prior_hypothesis:h,dependency_evidence:mechanism});
+ const judge=async packet=>{
+  assert.deepEqual(packet.signals[0].dependency_evidence,mechanism);
+  assert.equal(packet.signals[0].prior_hypothesis.standing,'UNVERIFIED_HYPOTHESIS');
+  assert.equal(packet.verdict.ref,verdict);
+  return {decision:'WAIT',why_now:'The separately verified calculation records disprove the exact mechanism claim.'};
+ };
+ const result=await call(s,{judge});
+ assert.equal(result.status,'WAIT'); assert.equal(result.verdict_changed,false);assert.equal(result.learning_established,false);
+ s.signals[0].dependency_evidence={...mechanism,known_at:Number.MAX_SAFE_INTEGER};
+ assert.equal((await call(s,{judge:async packet=>{
+  assert.equal(packet.signals[0].dependency_evidence,undefined);
+  return {decision:'WAIT',why_now:'The mechanism has not been established.'};
+ }})).status,'WAIT');
+});

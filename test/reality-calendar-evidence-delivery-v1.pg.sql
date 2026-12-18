@@ -945,6 +945,53 @@ BEGIN
      IF public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_claim',nw) IS NOT NULL
      THEN RAISE EXCEPTION 'revoked prior evidence revived followup'; END IF;
      UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=NULL WHERE source_grant_id=check_grant;
+     DECLARE
+      mechanism uuid:=gen_random_uuid(); mechanism_grant uuid:=gen_random_uuid();
+      mechanism_receipt text:='sha256:'||repeat('5',64);
+      source_receipt text:='sha256:'||repeat('6',64);
+      mechanism_ref text:='provider:'||verifier_source||':mechanism-test';
+      mechanism_claim text:='Both records used the same effective conversion rule.';
+      mechanism_target jsonb; mechanism_proof jsonb; mechanism_verdict jsonb; linked jsonb;
+     BEGIN
+      INSERT INTO reality_internal.external_business_observation_outbox_v1(
+       event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+      VALUES(mechanism,revision,observed_source,own,scoped_ref,mechanism_receipt,mechanism_receipt,clock_timestamp(),mechanism_claim);
+      INSERT INTO reality_internal.external_observation_source_scope_v1(
+       event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+      VALUES(mechanism,own,observed_source,scoped_ref,mechanism_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+      mechanism_target:=reality_internal.read_external_outcome_verification_target_v1(own,mechanism,mechanism_receipt);
+      INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+       source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at)
+      VALUES(mechanism_grant,own,mechanism,mechanism_receipt,mechanism_target->>'target_claim_sha256',
+       verifier_source,mechanism_ref,base_time+interval '1 day');
+      mechanism_proof:=proof||jsonb_build_object('target_observation_id',mechanism,'target_receipt_sha256',mechanism_receipt,
+       'target_claim_sha256',mechanism_target->>'target_claim_sha256','outcome_check','CONTRADICTS','source_ref',mechanism_ref,
+       'source_receipt_sha256',source_receipt,'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+      mechanism_verdict:=reality_internal.record_external_outcome_under_allowance_v1(own,mechanism,mechanism_proof,
+       reality_internal.read_exact_external_outcome_allowance_v1(own,mechanism,mechanism_receipt));
+      IF mechanism_verdict->>'disposition' IS DISTINCT FROM 'DISPROVEN' OR
+       has_table_privilege('service_role','reality_internal.external_verifier_dependency_evidence_v1','INSERT')
+      THEN RAISE EXCEPTION 'dependency proof was not separately verified'; END IF;
+      IF reality_internal.read_verifier_followup_basis_v1(next_allowance)->>'dependency_evidence' IS NOT NULL
+      THEN RAISE EXCEPTION 'an unlinked mechanism verdict was reused'; END IF;
+      INSERT INTO reality_internal.external_verifier_dependency_evidence_v1(
+       successor_allowance_id,hypothesis_sha256,mechanism_event_id,mechanism_verdict_sha256,mechanism_source_grant_id)
+      VALUES(next_allowance,'sha256:'||encode(sha256(convert_to((rec->'dependency_hypothesis')::text,'UTF8')),'hex'),
+       mechanism,mechanism_verdict->>'receipt_sha256',mechanism_grant);
+      linked:=reality_internal.read_verifier_followup_basis_v1(next_allowance)->'dependency_evidence';
+      IF linked->>'claim' IS DISTINCT FROM mechanism_claim OR linked->>'claim_disposition' IS DISTINCT FROM 'DISPROVEN'
+       OR linked->>'verdict_ref' IS DISTINCT FROM mechanism_verdict->>'receipt_sha256'
+       OR linked->>'source_receipt_sha256' IS DISTINCT FROM source_receipt
+       OR (SELECT verifier_readback FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id)
+          ->>'receipt_sha256' IS DISTINCT FROM basis
+      THEN RAISE EXCEPTION 'the exact mechanism result did not reach reconsideration separately from the original verdict'; END IF;
+      UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=mechanism_grant;
+      IF reality_internal.read_verifier_followup_basis_v1(next_allowance)->>'dependency_evidence' IS NOT NULL
+      THEN RAISE EXCEPTION 'revoked mechanism evidence reached the judge'; END IF;
+      RAISE EXCEPTION 'rollback separate mechanism result fixture';
+     EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback separate mechanism result fixture' THEN RAISE; END IF;
+     END;
      n_lease:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_claim',nw)->>'lease_id';
      n_packet:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_read',nw||jsonb_build_object('lease_id',n_lease));
      follow_ref:=n_packet#>>'{signals,1,ref}';

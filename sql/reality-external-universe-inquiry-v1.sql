@@ -396,6 +396,65 @@ $origin$;
 REVOKE ALL ON FUNCTION reality_internal.read_verifier_evidence_origin_v1(uuid,uuid,text,timestamptz,text,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- A trusted reviewer binds a separately verified mechanism claim to the
+-- exact saved hypothesis. Neither the judge nor the source can create this link.
+CREATE TABLE IF NOT EXISTS reality_internal.external_verifier_dependency_evidence_v1(
+ successor_allowance_id uuid PRIMARY KEY REFERENCES reality_internal.external_verifier_recheck_judgment_v1(allowance_id),
+ hypothesis_sha256 text NOT NULL CHECK(hypothesis_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ mechanism_event_id uuid NOT NULL REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ mechanism_verdict_sha256 text NOT NULL CHECK(mechanism_verdict_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ mechanism_source_grant_id uuid NOT NULL REFERENCES reality_internal.external_outcome_source_allowance_v1(source_grant_id),
+ linked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ revoked_at timestamptz
+);
+ALTER TABLE reality_internal.external_verifier_dependency_evidence_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_verifier_dependency_evidence_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_verifier_dependency_evidence_v1(
+ p_successor uuid,p_previous uuid
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $dependency$
+ SELECT jsonb_build_object('hypothesis_sha256',l.hypothesis_sha256,'verdict_ref',l.mechanism_verdict_sha256,
+  'claim',e.observation,'claim_disposition',v.verifier_readback->>'disposition',
+  'source_receipt_sha256',v.verifier_readback->>'source_receipt_sha256',
+  'known_at',floor(extract(epoch from l.linked_at)*1000)::bigint)
+ FROM reality_internal.external_verifier_dependency_evidence_v1 l
+ JOIN reality_internal.external_verifier_recheck_judgment_v1 j ON j.allowance_id=l.successor_allowance_id
+ JOIN reality_internal.external_verifier_recheck_judgment_v1 p ON p.allowance_id=j.previous_check_allowance_id
+ JOIN reality_internal.external_verifier_recheck_candidate_v1 c
+  ON c.trigger_event_id=p.trigger_event_id AND c.verdict_receipt_sha256=p.verdict_receipt_sha256
+ JOIN reality_internal.external_business_observation_outbox_v1 e
+  ON e.event_id=l.mechanism_event_id AND e.owner_id=c.owner_id
+ JOIN reality_internal.external_universe_verified_readback_v1 v ON v.target_event_id=e.event_id
+ JOIN reality_internal.external_outcome_source_allowance_v1 g ON g.source_grant_id=l.mechanism_source_grant_id
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+  e.event_id,e.owner_id,e.evidence_receipt_sha256) w ON true
+ WHERE l.successor_allowance_id=p_successor AND p.allowance_id=p_previous AND l.revoked_at IS NULL
+  AND e.event_id NOT IN (p.trigger_event_id,c.previous_event_id,j.trigger_event_id)
+  AND p.receipt#>>'{dependency_hypothesis,standing}'='UNVERIFIED_HYPOTHESIS'
+  AND l.hypothesis_sha256='sha256:'||encode(sha256(convert_to((p.receipt->'dependency_hypothesis')::text,'UTF8')),'hex')
+  AND v.recorded_at>=e.known_at AND l.linked_at>=v.recorded_at AND l.linked_at<=clock_timestamp()
+  AND w.scope_id=c.source_scope_id AND w.scope_revision=c.source_scope_revision AND w.grant_activated_at=c.grant_activated_at
+  AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
+  AND v.verifier_readback->>'disposition' IN ('CONFIRMED','DISPROVEN')
+  AND v.verifier_readback->>'receipt_sha256'=l.mechanism_verdict_sha256
+  AND v.verifier_readback->>'owner_id'=c.owner_id::text
+  AND v.verifier_readback->>'target_receipt_sha256'=e.evidence_receipt_sha256
+  AND v.verifier_readback->>'source_receipt_sha256' IS DISTINCT FROM p.check_receipt->>'source_receipt_sha256'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verified_readback_v1 old
+    WHERE old.target_event_id=c.previous_event_id AND
+     old.verifier_readback->>'source_receipt_sha256'=v.verifier_readback->>'source_receipt_sha256')
+  AND v.verifier_readback->>'target_claim_sha256'='sha256:'||encode(sha256(convert_to(to_json(e.observation)::text,'UTF8')),'hex')
+  AND g.owner_id=c.owner_id AND g.target_observation_id=e.event_id AND g.target_receipt_sha256=e.evidence_receipt_sha256
+  AND g.target_claim_sha256=v.verifier_readback->>'target_claim_sha256'
+  AND g.source_ref=v.verifier_readback->>'source_ref'
+  AND g.source_system=v.verifier_readback->>'source_system'
+  AND g.revalidation_of_receipt_sha256 IS NULL AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 u
+   WHERE u.target_event_id=e.event_id AND u.prior_verifier_receipt_sha256=l.mechanism_verdict_sha256)
+ FOR SHARE OF l,v,g;
+$dependency$;
+REVOKE ALL ON FUNCTION reality_internal.read_verifier_dependency_evidence_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_verifier_followup_basis_v1(p_allowance uuid)
 RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $followup$
  SELECT pg_catalog.jsonb_build_object(
@@ -425,7 +484,8 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
   'source_receipt_sha256',p.check_receipt->'source_receipt_sha256',
   'reported_source_ref',g.source_ref,
   'evidence_origin_status',p.check_receipt->'evidence_origin_status',
-  'prior_hypothesis',p.receipt->'dependency_hypothesis')
+  'prior_hypothesis',p.receipt->'dependency_hypothesis',
+  'dependency_evidence',reality_internal.read_verifier_dependency_evidence_v1(j.allowance_id,p.allowance_id))
  FROM reality_internal.external_verifier_recheck_judgment_v1 j
  JOIN reality_internal.external_verifier_recheck_judgment_v1 p ON p.allowance_id=j.previous_check_allowance_id
  JOIN reality_internal.external_verifier_recheck_candidate_v1 c
