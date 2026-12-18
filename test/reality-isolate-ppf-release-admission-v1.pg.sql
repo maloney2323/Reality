@@ -48,11 +48,19 @@ BEGIN
   OR (SELECT count(*) FROM reality_internal.external_business_observation_outbox_v1)<>0 THEN
   RAISE EXCEPTION 'read, wrong owner or wrong scope opened admission';
  END IF;
+ IF public.reality_isolate_ppf_release_handoff_v1(auth_key,own,key,'inspect')->'owner_approval_ready' IS DISTINCT FROM 'true'::jsonb
+  OR public.reality_isolate_ppf_release_handoff_v1(auth_key,other,key,'inspect') IS NOT NULL
+  OR public.reality_isolate_ppf_release_handoff_v1(auth_key,own,'sha256:'||repeat('0',64),'inspect') IS NOT NULL
+  OR EXISTS(SELECT 1 FROM reality_internal.isolate_ppf_release_consent_v1)
+  OR EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1) THEN
+  RAISE EXCEPTION 'readiness inspection leaked scope or admitted work'; END IF;
  first:=public.reality_isolate_ppf_release_handoff_v1(auth_key,own,key,'approve');
  IF (first->>'status') IS DISTINCT FROM 'EXACT_RELEASE_VERIFIER_HANDOFF_SAVED'
   OR NOT (first @> '{"model_inquiry_authorized":false,"execution_authorized":false,"installation_authorized":false,"shift_started":false,"production_changed":false}') THEN
   RAISE EXCEPTION 'missing or overbroad handoff';
  END IF;
+ IF public.reality_isolate_ppf_release_handoff_v1(auth_key,own,key,'inspect')->'owner_approval_ready' IS DISTINCT FROM 'false'::jsonb
+ THEN RAISE EXCEPTION 'consumed exact approval was offered again'; END IF;
  ev:=(first->'notice'->>'target_observation_id')::uuid;
  rc:=first->'notice'->>'target_receipt_sha256';
  a:=reality_internal.read_exact_external_outcome_allowance_v1(own,ev,rc);

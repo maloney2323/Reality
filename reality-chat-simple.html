@@ -291,6 +291,7 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
 </details>
 <details id="rileyConversationDisclosure" class="conversation-fold section-fold">
 <summary>Reality Chat · Expand conversation and message Reality</summary>
+<section id="ppfReleaseEvidenceReview" class="message reality" aria-label="Exact release evidence review" hidden></section>
 <div id="thread" role="log" aria-live="polite" aria-label="Reality conversation"></div>
 <p id="status" class="status" role="status" aria-live="polite">Ready.</p>
 <form id="composer" class="composer">
@@ -346,6 +347,60 @@ function textNode(tag,content,cls=''){
   if(cls)node.className=cls;
   return node;
 }
+async function showPpfEvidenceReview(){
+ if(new URL(location.href).searchParams.get('ppf_release_review')!=='PPF-RELEASE-01')return;
+ const box=$('ppfReleaseEvidenceReview');
+ const api=API+'?scope_consent=PPF-RELEASE-01';
+ let fingerprint;
+ const call=action=>json(api,{method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({action,scope_fingerprint:fingerprint})});
+ try{
+  const {scope}=await json(API+'?scope_review=PPF-RELEASE-01');
+  fingerprint=scope?.release_record?.scope_fingerprint;
+  if(scope?.review_id!=='PPF-RELEASE-01'||!/^sha256:[a-f0-9]{64}$/.test(fingerprint??''))return;
+  $('rileyConversationDisclosure').open=true;
+  box.hidden=false;
+  const state=textNode('p','Checking exact evidence approval availability…');
+  state.setAttribute('role','status');
+  const approve=textNode('button','Approve this read-only check');
+  const recover=textNode('button','Check saved approval');
+  const revoke=textNode('button','Revoke this approval');
+  for(const button of [approve,recover,revoke]){button.type='button';button.hidden=true;}
+  box.replaceChildren(textNode('h3','Reality release evidence review'),
+   textNode('p','Read GitHub Actions run '+scope.verifier.run_id+', attempt '+scope.verifier.attempt+
+    ', job '+scope.verifier.job_id+' for revision '+scope.verifier.revision+'.'),
+   textNode('p','This allows one exact check for 30 minutes. It does not start a shift, execute work, install a change, or qualify the release.'),
+   state,approve,recover,revoke);
+  const perform=async action=>{
+   for(const button of [approve,recover,revoke])button.disabled=true;
+   if(action==='approve')approve.hidden=true;
+   try{
+    const {handoff}=await call(action);
+    const sent=handoff?.status==='EXACT_RELEASE_VERIFIER_NOTICE_SENT';
+    const revoked=handoff?.status==='REVOKED';
+    state.textContent=sent?'Approval recorded. The independent check was queued; its outcome is not yet verified.':
+     revoked?'Approval revoked. No new evidence read is authorized.':
+     handoff?.status==='EXPIRED'?'This approval expired.':'Delivery is unconfirmed. Check the saved approval before doing anything else.';
+    recover.hidden=revoked||handoff?.status==='EXPIRED';
+    revoke.hidden=revoked||handoff?.status==='EXPIRED';
+   }catch{
+    state.textContent='Approval or delivery could not be confirmed. Check the saved approval; don’t approve again.';
+    recover.hidden=false;revoke.hidden=false;
+   }finally{for(const button of [approve,recover,revoke])button.disabled=false;}
+  };
+  approve.addEventListener('click',()=>void perform('approve'));
+  recover.addEventListener('click',()=>void perform('read'));
+  revoke.addEventListener('click',()=>void perform('revoke'));
+  const {handoff}=await call('inspect');
+  approve.hidden=handoff?.owner_approval_ready!==true;
+  recover.hidden=!approve.hidden;
+  revoke.hidden=!approve.hidden;
+  state.textContent=approve.hidden?'No new approval is available.':'Review the exact check before approving.';
+ }catch{
+  if(!box.hidden)box.append(textNode('p','Approval is not available on this preview.'));
+ }
+}
+void showPpfEvidenceReview();
 function employeeCard(employee,approvedTasks=[]){
   if(!employee||typeof employee.display_name!=='string'||
     typeof employee.role!=='string'||typeof employee.role_summary!=='string'||

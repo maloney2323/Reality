@@ -15,7 +15,7 @@ export async function handoffIsolatedPpfReleaseEvidence({
  if(!pin||!capability.test(serverKey??'')||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||db.url!==session.config.url||!db.secretKey||
   typeof call!=='function'||!body||Object.keys(body).sort().join(',')!=='action,scope_fingerprint'||
-  !['approve','read','revoke'].includes(body.action)||!sha.test(body.scope_fingerprint??''))return null;
+  !['inspect','approve','read','revoke'].includes(body.action)||!sha.test(body.scope_fingerprint??''))return null;
  const invoke=action=>call(db,'reality_isolate_ppf_release_handoff_v1',{
   p_capability:serverKey,p_owner:session.user_id,p_fingerprint:body.scope_fingerprint,p_action:action
  },{timeoutMs:4500});
@@ -31,6 +31,8 @@ export async function handoffIsolatedPpfReleaseEvidence({
  if(!result||result.review_id!==pin.review_id||result.scope_fingerprint!==body.scope_fingerprint||
   Object.keys(guard).some(k=>result[k]!==false))return null;
  const report={review_id:pin.review_id,scope_fingerprint:body.scope_fingerprint,...guard};
+ if(body.action==='inspect')return result.status==='EXACT_RELEASE_CONSENT_READINESS'&&
+  typeof result.owner_approval_ready==='boolean'?{...report,status:result.status,owner_approval_ready:result.owner_approval_ready}:null;
  if(['REVOKED','EXPIRED'].includes(result.status))return {...report,status:result.status};
  const notice=result.notice,until=Date.parse(result.expires_at);
  if(body.action==='revoke'||result.status!=='EXACT_RELEASE_VERIFIER_HANDOFF_SAVED'||

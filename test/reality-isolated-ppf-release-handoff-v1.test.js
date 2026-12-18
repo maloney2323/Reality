@@ -57,3 +57,14 @@ test('a lost approval reply recovers the durable notice without repeating approv
  assert.equal(notices.length,1);
  assert.equal(r.status,'EXACT_RELEASE_VERIFIER_NOTICE_SENT');
 });
+
+test('readiness inspection carries no authority and never queues evidence',async()=>{
+ const result=await handoff({...base,body:{...body,action:'inspect'},
+  call:async(_db,_name,{p_action})=>{
+   assert.equal(p_action,'inspect');
+   return {...noAuthority,review_id:ref,scope_fingerprint:body.scope_fingerprint,
+    status:'EXACT_RELEASE_CONSENT_READINESS',owner_approval_ready:true};
+  },queueFactory:()=>assert.fail('readiness inspection enqueued work')});
+ assert.equal(result.owner_approval_ready,true);
+ assert.equal(result.execution_authorized,false);
+});

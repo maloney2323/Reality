@@ -1,4 +1,4 @@
-import {checkIsolatedPublicPpfGitHubTransport} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
+import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-release-handoff-v1.js';
 import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
 import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope} from '../../src/reality-isolated-rehearsal-review-v1.js';
@@ -139,7 +139,17 @@ export default async function handler(req,res){
   // diagnostic performs no database, model, consent, or queue operation.
   if(req.method==='GET'&&req.query?.ppf_provider_preflight==='PPF-RELEASE-01'&&Object.keys(req.query).length===1){
    const check=await checkIsolatedPublicPpfGitHubTransport();
-   return res.status(check?200:404).json(check??{read_ok:false,receipt_written:false,approval_activated:false});
+   let preview_binding_ready=false;
+   if(check&&/^[a-f0-9]{64}$/.test(process.env.REALITY_ISOLATE_PPF_RELEASE_CHAT_ATTESTATION||'')){
+    try{
+     const bindings=JSON.parse(process.env.REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER||'null');
+     if(bindings?.public_ppf_release_job===true&&Date.parse(bindings.expires_at)>Date.now()+31*60*1000){
+      const runtime=await configureIsolatedIndependentOutcomeVerifier();
+      preview_binding_ready=typeof runtime?.callback==='function';
+     }
+    }catch{ /* Never report readiness from a partial binding. */ }
+   }
+   return res.status(check?200:404).json(check?{...check,preview_binding_ready}:{read_ok:false,receipt_written:false,approval_activated:false});
   }
   privateChatConfig();
   if(!['GET','POST'].includes(req.method))
