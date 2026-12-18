@@ -1285,6 +1285,25 @@ REVOKE ALL ON FUNCTION reality_internal.read_ppf_verified_experiences_v1(uuid,ti
 ALTER TABLE reality_internal.external_observation_source_scope_v1
  ADD COLUMN IF NOT EXISTS forecast_consideration_enabled boolean NOT NULL DEFAULT false;
 
+-- The existing reconsideration index follows the exact verifier receipts
+-- that actually entered the sealed evidence basis, including a checked premise.
+-- A proposed explanation or a model-supplied citation cannot create an edge.
+CREATE OR REPLACE FUNCTION reality_internal.ppf_inquiry_basis_verifier_receipts_v1(p_experiences jsonb,p_previous jsonb)
+RETURNS text[] LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $basis_verifiers$
+ SELECT ARRAY(SELECT j.receipt FROM (
+   SELECT r.item#>>'{verification,receipt_sha256}' AS receipt FROM jsonb_array_elements(p_experiences) r(item)
+   UNION
+   SELECT check_evidence.item->>'verdict_ref'
+   FROM jsonb_array_elements(p_experiences) r(item)
+   CROSS JOIN LATERAL jsonb_array_elements(coalesce(
+     r.item#>'{forecastComparison,independently_checked_causal_premises}','[]'::jsonb)) check_evidence(item)
+   WHERE check_evidence.item->>'scope'='EXACT_CHECKED_PREMISE_ONLY'
+   UNION SELECT p_previous->>'correction_verifier_receipt_sha256'
+ ) j WHERE j.receipt ~ '^sha256:[a-f0-9]{64}$' ORDER BY j.receipt);
+$basis_verifiers$;
+REVOKE ALL ON FUNCTION reality_internal.ppf_inquiry_basis_verifier_receipts_v1(jsonb,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE
@@ -1620,10 +1639,7 @@ BEGIN
   common:=common||jsonb_build_object('forecast_id',saved_forecast->'forecast_id');
  END IF;
  UPDATE reality_internal.external_universe_inquiry_v1 SET receipt=common,
-  basis_verifier_receipts=ARRAY(SELECT j.receipt FROM (
-   SELECT r.item#>>'{verification,receipt_sha256}' AS receipt FROM jsonb_array_elements(experiences) r(item)
-   UNION SELECT prior->>'correction_verifier_receipt_sha256'
-  ) j WHERE j.receipt ~ '^sha256:[a-f0-9]{64}$')
+  basis_verifier_receipts=reality_internal.ppf_inquiry_basis_verifier_receipts_v1(experiences,prior)
  WHERE event_id=id;
  RETURN common;
 END $fn$;

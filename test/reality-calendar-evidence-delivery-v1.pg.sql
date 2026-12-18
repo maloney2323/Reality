@@ -1326,6 +1326,48 @@ BEGIN
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,recorded_origin_at-interval '1 microsecond')
         #>>'{0,evidence_origin_relationship}' IS DISTINCT FROM 'ORIGIN_RELATION_UNKNOWN'
       THEN RAISE EXCEPTION 'causal check mistook an upstream copy for independent corroboration or backdated lineage'; END IF;
+      -- An independent correction to the premise reopens only a decision
+      -- that received the exact premise, not all decisions on the outcome.
+      DECLARE premise_correction_grant uuid:=gen_random_uuid();
+       premise_correction jsonb; changed_proof jsonb; exposed jsonb;
+       seen_receipts text[]; unchanged_receipts text[];
+       expected_wake text:='sha256:'||repeat('b',64);
+      BEGIN
+       exposed:=jsonb_build_array(jsonb_build_object('verification',jsonb_build_object('receipt_sha256',basis),
+        'forecastComparison',jsonb_build_object('independently_checked_causal_premises',premises)));
+       seen_receipts:=reality_internal.ppf_inquiry_basis_verifier_receipts_v1(exposed,NULL);
+       unchanged_receipts:=reality_internal.ppf_inquiry_basis_verifier_receipts_v1(jsonb_build_array(
+         jsonb_build_object('verification',jsonb_build_object('receipt_sha256',basis))),NULL);
+       IF NOT seen_receipts @> ARRAY[basis,mechanism_verdict->>'receipt_sha256'] OR cardinality(seen_receipts)<>2
+        OR unchanged_receipts IS DISTINCT FROM ARRAY[basis]
+        OR has_function_privilege('service_role','reality_internal.ppf_inquiry_basis_verifier_receipts_v1(jsonb,jsonb)','EXECUTE')
+       THEN RAISE EXCEPTION 'the sealed experience did not retain exactly its independent verifier dependencies'; END IF;
+       INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,claim_id,claim_until,source_scope_id,
+        source_scope_revision,grant_activated_at,receipt,basis_verifier_receipts)
+       VALUES(current_id,gen_random_uuid(),clock_timestamp(),source_scope,revision,grant_time,
+        jsonb_build_object('owner_id',own,'status','UNIVERSE_WAKE_DECISION_RECORDED','decision_receipt_sha256',expected_wake),seen_receipts);
+       changed_proof:=mechanism_proof||jsonb_build_object('outcome_check','MATCH','source_ref',
+        'provider:'||verifier_source||':separate-mechanism-correction','source_receipt_sha256','sha256:'||repeat('1',64),
+        'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+       INSERT INTO reality_internal.external_outcome_source_allowance_v1(source_grant_id,owner_id,target_observation_id,
+        target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at,revalidation_of_receipt_sha256)
+       VALUES(premise_correction_grant,own,mechanism,mechanism_receipt,mechanism_target->>'target_claim_sha256',
+        verifier_source,changed_proof->>'source_ref',base_time+interval '1 day',mechanism_verdict->>'receipt_sha256');
+       premise_correction:=reality_internal.append_external_outcome_correction_v1(own,mechanism,premise_correction_grant,changed_proof);
+       IF premise_correction->>'status' IS DISTINCT FROM 'INDEPENDENT_VERDICT_CORRECTION_RECORDED'
+        OR premise_correction->>'disposition' IS DISTINCT FROM 'CONFIRMED'
+        OR NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verdict_reconsideration_v1 wake
+         JOIN reality_internal.external_outcome_verdict_correction_v1 rev ON rev.correction_id=wake.correction_id
+         WHERE rev.receipt_sha256=premise_correction->>'receipt_sha256'
+          AND wake.decision_event_id=current_id AND wake.decision_receipt_sha256=expected_wake)
+        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
+        OR (SELECT verifier_readback->>'receipt_sha256' FROM reality_internal.external_universe_verified_readback_v1
+         WHERE target_event_id=prior_id) IS DISTINCT FROM basis
+       THEN RAISE EXCEPTION 'verifier correction did not invalidate only the checked premise and wake its dependent decision: %',premise_correction; END IF;
+       RAISE EXCEPTION 'rollback causal premise correction fixture';
+      EXCEPTION WHEN raise_exception THEN
+       IF SQLERRM IS DISTINCT FROM 'rollback causal premise correction fixture' THEN RAISE; END IF;
+      END;
       UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=mechanism_grant;
       IF reality_internal.read_verifier_followup_basis_v1(next_allowance)->>'dependency_evidence' IS NOT NULL
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
