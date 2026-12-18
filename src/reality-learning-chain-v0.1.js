@@ -304,7 +304,7 @@ export function validateLearningChain(records = []) {
 // response, provider body, or delivery request. The Ledger adapter must check
 // owner/source permissions and current standing in its record transaction.
 // An external outcome needs no Reality execution receipt, shift or objective.
-export function projectExternalOutcomeExperience({observation:o,verification:v,ownerId,asOf}={}){
+export function projectExternalOutcomeExperience({observation:o,verification:v,forecastComparison:f,ownerId,asOf}={}){
  const sha=/^sha256:[a-f0-9]{64}$/;
  const id=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  const ref=x=>typeof x==='string'&&!!x.trim()&&x.length<=1024;
@@ -326,6 +326,22 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
     at(o.known_at)>at(v.verified_at)||at(v.verified_at)>asOf||
     (v.known_at!=null&&(!Number.isFinite(at(v.known_at))||at(v.known_at)<at(v.verified_at)||at(v.known_at)>asOf))||
     (o.effective_at!=null&&(!Number.isFinite(at(o.effective_at))||at(o.effective_at)>at(o.known_at))))return null;
+ let comparison;
+ if(f!=null){
+  const [from,by,actual,knowledge]=[f.expected_from,f.expected_by,f.actual_event_at,f.outcome_known_at].map(at);
+  const fields=['verification_ref','expected_from','expected_by','success_probability','actual_event_at',
+   'actual_success','outcome_known_at','timing','causal_assumptions_verified','execution_authorized',
+   'current_applicability_verified','learning_established'];
+  if(Object.keys(f).length!==fields.length||!fields.every(k=>Object.hasOwn(f,k))||
+     f.verification_ref!==v.receipt_sha256||f.actual_success!==(v.disposition==='CONFIRMED')||
+     ![from,by,actual,knowledge].every(Number.isFinite)||from>by||actual>at(v.verified_at)||
+     actual!==at(v.actual_event_at)||knowledge!==at(v.known_at)||knowledge>asOf||
+     f.timing!==(actual<from?'EARLY':actual>by?'LATE':'IN_WINDOW')||
+     !Number.isFinite(f.success_probability)||f.success_probability<0||f.success_probability>1||
+     f.causal_assumptions_verified!==false||f.execution_authorized!==false||
+     f.current_applicability_verified!==false||f.learning_established!==false)return null;
+  comparison=Object.fromEntries(fields.map(k=>[k,f[k]]));
+ }
  const checked=freeze({
   kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
   observation_id:o.observation_id,verification_id:v.verification_id,
@@ -335,6 +351,7 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
   effective_at:o.effective_at??null,known_at:o.known_at,verified_at:v.verified_at,
   ...(v.known_at==null?{}:{verification_known_at:v.known_at}),
   current_applicability_verified:false,causal_explanation_verified:false,
+  ...(comparison?{forecast_comparison:comparison}:{}),
   execution_authorized:false
  });
  // At the Learning Chain boundary, bind the outgoing experience to both
@@ -348,7 +365,8 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
    verification_id:v.verification_id,receipt_sha256:v.receipt_sha256,
    target_claim_sha256:v.target_claim_sha256,target_receipt_sha256:v.target_receipt_sha256,
    source_receipt_sha256:v.source_receipt_sha256,disposition:v.disposition,standing:v.standing,
-   verified_at:v.verified_at,known_at:v.known_at}}],output:checked,
+   verified_at:v.verified_at,known_at:v.known_at}},
+  ...(comparison?[{source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:v.receipt_sha256,value:comparison}]:[])],output:checked,
   outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:v.receipt_sha256,observedAt:v.known_at??v.verified_at});
  return checked;
 }

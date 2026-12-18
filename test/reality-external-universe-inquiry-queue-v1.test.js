@@ -408,8 +408,17 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
   verification_id:uuid(51),receipt_sha256:sha('7'),verified_at:checkedAt,
   read_only:true,execution_authorized:false,source_read_authorized:true,
   schema:'reality-independent-external-outcome-readback-v1',standing:'CURRENT_VERIFIED',disposition:'CONFIRMED'};
- for(const {verified,recorded,visible} of [
+ const actual='2026-03-01T19:00:00.000Z';
+ const comparison={verification_ref:proof.receipt_sha256,expected_from:'2026-03-01T20:00:00.000Z',
+  expected_by:'2026-03-01T21:00:00.000Z',actual_event_at:actual,outcome_known_at:checkedAt,
+  success_probability:.2,actual_success:true,timing:'EARLY',causal_assumptions_verified:false,
+  current_applicability_verified:false,learning_established:false,execution_authorized:false};
+ for(const {verified,recorded,visible,feedback} of [
   {verified:checkedAt,recorded:checkedAt,visible:true},
+  {verified:checkedAt,recorded:checkedAt,visible:true,feedback:comparison},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,learning_established:true}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,verification_ref:sha('9')}},
+  {verified:checkedAt,recorded:checkedAt,visible:false,feedback:{...comparison,outcome_known_at:laterAt}},
   {verified:checkedAt,recorded:laterAt,visible:false},
   {verified:laterAt,recorded:laterAt,visible:false}
  ]){
@@ -420,6 +429,7 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
    review:async input=>{
     reviewed++;
     assert.match(input.evidence[1].observation,/INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME/);
+    assert.deepEqual(JSON.parse(input.evidence[1].observation).forecast_comparison,feedback);
     return null; // No language-model answer, simulated or otherwise.
    },
    invokeLedger:async phase=>{
@@ -429,7 +439,8 @@ test('a later verifier receipt cannot enter an earlier release inquiry even on d
      observations:[{owner_id:release.owner_id,source_ref:release.source_ref,source_read_authorized:true,
       known_at:anchorAt,observation_receipt_sha256:release.evidence_receipt_sha256,
       evidence_basis_sha256:sha('8'),observation:'A different release entered readiness review.'}],
-     external_experiences:[{observation:old,verification:{...proof,verified_at:verified,known_at:recorded}}]};
+     external_experiences:[{observation:old,verification:{...proof,verified_at:verified,known_at:recorded,actual_event_at:actual},
+      ...(feedback?{forecastComparison:feedback}:{})}]};
     assert.fail('No advisory write without a model decision');
    }});
   const result=await callback(release,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});

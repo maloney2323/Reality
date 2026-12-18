@@ -1144,6 +1144,21 @@ GRANT EXECUTE ON FUNCTION public.reality_read_saved_chat_verified_experience_cho
 -- One projection for all entries. A business adapter supplies its already
 -- established channel and revision; Chat and deadlines need an exact scope
 -- link. Both enforce live source consent as well as historical visibility.
+-- The existing experience route can attach a verified forecast comparison.
+-- This helper does not create a lesson, a causal verdict or an allowance.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_experience_v1(
+ p_owner uuid,p_event uuid,p_receipt text,p_as_of timestamptz
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_experience$
+DECLARE match jsonb;
+BEGIN
+ match:=reality_internal.read_ppf_recheck_forecast_context_v1(p_owner,p_event,p_receipt,p_as_of);
+ IF match IS NULL THEN RETURN NULL; END IF;
+ RETURN (match-ARRAY['decision_value_hypothesis','decision_before','causal_assumptions'])
+   ||jsonb_build_object('current_applicability_verified',false,'learning_established',false);
+END $forecast_experience$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_forecast_experience_v1(uuid,uuid,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
  p_owner uuid,p_known_before timestamptz,p_channel uuid,p_revision text,
  p_chat_source uuid,p_chat_head text,p_provider text
@@ -1151,7 +1166,11 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
  SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb)
  FROM (
   SELECT e.known_at,e.event_id,jsonb_build_object('observation',v.external_observation,
-    'verification',v.verifier_readback||jsonb_build_object('known_at',v.recorded_at)) AS item
+    'verification',v.verifier_readback||jsonb_build_object('known_at',v.recorded_at))
+    ||coalesce((SELECT jsonb_build_object('forecastComparison',m.comparison)
+        FROM reality_internal.read_ppf_forecast_experience_v1(e.owner_id,e.event_id,
+         v.verifier_readback->>'receipt_sha256',p_known_before) m(comparison)
+        WHERE m.comparison IS NOT NULL),'{}'::jsonb) AS item
   FROM reality_internal.external_universe_verified_readback_v1 v
   JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
