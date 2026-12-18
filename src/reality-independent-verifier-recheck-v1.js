@@ -87,3 +87,27 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,now=
     why_now:result.why_now, resolving_evidence:result.resolving_evidence
   });
 }
+
+// Private dispatcher adapter for trusted candidate IDs. It cannot mint
+// authority or issue the recommended check. Phase calls all use the same
+// exact identifiers, and the database fences publication too.
+const RECHECK_JUDGMENT_SQL=
+ 'select reality_internal.external_verifier_recheck_judgment_v1($1,$2,$3,$4,$5,$6::jsonb) as value';
+const uuid = x => typeof x==='string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
+export async function runLedgerIndependentVerifierRecheck({ledger,candidate,judge,now=Date.now}={}){
+  if(typeof ledger?.query!=='function' || !uuid(candidate?.owner_id) ||
+     !uuid(candidate?.trigger_event_id) || !digest(candidate?.verdict_receipt_sha256))
+    return answer('NOT_ADMITTED');
+  // Freeze the request identity across model work and do not expose the lease to it.
+  const key=[candidate.owner_id,candidate.trigger_event_id,candidate.verdict_receipt_sha256];
+  const call=async (phase,lease=null,result=null)=>
+    (await ledger.query(RECHECK_JUDGMENT_SQL,[phase,...key,lease,JSON.stringify(result)]))?.rows?.[0]?.value;
+  if(typeof judge!=='function')return answer('JUDGMENT_UNAVAILABLE');
+  const claim=await call('claim');
+  if(claim?.status==='JUDGMENT_RECORDED')return claim;
+  if(claim?.status!=='JUDGMENT_LEASED'||!uuid(claim.lease_id))return answer('NOT_ADMITTED');
+  const result=await assessIndependentVerifierRecheck({readAdmission:()=>call('read',claim.lease_id),judge,now});
+  if(!['WAIT','RECHECK_RECOMMENDED'].includes(result.status))return result;
+  const saved=await call('record',claim.lease_id,result);
+  return saved?.status==='JUDGMENT_RECORDED'?saved:answer('ADMISSION_CHANGED');
+}

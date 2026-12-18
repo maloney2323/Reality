@@ -729,6 +729,73 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic recheck isolation rollback' THEN RAISE; END IF;
  END;
+
+ DECLARE check_grant uuid:=gen_random_uuid(); model_allowance uuid:=gen_random_uuid();
+  lease uuid; review jsonb; rec jsonb; reply jsonb; basis text:=verified->>'receipt_sha256';
+ BEGIN
+  IF reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
+  THEN RAISE EXCEPTION 'candidate alone acquired a judgment lease'; END IF;
+  INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+    source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,
+    source_ref,expires_at,revalidation_of_receipt_sha256)
+   VALUES(check_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256','github-actions',
+    'provider:github-actions:judgment-fixture',base_time+interval '1 day',basis);
+  INSERT INTO reality_internal.external_verifier_recheck_judgment_v1(
+    allowance_id,trigger_event_id,verdict_receipt_sha256,check_source_grant_id,expires_at,
+    check_cost_units,read_budget_units,check_duration_ms,useful_until)
+   VALUES(model_allowance,current_id,basis,check_grant,base_time+interval '10 minutes',
+    2,3,50,base_time+interval '10 minutes');
+  IF reality_internal.external_verifier_recheck_judgment_v1('claim',foreign_owner,current_id,basis,NULL,NULL) IS NOT NULL
+   OR has_function_privilege('service_role','reality_internal.external_verifier_recheck_judgment_v1(text,uuid,uuid,text,uuid,jsonb)','EXECUTE')
+  THEN RAISE EXCEPTION 'a foreign owner or untrusted client could acquire the judgment'; END IF;
+  lease:=(reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL)->>'lease_id')::uuid;
+  IF lease IS NULL OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
+   OR reality_internal.external_verifier_recheck_judgment_v1('read',own,current_id,basis,gen_random_uuid(),NULL) IS NOT NULL
+  THEN RAISE EXCEPTION 'one-use claim allowed replay or mismatched lease'; END IF;
+  review:=reality_internal.external_verifier_recheck_judgment_v1('read',own,current_id,basis,lease,NULL);
+  IF review#>>'{verdict,ref}' IS DISTINCT FROM basis
+    OR review#>>'{signals,0,ref}' IS DISTINCT FROM current_receipt
+    OR review#>>'{checks,0,ref}' IS NULL
+   THEN RAISE EXCEPTION 'durable candidate did not yield its exact judgment packet'; END IF;
+  rec:=jsonb_build_object('status','RECHECK_RECOMMENDED','verdict_ref',basis,'check_ref',review#>>'{checks,0,ref}',
+   'signal_refs',jsonb_build_array(current_receipt),'dependency_refs','[]'::jsonb,'why_now','The new observation may matter.',
+   'resolving_evidence','Independent result for the exact claim.',
+   'execution_authorized',false,'external_read_authorized',false,'verdict_changed',false,'learning_established',false);
+  IF reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
+      '{"external_read_authorized":true}'::jsonb) IS NOT NULL
+   OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
+      jsonb_build_object('signal_refs',jsonb_build_array(stored_receipt))) IS NOT NULL
+  THEN RAISE EXCEPTION 'the judgment changed scope or manufactured permission'; END IF;
+  BEGIN
+   UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=check_grant;
+   IF reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec) IS NOT NULL
+   THEN RAISE EXCEPTION 'lost source authority allowed publishing a judgment'; END IF;
+   RAISE EXCEPTION 'rollback source revocation during judgment';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback source revocation during judgment' THEN RAISE; END IF;
+  END;
+  BEGIN
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET lease_until=clock_timestamp()-interval '1 second'
+    WHERE allowance_id=model_allowance;
+   IF reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS NOT NULL
+    OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec) IS NOT NULL
+   THEN RAISE EXCEPTION 'expired lease revived the one-use allowance'; END IF;
+   RAISE EXCEPTION 'rollback elapsed judgment lease';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback elapsed judgment lease' THEN RAISE; END IF;
+  END;
+  reply:=reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec);
+  IF reply->>'status' IS DISTINCT FROM 'JUDGMENT_RECORDED'
+   OR reply->'receipt' IS DISTINCT FROM rec
+   OR reality_internal.external_verifier_recheck_judgment_v1('claim',own,current_id,basis,NULL,NULL) IS DISTINCT FROM reply
+   OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec) IS DISTINCT FROM reply
+   OR (SELECT verifier_readback FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id)
+    IS DISTINCT FROM verified
+  THEN RAISE EXCEPTION 'judgment lost its durable exact receipt or changed the verdict'; END IF;
+  RAISE EXCEPTION 'rollback advisory judgment fixture';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'rollback advisory judgment fixture' THEN RAISE; END IF;
+ END;
  notice:=notice||jsonb_build_object('event_id',current_id,'evidence_receipt_sha256',current_receipt);
  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',notice) IS NOT NULL
  THEN RAISE EXCEPTION 'unbound release host entered inquiry'; END IF;

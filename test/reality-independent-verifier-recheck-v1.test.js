@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assessIndependentVerifierRecheck} from '../src/reality-independent-verifier-recheck-v1.js';
+import {assessIndependentVerifierRecheck,runLedgerIndependentVerifierRecheck} from '../src/reality-independent-verifier-recheck-v1.js';
 
 const id=n=>'sha256:'+n.toString(16).padStart(64,'0');
 const scope=id(1),verdict=id(2),signal=id(3),dependency=id(4),check=id(5);
@@ -90,4 +90,48 @@ test('no fallback verdict for an unavailable reasoner or withdrawn verdict',asyn
  assert.equal((await call(snapshot(),{judge:async()=>{throw new Error('offline');}})).status,'JUDGMENT_UNAVAILABLE');
  const s=snapshot(); s.verdict.withdrawn=true;
  assert.equal((await call(s)).status,'NOT_ADMITTED');
+});
+
+const candidate={owner_id:'11111111-1111-1111-1111-111111111111',
+ trigger_event_id:'22222222-2222-2222-2222-222222222222',verdict_receipt_sha256:verdict};
+const lease='33333333-3333-3333-3333-333333333333';
+
+test('candidate delivery runs one admitted judgment and a lost reply recovers the recorded advisory',async()=>{
+ let recorded=null,called=0;
+ const phases=[];
+ const ledger={async query(sql,args){
+   const [phase,owner,trigger,prior,token,payload]=args;
+   assert.match(sql,/reality_internal.external_verifier_recheck_judgment_v1/);
+   assert.deepEqual([owner,trigger,prior],Object.values(candidate));
+   phases.push(phase);
+   if(phase!=='claim')assert.equal(token,lease);
+   if(phase==='record')recorded={status:'JUDGMENT_RECORDED',receipt:JSON.parse(payload)};
+   const value=phase==='claim'?(recorded??{status:'JUDGMENT_LEASED',lease_id:lease}):
+    phase==='read'?snapshot():recorded;
+   return {rows:[{value}]};
+ }};
+ const invoke=()=>runLedgerIndependentVerifierRecheck({ledger,candidate,now:()=>150,judge:async()=>{
+   called++;
+   return response();
+ }});
+ const first=await invoke();
+ assert.equal(first.receipt.status,'RECHECK_RECOMMENDED');
+ assert.deepEqual(await invoke(),first);
+ assert.equal(called,1);
+ assert.deepEqual(phases,['claim','read','read','record','claim']);
+});
+
+test('missing claim or lost admission cannot publish a candidate judgment',async()=>{
+ for(const kind of ['no claim','revoked','publication race']){
+  let reads=0,called=0;
+  const ledger={async query(sql,[phase]){
+   const value=phase==='claim'?(kind==='no claim'?null:{status:'JUDGMENT_LEASED',lease_id:lease}):
+    phase==='read'?(++reads>1&&kind==='revoked'?null:snapshot()):null;
+   return {rows:[{value}]};
+  }};
+  const r=await runLedgerIndependentVerifierRecheck({ledger,candidate,now:()=>150,
+   judge:async()=>{called++;return response();}});
+  assert.equal(r.status,kind==='no claim'?'NOT_ADMITTED':'ADMISSION_CHANGED');
+  assert.equal(called,kind==='no claim'?0:1);
+ }
 });
