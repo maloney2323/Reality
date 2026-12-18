@@ -2116,7 +2116,7 @@ BEGIN
  IF p_owner IS NULL OR p_target IS NULL OR coalesce(p_receipt,'') !~ '^sha256:[0-9a-f]{64}$'
   OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
   OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','dispatch','ack',
-   'adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
+    'forecast_recheck_ready','adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
   OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  SELECT * INTO binding FROM reality_internal.isolate_external_outcome_verifier_v1
  WHERE capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
@@ -2141,6 +2141,10 @@ BEGIN
   RETURN reality_internal.read_external_outcome_verification_target_v1(p_owner,p_target,p_receipt);
  ELSIF p_phase='allowance' AND p_payload='{}' THEN
   RETURN a;
+ ELSIF p_phase='forecast_recheck_ready' AND a->>'source_system'='github-actions'
+  AND p_payload=jsonb_build_object('receipt_sha256',p_payload->>'receipt_sha256')
+  AND coalesce(p_payload->>'receipt_sha256','')~'^sha256:[a-f0-9]{64}$' THEN
+  RETURN reality_internal.read_ppf_forecast_recheck_delivery_v1(p_owner,p_target,p_payload->>'receipt_sha256');
  ELSIF p_phase='replay' AND p_payload=a THEN
   RETURN reality_internal.read_external_outcome_verifier_replay_v1(p_owner,p_target,p_receipt,a);
  ELSIF p_phase='record' AND p_payload->'allowance'=a
@@ -2485,4 +2489,45 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_recheck_forecast_context_v1
  ORDER BY f.issued_at DESC,f.forecast_id LIMIT 1;
 $forecast_review$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_recheck_forecast_context_v1(uuid,uuid,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- A scored forecast can wake an already admitted investigation even if its
+-- earlier observation-delivery notification was lost. Existing judgment and
+-- follow-up source permissions remain separate. Neither the score nor a
+-- repeat delivery creates an investigation allowance, reads a provider, or
+-- establishes a cause or a lesson.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_recheck_delivery_v1(
+ p_owner uuid,p_target uuid,p_verdict text
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_delivery$
+ SELECT CASE WHEN count(*)=1 THEN (jsonb_agg(batch.offer)->0) END
+ FROM (
+ SELECT jsonb_build_object('status','VERIFIER_FOLLOWUP_READY','execution_authorized',false,'notice',
+  jsonb_build_object('kind','VERIFIER_RECHECK_CANDIDATE','owner_id',p_owner,'event_id',c.trigger_event_id,
+   'source_ref',src.source_ref,'evidence_receipt_sha256',c.new_evidence_receipt_sha256,
+   'verdict_receipt_sha256',c.verdict_receipt_sha256)) AS offer
+ FROM reality_internal.external_verifier_recheck_candidate_v1 c
+ JOIN reality_internal.external_verifier_recheck_judgment_v1 j
+  ON j.trigger_event_id=c.trigger_event_id AND j.verdict_receipt_sha256=c.verdict_receipt_sha256
+ JOIN reality_internal.external_observation_source_scope_v1 src ON src.event_id=c.trigger_event_id
+  AND src.owner_id=c.owner_id AND src.scope_id=c.source_scope_id AND src.scope_revision=c.source_scope_revision
+  AND src.grant_activated_at=c.grant_activated_at AND src.evidence_receipt_sha256=c.new_evidence_receipt_sha256
+ JOIN reality_internal.external_outcome_source_allowance_v1 check_grant
+  ON check_grant.source_grant_id=j.check_source_grant_id AND check_grant.owner_id=c.owner_id
+ JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=c.owner_id
+  AND g.enabled AND g.activated_at=c.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+ WHERE c.owner_id=p_owner AND c.previous_event_id=p_target AND c.verdict_receipt_sha256=p_verdict
+  AND c.known_at<=clock_timestamp() AND src.revoked_at IS NULL
+  AND (src.release_delivery_capability_sha256 IS NOT NULL OR src.business_delivery_capability_sha256 IS NOT NULL)
+  AND j.lease_id IS NULL AND j.revoked_at IS NULL AND j.previous_check_allowance_id IS NULL
+  AND j.check_cost_units<=j.read_budget_units AND check_grant.revoked_at IS NULL
+  AND least(j.expires_at,j.useful_until,src.expires_at,check_grant.expires_at,g.expires_at)
+   >clock_timestamp()+j.check_duration_ms*interval '1 millisecond'
+  AND ((j.mechanism_check_kind IS NULL AND check_grant.target_observation_id=c.previous_event_id
+   AND check_grant.revalidation_of_receipt_sha256=c.verdict_receipt_sha256)
+   OR reality_internal.read_verifier_mechanism_offer_v1(j.allowance_id) IS NOT NULL)
+  AND reality_internal.read_ppf_recheck_forecast_context_v1(p_owner,p_target,p_verdict,clock_timestamp()) IS NOT NULL
+ LIMIT 2 FOR SHARE OF c,j,src,check_grant,g NOWAIT
+ ) batch;
+$forecast_delivery$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_forecast_recheck_delivery_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;

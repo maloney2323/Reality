@@ -90,3 +90,38 @@ test('existing single exact binding still verifies',async()=>{
  const {callback}=await configureIsolatedIndependentOutcomeVerifier(settings);
  assert.equal((await callback(notice(configA),metadata)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
 });
+
+test('a durable scored outcome can redeliver only the exact prepared recheck using the existing dedupe key',async()=>{
+ const {settings,notice,metadata}=fixture({...configA,publish_forecast_rechecks:true});
+ const originals=settings.fetchImpl;
+ const queued=[], phases=[];
+ const trigger='00000000-0000-4000-8000-000000000030';
+ let recovered=false,wrongOwner=false;
+ settings.makeQueue=()=>({handleNodeCallback:fn=>fn,send:async(topic,wake,{idempotencyKey})=>{
+  queued.push([topic,wake,idempotencyKey]);return {messageId:'existing-key'};
+ }});
+ settings.fetchImpl=async(url,req)=>{
+  const p=req.body&&JSON.parse(req.body);phases.push(p?.p_phase??'provider');
+  if(p?.p_phase==='forecast_recheck_ready'){
+   assert.deepEqual(p.p_payload,{receipt_sha256:digest('e')});
+   return Response.json({status:'VERIFIER_FOLLOWUP_READY',execution_authorized:false,notice:{
+    kind:'VERIFIER_RECHECK_CANDIDATE',owner_id:wrongOwner?configB.target:configA.owner,event_id:trigger,
+    source_ref:'provider:business-outcomes:opaque',evidence_receipt_sha256:digest('d'),verdict_receipt_sha256:digest('e')
+   }});
+  }
+  if(recovered&&p?.p_phase==='replay')return Response.json({...p.p_payload,status:'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',
+   verification_id:configA.target,receipt_sha256:digest('e')});
+  return originals(url,req);
+ };
+ const {callback}=await configureIsolatedIndependentOutcomeVerifier(settings);
+ await callback(notice(configA),metadata);
+ recovered=true;
+ await callback(notice(configA),metadata);
+ assert.equal(phases.filter(x=>x==='provider').length,1);
+ assert.equal(queued.length,2);
+ assert.deepEqual(queued[1],queued[0]);
+ assert.equal(queued[0][2],'verifier-recheck:'+trigger+':'+digest('e'));
+ wrongOwner=true;
+ await assert.rejects(callback(notice(configA),metadata),/VERIFIER_FOLLOWUP_SCOPE_UNCONFIRMED/);
+ assert.equal(queued.length,2);
+});

@@ -77,6 +77,9 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   const result=adaptive?binding.runAdaptive(notice):binding.run(notice);
   return result.then(async outcome=>{
    if(binding.publish&&outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')await binding.publish(queue,outcome.receipt_sha256);
+   // A recovered outcome uses the same receipt and existing queue dedupe key.
+   if(!adaptive&&binding.publishForecast&&outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')
+    await binding.publishForecast(queue,outcome.receipt_sha256);
    if(adaptive&&binding.publishFollowup&&['ADAPTIVE_CHECK_UNRESOLVED','ADAPTIVE_CHECK_VERDICT_UNCHANGED'].includes(outcome.status))
     await binding.publishFollowup(queue,notice);
    return outcome;
@@ -211,5 +214,11 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   await dispatchGovernedVerifierFollowup({ready,owner,trigger,verdict,
    publish:(next,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,next,options)});
  }:null;
- return {key:targetKey(owner,target),round,receipt,until,run,runAdaptive,publish,publishFollowup};
+ const publishForecast=cfg.publish_forecast_rechecks===true?async(queue,receipt_sha256)=>{
+  if(until<=now() || !sha.test(receipt_sha256??''))return;
+  const ready=await call('forecast_recheck_ready',{receipt_sha256});
+  await dispatchGovernedVerifierFollowup({ready,owner,trigger:target,verdict:receipt_sha256,
+   publish:(next,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,next,options)});
+ }:null;
+ return {key:targetKey(owner,target),round,receipt,until,run,runAdaptive,publish,publishFollowup,publishForecast};
 }

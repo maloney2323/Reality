@@ -724,6 +724,9 @@ BEGIN
    by_at timestamptz:=clock_timestamp()+interval '20 minutes';
    assumptions jsonb:='{"rationale":"The pinned job is expected to pass.","causal_assumptions":["The test environment remains stable."],"reconsider_when":["The pinned dependency changes."]}'::jsonb;
    outcome jsonb; checked_proof jsonb;
+   recheck_grant uuid:=gen_random_uuid(); recheck_allowance uuid:=gen_random_uuid();
+   recheck_status jsonb; scored_verdict text;
+
   BEGIN
    forecast1:=reality_internal.record_ppf_exact_forecast_v1(f1,NULL,own,prior_id,stored_receipt,from_at,by_at,.8,assumptions);
    forecast2:=reality_internal.record_ppf_exact_forecast_v1(f2,f1,own,prior_id,stored_receipt,from_at,by_at,.6,assumptions);
@@ -785,8 +788,55 @@ BEGIN
     OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
      clock_timestamp())->'learning_established' IS DISTINCT FROM 'false'::jsonb
    THEN RAISE EXCEPTION 'forecast feedback exposed hindsight or promoted speculation into learning'; END IF;
+   scored_verdict:=outcome->>'receipt_sha256';
+   INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+   VALUES('sha256:'||encode(sha256(convert_to(repeat('f',64),'UTF8')),'hex'),independent_grant,base_time+interval '1 day');
+   INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+   VALUES(current_id,revision,observed_source,own,scoped_ref,current_receipt,current_receipt,clock_timestamp(),
+    'An independent follow-up observation reports a change in the test environment.');
+   INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at,
+    release_delivery_capability_sha256)
+   VALUES(current_id,own,observed_source,scoped_ref,current_receipt,source_scope,revision,grant_time,base_time+interval '1 day',
+    'sha256:'||encode(sha256(convert_to(release_token,'UTF8')),'hex'));
+   IF public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,
+      'forecast_recheck_ready',jsonb_build_object('receipt_sha256',scored_verdict)) IS NOT NULL
+   THEN RAISE EXCEPTION 'a forecast score opened a judgment allowance'; END IF;
+   INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+    source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,
+    source_ref,expires_at,revalidation_of_receipt_sha256)
+   VALUES(recheck_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256',verifier_source,
+    'provider:'||verifier_source||':forecast-recheck',base_time+interval '1 day',scored_verdict);
+   INSERT INTO reality_internal.external_verifier_recheck_judgment_v1(
+    allowance_id,trigger_event_id,verdict_receipt_sha256,check_source_grant_id,expires_at,
+    check_cost_units,read_budget_units,check_duration_ms,useful_until)
+   VALUES(recheck_allowance,current_id,scored_verdict,recheck_grant,base_time+interval '10 minutes',
+    2,3,50,base_time+interval '10 minutes');
+   recheck_status:=public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,
+    'forecast_recheck_ready',jsonb_build_object('receipt_sha256',scored_verdict));
+   IF recheck_status->>'status' IS DISTINCT FROM 'VERIFIER_FOLLOWUP_READY'
+    OR recheck_status#>>'{notice,event_id}' IS DISTINCT FROM current_id::text
+    OR recheck_status#>>'{notice,verdict_receipt_sha256}' IS DISTINCT FROM scored_verdict
+    OR recheck_status->>'execution_authorized' IS DISTINCT FROM 'false'
+    OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),foreign_owner,prior_id,stored_receipt,
+         'forecast_recheck_ready',jsonb_build_object('receipt_sha256',scored_verdict)) IS NOT NULL
+    OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,
+         'forecast_recheck_ready',jsonb_build_object('receipt_sha256',current_receipt)) IS NOT NULL
+   THEN RAISE EXCEPTION 'forecast feedback failed to identify only the eligible exact recheck: %',recheck_status; END IF;
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET revoked_at=clock_timestamp()
+    WHERE allowance_id=recheck_allowance;
+   IF public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,
+      'forecast_recheck_ready',jsonb_build_object('receipt_sha256',scored_verdict)) IS NOT NULL
+   THEN RAISE EXCEPTION 'revoked forecast recheck was emitted'; END IF;
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET revoked_at=NULL
+    WHERE allowance_id=recheck_allowance;
    UPDATE reality_internal.external_universe_verified_readback_v1 SET
     verifier_readback=verifier_readback||'{"standing":"WITHDRAWN"}'::jsonb WHERE target_event_id=prior_id;
+   IF public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,
+      'forecast_recheck_ready',jsonb_build_object('receipt_sha256',scored_verdict)) IS NOT NULL
+   THEN RAISE EXCEPTION 'withdrawn forecast outcome emitted a wake'; END IF;
+
    IF reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
     clock_timestamp()) IS NOT NULL
     OR reality_internal.read_current_ppf_forecast_evaluation_v1(own,f1) IS NOT NULL
