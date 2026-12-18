@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verifyExactBusinessEffectPacket,exactOwnerEffectReceiptReadback}
+import {verifyExactBusinessEffectPacket,exactOwnerEffectReceiptReadback,qualifyOwnerEffectHandoffReadback}
  from '../api/reality/personal-exact-business-effect-approval.js';
 
 const owner='11111111-1111-4111-8111-111111111111';
@@ -125,9 +125,45 @@ test('owner receipt status is read-only and never discloses exact payload or gra
  assert.match(sql,/EXACT_BUSINESS_EFFECT_OWNER_PACKET_NOT_FOUND/);
  assert.doesNotMatch(sql,/'effect_payload',p\.effect_payload/);
  assert.match(sql,/execution_authorized_by_read',false/);
- assert.match(endpoint,/exactOwnerEffectReceiptReadback\(confirm,owner,body.packet_id\)/);
+ const postRead=endpoint.match(/const handoff=qualifyOwnerEffectHandoffReadback\(confirm,receipt,\{([\s\S]*?)\}\);\s*if\(!handoff\)[\s\S]*?return safe\(res,receipt\.status,200,handoff\);/);
+ assert.ok(postRead,'approval must fail closed when exact receipt readback fails');
+ assert.match(postRead[1],/\bowner,\s*packetId:body\.packet_id,requestId:body\.approval_request_id,\s*proposalFingerprint:body\.proposal_fingerprint/);
+ const getRead=endpoint.match(/if\(req\.method==='GET'\)\{([\s\S]*?)\n  \}\n  const body=/)?.[1];
+ assert.ok(getRead,'authenticated GET must have an independent read-only path');
+ assert.match(getRead,/shiftRpc\(db,'reality_read_owner_exact_business_effect_receipt_v1'/);
+ assert.match(getRead,/if\(!exactOwnerEffectReceiptReadback\(read,owner,req\.query\.packet_id\)\)/);
+ assert.doesNotMatch(getRead,/\.\.\.read|\b(?:effect_payload|payload_text|target_ref|execution_authorized)\s*:/);
  assert.match(endpoint,/independent_approval_readback_verified:true/);
  assert.match(ui,/Check saved effect approval status/);
  assert.match(ui,/approval_verified===true/);
  assert.doesNotMatch(ui,/claim_approved_business_original_effect_v1/);
+});
+
+test('post-approval readback requires the exact receipt, request, packet and proposal, and cannot start execution',()=>{
+ const ids={owner,packetId:good.packet_id,requestId:'44444444-4444-4444-8444-444444444444',
+  proposalFingerprint:good.proposal_fingerprint};
+ const receipt={approval_receipt_sha256:hash,original_work_id:original};
+ const read={status:'OWNER_EXACT_BUSINESS_EFFECT_RECEIPT_READBACK',owner_id:owner,
+  packet_id:ids.packetId,shift_id:good.shift_id,original_work_id:original,
+  proposal_fingerprint:ids.proposalFingerprint,approval_request_id:ids.requestId,
+  approval_receipt_sha256:hash,authority_state:'APPROVED_ONE_USE_NOT_EXECUTED',
+  approval_verified:true,effect_reserved:false,read_only:true,execution_authorized_by_read:false,
+  provider_effect_performed:false,original_job_completed:false,production_changed:false,
+  effect_payload:'must stay private',target_ref:'must stay private'};
+ assert.deepEqual(qualifyOwnerEffectHandoffReadback(read,receipt,ids),{
+  packet_id:ids.packetId,original_work_id:original,approval_receipt_sha256:hash,
+  independent_approval_readback_verified:true,itemized_owner_approval_recorded:true,
+  effect_reserved:false,execution_started:false,provider_effect_performed:false,
+  next_action:'SIGNED_WORKER_MUST_INDEPENDENTLY_RESERVE_EXACT_APPROVED_EFFECT'
+ });
+ for(const patch of [
+  {owner_id:ids.requestId},{packet_id:ids.requestId},{approval_request_id:ids.packetId},
+  {proposal_fingerprint:hash},{approval_receipt_sha256:ids.proposalFingerprint},
+  {original_work_id:'work:'+'e'.repeat(32)},{execution_authorized_by_read:true},
+  {provider_effect_performed:true},{read_only:false}
+ ])assert.equal(qualifyOwnerEffectHandoffReadback({...read,...patch},receipt,ids),null);
+ const reserved=qualifyOwnerEffectHandoffReadback({...read,
+  authority_state:'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',effect_reserved:true},receipt,ids);
+ assert.equal(reserved.next_action,'RECONCILE_EXACT_EXISTING_RESERVATION_NO_REPLAY');
+ assert.equal(reserved.execution_started,false);
 });
