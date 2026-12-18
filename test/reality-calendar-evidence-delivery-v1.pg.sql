@@ -1355,7 +1355,10 @@ BEGIN
         verifier_source,changed_proof->>'source_ref',base_time+interval '1 day',mechanism_verdict->>'receipt_sha256');
        premise_correction:=reality_internal.append_external_outcome_correction_v1(own,mechanism,premise_correction_grant,changed_proof);
        IF premise_correction->>'status' IS DISTINCT FROM 'INDEPENDENT_VERDICT_CORRECTION_RECORDED'
-        OR premise_correction->>'disposition' IS DISTINCT FROM 'CONFIRMED'
+        OR premise_correction->>'prior_verifier_receipt_sha256' IS DISTINCT FROM mechanism_verdict->>'receipt_sha256'
+        OR premise_correction->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+        OR (SELECT proof FROM reality_internal.external_outcome_verdict_correction_v1
+             WHERE receipt_sha256=premise_correction->>'receipt_sha256') IS DISTINCT FROM changed_proof
         OR NOT EXISTS(SELECT 1 FROM reality_internal.external_universe_verdict_reconsideration_v1 wake
          JOIN reality_internal.external_outcome_verdict_correction_v1 rev ON rev.correction_id=wake.correction_id
          WHERE rev.receipt_sha256=premise_correction->>'receipt_sha256'
