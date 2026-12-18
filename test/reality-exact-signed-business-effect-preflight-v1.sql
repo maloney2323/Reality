@@ -1,10 +1,10 @@
 \set ON_ERROR_STOP on
 -- Provider-free fixture for the actual read-only RPC, not a worker release.
-DO $ BEGIN
+DO $roles$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
-END $;
+END $roles$;
 CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.owner_business_original_effect_approvals_v1(
  packet_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,
