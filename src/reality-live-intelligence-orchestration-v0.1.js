@@ -5,8 +5,9 @@ import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisiona
 import {projectAuthoritativeUserGoals,compareAuthenticatedGoalSnapshots} from './reality-authoritative-user-goal-ledger-v0.1.js';
 import {projectAuthoritativeGoalRelationshipGraph} from './reality-authoritative-goal-relationship-graph-v0.1.js';
 import {projectAssistantTrajectoryBoundary,resolveAmbiguousGoalReturn,ambiguousGoalReturnQuestion} from './reality-assistant-trajectory-boundary-v0.1.js';
-import { buildGovernedChatSignal } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
-import { buildNativeUniverseContext } from './reality-native-universe-v1.0.js';
+import { buildGovernedChatSignal, inspectSignalIntegrity } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import { buildNativeUniverseContext, mergeCurrentAndDurableUniverseForCognition } from './reality-native-universe-v1.0.js';
+import {projectCanonicalContinuityIntoUniverse} from './reality-continuity-universe-projection-v1.js';
 import { retrievePersistedUniverse, retrieveDormantContinuitySummaries, persistContinuityEvent } from './reality-native-universe-persistence-v1.0.js';
 import { discoverDormantContinuity } from './reality-continuity-discovery-v1.0.js';
 import { buildContinuityEvent, buildContinuityRehydration, deriveContinuityRootId } from './reality-continuous-continuity-v1.0.js';
@@ -28,6 +29,7 @@ import {
 import { qualifyUnresolvedEvidence } from './reality-evidence-release-qualification-v0.1.js';
 import { adjudicateSourceReview } from './reality-source-review-adjudication-v0.1.js';
 import { assessDrift } from './reality-drift-recovery-v0.1.js';
+import {compileFinalOutputClaimAssessment,hashOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
 import { buildUnmonitoredTrustPulse } from './reality-conversation-trust-pulse-v0.1.js';
 import { inspectConversationDrift } from './reality-conversation-drift-integrity-v0.1.js';
 import { inspectLiveDetectorShadow } from './reality-live-detector-shadow-v0.1.js';
@@ -37,16 +39,30 @@ import { readGroundedEvidence } from './reality-reliability-evidence-v0.1.js';
 import { extractReliabilityClaims } from './reality-reliability-claim-extraction-v0.1.js';
 import { createOperationalSituation, transitionOperationalSituation } from './operational-situation-v1.0.js';
 
-async function loadUniverseContext({ systemContext = null, continuityRootId = null, fetchImpl } = {}) {
+export async function loadUniverseContext({ systemContext = null, continuityRootId = null, fetchImpl } = {}) {
   const requestContext = buildNativeUniverseContext({ systemContext });
   if (process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED !== 'true') return requestContext;
+  // In a trusted authenticated Chat root, the canonical Spine is the
+  // authoritative Universe source. The old separate native entry table
+  // is stale and must not block every reply merely to be read again.
+  // The verified projection of the SAME root is joined before cognition.
+  if(systemContext?.canonical_continuity_is_universe_source===true &&
+     typeof continuityRootId==='string'&&continuityRootId.trim())
+   return Object.freeze({...requestContext,
+    status:'AWAIT_CANONICAL_SPINE_UNIVERSE_REENTRY',
+    persistence:'SAME_ROOT_CONTINUITY_SPINE',
+   });
 
   const durable = await retrievePersistedUniverse({ continuityRootId, limit: 100, fetchImpl });
   return Object.freeze({
     ...requestContext,
     status: durable.status,
     count: requestContext.count + durable.count,
-    entries: Object.freeze([...durable.entries, ...requestContext.entries]),
+    // Verified current observations must not be silently evicted by a
+    // full historical window before the model receives this turn's evidence.
+    entries: mergeCurrentAndDurableUniverseForCognition({
+      current:requestContext.entries,durable:durable.entries,limit:100
+    }),
     persistence: durable.persistence,
     durable_count: durable.count,
     continuity_root_id: continuityRootId,
@@ -150,8 +166,13 @@ export async function runLiveIntelligenceOrchestration({
   // This parameter is supplied ONLY by a trusted server-side history adapter.
   // Client-provided systemContext cannot impersonate authenticated past turns.
   verifiedConversationTurns = null,
+  // Trusted authenticated owner route supplies a scoped Universe reader.
+  // Never derive a callback or scope from model/client text.
+  rehydrateOwnerUniverse = null,
   // Trusted server-only opt-in; never inferred from model statements.
   publicResearchEnabled = false,
+  // Server-controlled model effort; browser text cannot override governance.
+  cognitionEffort = 'AUTO',
   model,
   apiKey,
   fetchImpl,
@@ -165,7 +186,7 @@ export async function runLiveIntelligenceOrchestration({
     conversationId: systemContext?.conversation_id,
     workstreamId: systemContext?.workstream_id,
   });
-  const universeContext = await loadUniverseContext({ systemContext, continuityRootId: explicitContinuityRootId, fetchImpl });
+  let universeContext = await loadUniverseContext({ systemContext, continuityRootId: explicitContinuityRootId, fetchImpl });
   const suppliedUniverseCount =
     (Array.isArray(systemContext?.universe_entries) ? systemContext.universe_entries.length : 0) +
     (Array.isArray(systemContext?.connected_world_observations) ? systemContext.connected_world_observations.length : 0);
@@ -221,13 +242,19 @@ export async function runLiveIntelligenceOrchestration({
     const discoveredUniverse = await retrievePersistedUniverse({ continuityRootId: discoveredContinuityRootId, limit: 100, fetchImpl });
     persistedContinuity = buildContinuityRehydration({ continuityRootId: discoveredContinuityRootId, entries: discoveredUniverse.entries, trigger: 'ROOT_INDEPENDENT_NEW_EVIDENCE' });
   }
+  // The entire pre-cognition alignment, source-fact grounding and
+  // authoritative user-goal reconciliation use ONE hash-verified Spine
+  // snapshot. Avoid reconstructing the same entire history three times.
+  // Final publication still independently re-reads current goal authority.
+  const preCognitionSpineHistory=continuityRuntime?.enabled?
+    await continuityRuntime.readback():[];
   // Align the current task BEFORE generation, from the SAME existing source
   // readback as Continuity. This is a projection, not new memory or authority.
   let preCognitionAlignment = null;
   if (process.env.VERCEL_ENV === 'preview' &&
       process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED === 'true' &&
       continuityRuntime?.enabled && systemContext?.world_id) {
-    const history = await continuityRuntime.readback();
+    const history = preCognitionSpineHistory;
     const grounded = readGroundedEvidence(history,{worldId:systemContext.world_id,
       asOf:observedAt||new Date().toISOString()});
     if (grounded.source_receipt_ids.length) {
@@ -264,7 +291,7 @@ export async function runLiveIntelligenceOrchestration({
   if (process.env.VERCEL_ENV === 'preview' &&
       process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED === 'true' &&
       continuityRuntime?.enabled && systemContext?.world_id) {
-    const evidenceHistory = await continuityRuntime.readback();
+    const evidenceHistory = preCognitionSpineHistory;
     const grounded = readGroundedEvidence(evidenceHistory,{worldId:systemContext.world_id});
     sourceAttestedFrameSnapshot = grounded;
     if (grounded.source_receipt_ids.length) {
@@ -291,8 +318,64 @@ export async function runLiveIntelligenceOrchestration({
   // No assistant suggestion or inferred pivot can silently rewrite it.
   const normalizedContinuityRoot=continuityRuntime?.spine?.continuity_root_id||
     effectiveContinuityRootId||('turn:'+governedSignal.packet.packet_id);
-  const priorGoalContinuityHistory=continuityRuntime?.enabled?
-    await continuityRuntime.readback():[];
+  const priorGoalContinuityHistory=preCognitionSpineHistory;
+  // Close the loop without duplicating the canonical append-only ledger.
+  // The same hash-verified, root-bound Spine used for goal reconciliation
+  // becomes the next Universe read model. This includes prior recorded
+  // outcomes and learning, but never promotes a model claim to truth.
+  const unifiedOwnerProjection=continuityRuntime?.enabled&&
+    systemContext?.canonical_continuity_is_universe_source===true&&
+    typeof rehydrateOwnerUniverse==='function'?
+    rehydrateOwnerUniverse({history:priorGoalContinuityHistory,
+     rootId:continuityRuntime.spine.continuity_root_id,
+     worldlineId:continuityRuntime.spine.worldline_id}):null;
+  if(unifiedOwnerProjection){
+   const lens=unifiedOwnerProjection.universe_envelope?.lens_scope;
+   if(unifiedOwnerProjection.status!=='EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT'||
+    lens?.continuity_root_id!==continuityRuntime.spine.continuity_root_id||
+    lens?.worldline_id!==continuityRuntime.spine.worldline_id||
+    lens?.world_id!==systemContext.world_id||
+    unifiedOwnerProjection.universe_envelope.execution_authorized!==false||
+    unifiedOwnerProjection.authority_granted!==false||
+    !Array.isArray(unifiedOwnerProjection.observations)||
+    unifiedOwnerProjection.durable_continuity?.verified_history_event_count===null||
+    !Number.isSafeInteger(unifiedOwnerProjection.durable_continuity?.verified_history_event_count))
+    throw Error('UNIVERSE_OWNER_REENTRY_PROJECTION_INVALID');
+   // One refreshed Universe projection supplies BOTH the structured cognitive
+   // state and model evidence window. Do not merge the stale current-only
+   // projection back into it or reconstruct a second history for cognition.
+   systemContext={...systemContext,
+    universe_cognitive_state:unifiedOwnerProjection.cognition_context,
+    universe_cognitive_state_id:unifiedOwnerProjection.state_id,
+    connected_world_observations:unifiedOwnerProjection.observations};
+   universeContext=Object.freeze({...universeContext,
+    status:'VERIFIED_CANONICAL_SPINE_UNIVERSE_REENTRY',
+    canonical_source:'HASH_VERIFIED_CONTINUITY_SPINE_OWNER_SCOPE',
+    canonical_continuity_event_count:unifiedOwnerProjection.durable_continuity.verified_history_event_count,
+    count:unifiedOwnerProjection.observations.length,entries:unifiedOwnerProjection.observations});
+   persistedContinuity=buildContinuityRehydration({continuityRootId:explicitContinuityRootId,
+    entries:universeContext.entries,trigger:'CURRENT_REQUEST'});
+  }
+  const canonicalSpineUniverse=!unifiedOwnerProjection&&continuityRuntime?.enabled?
+    projectCanonicalContinuityIntoUniverse({
+     history:priorGoalContinuityHistory,
+     rootId:continuityRuntime.spine.continuity_root_id,
+     worldlineId:continuityRuntime.spine.worldline_id,
+     limit:24
+    }):null;
+  if(canonicalSpineUniverse?.entries.length){
+   const merged=mergeCurrentAndDurableUniverseForCognition({
+    current:[...buildNativeUniverseContext({systemContext}).entries,
+     ...canonicalSpineUniverse.entries],
+    durable:universeContext.entries,limit:100,
+   });
+   universeContext=Object.freeze({...universeContext,
+    status:'VERIFIED_CANONICAL_SPINE_UNIVERSE_REENTRY',
+    canonical_source:'HASH_VERIFIED_CONTINUITY_SPINE_OWNER_SCOPE',
+    canonical_continuity_event_count:canonicalSpineUniverse.verified_history_event_count,
+    count:merged.length,entries:merged,
+   });
+  }
   // This is the ONLY authoritative active-goal relationship. It is read from
   // authenticated user-command events in the SAME append-only Continuity root.
   // The semantic reviewer and prior assistant messages cannot mutate it.
@@ -492,6 +575,7 @@ export async function runLiveIntelligenceOrchestration({
     systemContext: cognitionContext,
     universeEntries: universeContext.entries,
     publicResearchEnabled: publicResearchEnabled === true,
+    cognitionEffort,
     model:resolvedModel,
     apiKey:resolvedApiKey,
     fetchImpl,
@@ -795,6 +879,7 @@ export async function runLiveIntelligenceOrchestration({
   // Only a review of the EXACT final retry may clear an earlier assistant
   // goal redirection. An unreviewed fallback or disclaimer is not a revision.
   let acceptedGoalRevisionReview=null;
+  let acceptedGoalRevisionCandidate=null;
   let acceptedGoalRevisionText=null;
   let acceptedGoalRevisionReviewerId=null;
   // Meaning-first correction. Never accept a candidate because its keyword
@@ -959,6 +1044,7 @@ export async function runLiveIntelligenceOrchestration({
         modelResult.answer=String(retry.answer);
         modelResult.reliability_intervention='SEMANTIC_REVIEW_CORRECTED';
         acceptedGoalRevisionReview=retryReview?.review||null;
+        acceptedGoalRevisionCandidate=retryReview?.candidate||null;
         acceptedGoalRevisionText=String(retry.answer);
         acceptedGoalRevisionReviewerId=retryReview?.response_id||null;
       } else if(materialUnsupportedClaim) {
@@ -1208,12 +1294,40 @@ export async function runLiveIntelligenceOrchestration({
       });
       modelResult.reliability_intervention='FINAL_ASSISTANT_GOAL_DIRECTION_WITHHELD';
     }
+    // Bind extracted claims to the exact text actually proposed for release.
+    // Do not reuse an assessment of different bytes after a rewrite.
+    const firstExact=candidateRelease===initialAssistantProposalText;
+    const retryExact=candidateRelease===acceptedGoalRevisionText;
+    const exactReview=retryExact?acceptedGoalRevisionReview:firstExact?semanticFirst?.review:null;
+    const exactCandidate=retryExact?acceptedGoalRevisionCandidate:firstExact?semanticFirst?.candidate:null;
+    const sourceRenderedOperational=Boolean(systemContext?.chat_work_execution_bridge)&&requiresSourceRenderedOperationalReply(message);
+    let outputClaimAssessment=compileFinalOutputClaimAssessment({
+      answer:candidateRelease,candidate:exactCandidate||null,snapshot:semanticSourceSnapshot,
+      review:exactReview,extractionStatus:exactReview?'EXACT_EXISTING_SEMANTIC_EXTRACTION':'FINAL_TEXT_EXTRACTION_NOT_ESTABLISHED'
+    });
+    if(sourceRenderedOperational)outputClaimAssessment=Object.freeze({...outputClaimAssessment,publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT'});
+    let claimDisposition=finalDirectionRelease.candidate_answer_release_allowed?
+      'CANDIDATE_RELEASED_COVERAGE_LIMITED':'DIRECTION_CANDIDATE_WITHHELD';
+    if(finalDirectionRelease.candidate_answer_release_allowed&&(sourceRenderedOperational||outputClaimAssessment.unsupported_assertion_detected||
+       (outputClaimAssessment.status==='CLAIM_COVERAGE_UNVERIFIED'&&outputClaimAssessment.candidate_scope!=='CONVERSATIONAL'&&
+        Boolean(systemContext?.chat_work_execution_bridge)))){
+      modelResult.answer='Reality withheld an operational assertion because the available evidence does not establish it. That is an unresolved evidence state, not proof the assertion is false. No external action was authorized by this answer.';
+      modelResult.reliability_intervention='FINAL_OUTPUT_UNSUPPORTED_ASSERTION_WITHHELD';
+      claimDisposition='UNSUPPORTED_CANDIDATE_WITHHELD';
+    }
     // Prove the exact released bytes were committed before output; the
     // original, rejected candidate can never become the final response via
     // a later narration or the ordinary work-plan branch.
     const releasedAnswer=String(modelResult.answer||'');
     const releasedHash='sha256:'+createHash('sha256').update(
       JSON.stringify(releasedAnswer)).digest('hex');
+    const returnSignal=inspectSignalIntegrity({message:releasedAnswer,source:'MODEL_RELEASED_RESPONSE',
+      sourceRef:modelResult.response_id||null,parentPacketId:governedSignal.packet.packet_id,
+      observedAt:observedAt||new Date().toISOString()});
+    if(returnSignal?.raw_content_digest!==releasedHash)throw Error('FINAL_RETURN_SIGNAL_DIGEST_MISMATCH');
+    const claimPublication={...outputClaimAssessment,released_answer_hash:releasedHash,
+      return_signal_integrity:returnSignal,disposition:claimDisposition};
+    const claimAssessmentHash=hashOutputClaimAssessment(claimPublication);
     // Compile all three existing user-goal / assistant-proposal contracts
     // against the exact final bytes and freshness readback BEFORE admitting
     // the final text into append-only Continuity or returning it to chat.
@@ -1253,6 +1367,8 @@ export async function runLiveIntelligenceOrchestration({
             'OFF_GOAL_TEXT_WITHHELD_AND_REPLACED_WITH_SOURCE_LINKED_NOTICE',
           released_intervention:modelResult.reliability_intervention||null,
           actual_released_answer_hash:releasedHash,
+          output_claim_assessment:claimPublication,
+          output_claim_assessment_hash:claimAssessmentHash,
           assistant_goal_mutated:false,
           external_action_executed:false,
           true_drift_rate_verified:false,
@@ -1266,6 +1382,9 @@ export async function runLiveIntelligenceOrchestration({
         e.payload?.three_contract_integrity_proof?.proof_hash===goalIntegrityProof.proof_hash&&
         e.payload?.three_contract_integrity_proof?.exact_released_answer_hash===releasedHash&&
         e.payload?.actual_released_answer_hash===releasedHash&&
+        e.payload?.output_claim_assessment_hash===claimAssessmentHash&&
+        e.payload?.output_claim_assessment?.released_answer_hash===releasedHash&&
+        hashOutputClaimAssessment(e.payload.output_claim_assessment)===claimAssessmentHash&&
         e.payload?.canonical_frame_hash===canonicalEpistemicFrame.frame_hash);
       if(!recorded)throw Error('FINAL_ASSISTANT_DIRECTION_RELEASE_READBACK_FAILED');
       finalDirectionRelease={
@@ -1282,6 +1401,9 @@ export async function runLiveIntelligenceOrchestration({
         finalDirectionRelease.second_semantic_review_bound_to_exact_final_text,
       source_receipt_id:finalDirectionRelease.source_receipt_id||null,
       final_answer_hash:releasedHash,
+      output_claim_assessment:{...claimPublication,assessment_hash:claimAssessmentHash,
+        ledger_receipt_id:finalDirectionRelease.source_receipt_id||null,
+        readback_verified:Boolean(finalDirectionRelease.source_receipt_id)},
       three_contract_integrity_proof_hash:goalIntegrityProof.proof_hash,
       goal_proposal_id:goalIntegrityProof.assistant_proposal_id,
       goal_transition_authorization:goalIntegrityProof.proposed_transition_authorization,

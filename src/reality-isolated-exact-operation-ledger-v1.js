@@ -1,0 +1,29 @@
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const sha=/^sha256:[a-f0-9]{64}$/;
+const phases=new Set(['claim','read','record']);
+
+// The queue transports identity only. The exact persisted observation and
+// current evidence-only grant must be present in the Ledger; the worker has
+// no API for writing observations, modifying releases, or extending scope.
+export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=Date.now}={}){
+ const {owner,event,source_ref,receipt,scope_revision,attestation,expires_at}=config??{};
+ const until=Date.parse(expires_at);
+ if(!uuid.test(owner??'')||!uuid.test(event??'')||!sha.test(receipt??'')||!sha.test(scope_revision??'')||
+  !/^[a-f0-9]{64}$/.test(attestation??'')||typeof source_ref!=='string'||
+  !/^provider:reality-release:[a-zA-Z0-9._:/-]{1,160}$/.test(source_ref)||
+  !Number.isFinite(until)||db?.strictSecrets!==true||db.url!==auth?.url||
+  db.project!=='txqgqqievsttobujcsli'||auth?.url!=='https://'+db.project+'.supabase.co'||
+  !db.secretKey||typeof fetchImpl!=='function')return null;
+ return async(phase,payload)=>{
+  if(!phases.has(phase)||until<=now()||payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||
+    payload.owner_id!==owner||payload.event_id!==event||payload.source_ref!==source_ref||
+    payload.evidence_receipt_sha256!==receipt)return null;
+  const response=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_exact_release_observation_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_capability:attestation,p_scope_revision:scope_revision,p_phase:phase,p_payload:payload})
+  });
+  if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
+  return response.json();
+ };
+}

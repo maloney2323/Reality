@@ -93,6 +93,7 @@ on:
       - '.github/workflows/reality-governed-execution-engine-v0.1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-governed-execution-engine-v0.1.js'
       - 'test/reality-governed-execution-engine-v0.1.test.js'
       - 'src/reality-extensions/**'

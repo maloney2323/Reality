@@ -11,6 +11,7 @@ on:
       - '.github/workflows/reality-work-center-owner-approval-ui-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'test/reality-work-center-owner-approval-ui-v1.test.js'
       - 'test/reality-governed-build-chat-connection-v1.0.test.js'

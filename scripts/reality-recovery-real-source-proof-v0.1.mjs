@@ -35,8 +35,18 @@ const universe={
   missing_capabilities:['recovery.v1.complete-control-plane']}],
  capabilities:[],particles:[],evidence:[],
 };
+// Current absence must never be inferred from a bounded inventory. First
+// verify that the original historical work alone cannot trigger synthesis.
+const unqualified=await runAutonomousClosurePass({universe,workItem:original});
+if(unqualified.state!=='NO_CAPABILITY_GAP'||
+ !unqualified.cognition?.consequences?.some(x=>x.type==='CAPABILITY_QUALIFICATION_REQUIRED'))
+ fail('RECOVERY_UNQUALIFIED_CURRENT_GAP_MUST_NOT_ENTER_SYNTHESIS');
+// The git comparison above establishes the four missing exports at BASELINE,
+// not a current missing capability. Exercise the original recovery control
+// plane with that historical verified gap as an explicit test-only input.
 const planned=await runAutonomousClosurePass({
  universe,workItem:original,
+ capabilityGap:{gap:'MISSING_CAPABILITY',subject:original.missing_capabilities[0]},
  historicalFailureRefs:['github:src:recovery-v1-linkage:baseline'],
  verificationSuiteRef:'github-actions:recovery-real-source',
  inputSchema:{type:'object'},outputSchema:{type:'object'},
@@ -57,6 +67,9 @@ const proof={
  repaired_missing_exports:missingNow,
  actual_module_import:'PASSED',
  verified_control_plane_state:planned.state,
+ control_plane_scope:'CONTROLLED_HISTORICAL_BASELINE_GAP_REPLAY',
+ current_implementation_absence_inferred:false,
+ unqualified_current_inventory_state:unqualified.state,
  work_id_preserved:true,
  sandbox_production_write_permitted:false,
  independently_observed_ci:'CURRENT_JOB_MUST_PASS',
