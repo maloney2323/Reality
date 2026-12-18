@@ -22,12 +22,25 @@ export async function configureIsolatedExternalUniverse({
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||!env.OPENAI_API_KEY))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
- if(!calendarIngress&&env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null){
-  // Hosts are configured out of band. A delivery cannot pick the release
-  // path, switch providers, or fall back to a Calendar grant.
-  let configured;
-  try{configured=JSON.parse(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION)}catch{throw unavailable()}
-  const bindings=Array.isArray(configured)?configured:[configured];
+ if(!calendarIngress&&(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
+     env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
+  // The same exact queue consumes both types. Host configuration, never a
+  // notice, supplies the source type; Calendar cannot enter through here.
+  const bindings=[];
+  for(const [raw,business] of [[env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION,false],
+                              [env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION,true]]){
+   if(raw==null)continue;
+   let configured;
+   try{configured=JSON.parse(raw)}catch{throw unavailable()}
+   const entries=Array.isArray(configured)?configured:[configured];
+   if(!entries.length)throw unavailable();
+   for(const entry of entries){
+    if(!entry||(business?
+      typeof entry.source_system!=='string'||['reality-release','google-calendar'].includes(entry.source_system):
+      entry.source_system!=null&&entry.source_system!=='reality-release'))throw unavailable();
+    bindings.push(entry);
+   }
+  }
   if(bindings.length===0||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const byEvent=new Map();

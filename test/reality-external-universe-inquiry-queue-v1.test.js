@@ -1,3 +1,4 @@
+import {bindIsolatedExactOperationLedger} from '../src/reality-isolated-exact-operation-ledger-v1.js';
 import {configureIsolatedIndependentOutcomeVerifier,EXTERNAL_OUTCOME_TOPIC} from '../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 import test from 'node:test';
@@ -571,4 +572,31 @@ test('recommended reread reaches the existing Independent Verifier topic using o
  await assert.rejects(handler(wake,meta),/VERIFIER_ADAPTIVE_CHECK_DELIVERY_NOT_ACKNOWLEDGED/);
  assert.equal((await handler(wake,meta)).status,'JUDGMENT_RECORDED');
  assert.equal(calls,1);assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
+});
+
+test('exact business binding uses the existing delivery boundary and rejects substituted provenance',async()=>{
+ const source_ref='provider:inventory-receiving:dock-4';
+ const auth={url:'https://txqgqqievsttobujcsli.supabase.co'};
+ const db={url:auth.url,project:'txqgqqievsttobujcsli',strictSecrets:true,secretKey:'fixture'};
+ const config={source_system:'inventory-receiving',source_ref,owner:delivery.owner_id,event:delivery.event_id,
+  receipt:delivery.evidence_receipt_sha256,scope_revision:sha('1'),attestation:'a'.repeat(64),
+  expires_at:'2030-01-01T00:00:00Z',publish_verifier_rechecks:true};
+ const request={...delivery,source_ref,kind:'EXTERNAL_BUSINESS_OBSERVATION'};
+ let calls=0;
+ const args={auth,db,now:()=>200,async fetchImpl(url,options){
+  calls++;
+  assert.ok(url.endsWith('/reality_isolate_exact_release_observation_v1'));
+  const body=JSON.parse(options.body);
+  assert.equal(body.p_phase,'recheck_ready');assert.deepEqual(body.p_payload,request);
+  assert.equal(body.p_scope_revision,config.scope_revision);
+  return {ok:true,json:async()=>({status:'VERIFIER_RECHECK_DELIVERIES_READY',verdict_receipts:[],execution_authorized:false})};
+ }};
+ const run=bindIsolatedExactOperationLedger({...args,config});
+ assert.equal(bindIsolatedExactOperationLedger({...args,config:{...config,source_system:'google-calendar'}}),null);
+ assert.equal(await run('recheck_ready',{...request,source_ref:'provider:reality-release:dock-4'}),null);
+ assert.equal(await run('recheck_ready',{...request,owner_id:uuid(9)}),null);
+ assert.equal(await run('recheck_ready',{...request,evidence_receipt_sha256:sha('7')}),null);
+ assert.equal(await bindIsolatedExactOperationLedger({...args,config:{...config,publish_verifier_rechecks:false}})('recheck_ready',request),null);
+ assert.equal((await run('recheck_ready',request)).status,'VERIFIER_RECHECK_DELIVERIES_READY');
+ assert.equal(calls,1);
 });

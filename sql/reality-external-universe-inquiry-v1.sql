@@ -1683,6 +1683,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS external_observation_release_delivery_capabili
  ON reality_internal.external_observation_source_scope_v1(release_delivery_capability_sha256)
  WHERE release_delivery_capability_sha256 IS NOT NULL;
 
+-- Exact, opted-in delivery for already admitted non-release business observations.
+-- Calendar retains its separate watch and credential. No public enrollment.
+ALTER TABLE reality_internal.external_observation_source_scope_v1
+ ADD COLUMN IF NOT EXISTS business_delivery_capability_sha256 text CHECK(
+  business_delivery_capability_sha256 IS NULL OR
+  (source_system NOT IN ('reality-release','google-calendar')
+   AND business_delivery_capability_sha256 ~ '^sha256:[0-9a-f]{64}$'));
+CREATE UNIQUE INDEX IF NOT EXISTS external_observation_business_delivery_capability_v1
+ ON reality_internal.external_observation_source_scope_v1(business_delivery_capability_sha256)
+ WHERE business_delivery_capability_sha256 IS NOT NULL;
+
+-- Historical RPC name retained for in-service release configurations.
 CREATE OR REPLACE FUNCTION public.reality_isolate_exact_release_observation_v1(
  p_capability text,p_scope_revision text,p_phase text,p_payload jsonb
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $release$
@@ -1712,12 +1724,15 @@ BEGIN
  -- Do not take an owner lock before the source lock: the private reader
  -- takes them in source-to-owner order and rechecks the same live scope.
  SELECT s.scope_id,s.owner_id,s.grant_activated_at INTO bound FROM reality_internal.external_observation_source_scope_v1 s
- WHERE s.event_id=sought_event AND s.source_system='reality-release'
+ WHERE s.event_id=sought_event
+  AND starts_with(s.source_ref,'provider:'||s.source_system||':')
   AND s.source_ref=p_payload->>'source_ref' AND s.owner_id::text=p_payload->>'owner_id'
   AND (correction OR s.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256')
   AND s.scope_revision=p_scope_revision AND s.revoked_at IS NULL
   AND s.expires_at>clock_timestamp()
-  AND s.release_delivery_capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
+  AND (CASE WHEN s.source_system='reality-release' THEN s.release_delivery_capability_sha256
+            ELSE s.business_delivery_capability_sha256 END)
+       ='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
  FOR SHARE OF s;
  IF NOT FOUND THEN RETURN NULL; END IF;
  IF p_phase='recheck_ready' THEN

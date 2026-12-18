@@ -9,9 +9,12 @@ const recheckPhases=new Set(['recheck_claim','recheck_read','recheck_record','re
 export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=Date.now}={}){
  const {owner,event,source_ref,receipt,scope_revision,attestation,expires_at}=config??{};
  const until=Date.parse(expires_at);
+ const system=config?.source_system??'reality-release';
+ const prefix='provider:'+system+':';
  if(!uuid.test(owner??'')||!uuid.test(event??'')||!sha.test(receipt??'')||!sha.test(scope_revision??'')||
   !/^[a-f0-9]{64}$/.test(attestation??'')||typeof source_ref!=='string'||
-  !/^provider:reality-release:[a-zA-Z0-9._:/-]{1,160}$/.test(source_ref)||
+  !/^[a-z][a-z0-9-]{1,63}$/.test(system)||system==='google-calendar'||
+  !source_ref.startsWith(prefix)||!/^[a-zA-Z0-9._:/-]{1,160}$/.test(source_ref.slice(prefix.length))||
   !Number.isFinite(until)||db?.strictSecrets!==true||db.url!==auth?.url||
   db.project!=='txqgqqievsttobujcsli'||auth?.url!=='https://'+db.project+'.supabase.co'||
   !db.secretKey||typeof fetchImpl!=='function')return null;
