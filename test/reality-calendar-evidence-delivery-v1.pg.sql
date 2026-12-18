@@ -787,6 +787,10 @@ BEGIN
      clock_timestamp()) ? 'causal_assumptions'
     OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
      clock_timestamp())->'learning_established' IS DISTINCT FROM 'false'::jsonb
+    OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
+     clock_timestamp())->'causal_conclusion_established' IS DISTINCT FROM 'false'::jsonb
+    OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
+     clock_timestamp())->'independently_checked_causal_premises' IS DISTINCT FROM '[]'::jsonb
    THEN RAISE EXCEPTION 'forecast feedback exposed hindsight or promoted speculation into learning'; END IF;
    scored_verdict:=outcome->>'receipt_sha256';
    INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
@@ -1090,7 +1094,7 @@ BEGIN
    'signal_refs',jsonb_build_array(current_receipt),'dependency_refs','[]'::jsonb,'why_now','The new observation may matter.',
    'resolving_evidence','Independent result for the exact claim.',
    'execution_authorized',false,'external_read_authorized',false,'verdict_changed',false,'learning_established',false,
-   'dependency_hypothesis',jsonb_build_object('kind','ASSUMPTION','verdict_ref',basis,
+   'dependency_hypothesis',jsonb_build_object('kind','CAUSAL','verdict_ref',basis,
     'signal_refs',jsonb_build_array(current_receipt),'suspected_dependency','Both reports may rely on the same expectation.',
     'competing_explanation','The reports may reflect separate actual observations.',
     'distinguishing_evidence','Look for the original independent read showing what happened.',
@@ -1255,6 +1259,7 @@ BEGIN
       mechanism_ref text:='provider:'||verifier_source||':mechanism-test';
       mechanism_claim text:='Both records used the same effective conversion rule.';
       mechanism_target jsonb; mechanism_proof jsonb; mechanism_verdict jsonb; linked jsonb;
+      premises jsonb; known_before_mechanism timestamptz:=clock_timestamp();
      BEGIN
       INSERT INTO reality_internal.external_business_observation_outbox_v1(
        event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
@@ -1288,8 +1293,20 @@ BEGIN
        OR (SELECT verifier_readback FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id)
           ->>'receipt_sha256' IS DISTINCT FROM basis
       THEN RAISE EXCEPTION 'the exact mechanism result did not reach reconsideration separately from the original verdict'; END IF;
+      premises:=reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp());
+      IF jsonb_array_length(premises) IS DISTINCT FROM 1
+       OR premises#>>'{0,verdict_ref}' IS DISTINCT FROM mechanism_verdict->>'receipt_sha256'
+       OR premises#>>'{0,claim}' IS DISTINCT FROM mechanism_claim
+       OR premises#>>'{0,claim_disposition}' IS DISTINCT FROM 'DISPROVEN'
+       OR premises#>>'{0,scope}' IS DISTINCT FROM 'EXACT_CHECKED_PREMISE_ONLY'
+       OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,known_before_mechanism) IS DISTINCT FROM '[]'::jsonb
+       OR reality_internal.read_ppf_checked_causal_premises_v1(foreign_owner,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
+       OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,stored_receipt,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
+       OR has_function_privilege('service_role','reality_internal.read_ppf_checked_causal_premises_v1(uuid,uuid,text,timestamptz)','EXECUTE')
+      THEN RAISE EXCEPTION 'causal premise widened scope, leaked hindsight, or lost its independent result: %',premises; END IF;
       UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=mechanism_grant;
       IF reality_internal.read_verifier_followup_basis_v1(next_allowance)->>'dependency_evidence' IS NOT NULL
+       OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
       THEN RAISE EXCEPTION 'revoked mechanism evidence reached the judge'; END IF;
       RAISE EXCEPTION 'rollback separate mechanism result fixture';
      EXCEPTION WHEN raise_exception THEN

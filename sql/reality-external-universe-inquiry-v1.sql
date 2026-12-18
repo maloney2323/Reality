@@ -1146,6 +1146,44 @@ GRANT EXECUTE ON FUNCTION public.reality_read_saved_chat_verified_experience_cho
 -- link. Both enforce live source consent as well as historical visibility.
 -- The existing experience route can attach a verified forecast comparison.
 -- This helper does not create a lesson, a causal verdict or an allowance.
+-- Exact independently checked causal premises remain separate from the
+-- outcome and do not establish the forecast's explanation or applicability.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(
+ p_owner uuid,p_event uuid,p_receipt text,p_as_of timestamptz
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $premises$
+ SELECT coalesce(jsonb_agg(items.result ORDER BY items.linked_at DESC,items.key),'[]'::jsonb)
+ FROM (
+  SELECT DISTINCT ON (l.mechanism_verdict_sha256)
+    l.mechanism_verdict_sha256 AS key,l.linked_at,
+    proof.item||jsonb_build_object('scope','EXACT_CHECKED_PREMISE_ONLY') AS result
+  FROM reality_internal.external_verifier_dependency_evidence_v1 l
+  JOIN reality_internal.external_verifier_recheck_judgment_v1 successor ON successor.allowance_id=l.successor_allowance_id
+  JOIN reality_internal.external_verifier_recheck_judgment_v1 parent ON parent.allowance_id=successor.previous_check_allowance_id
+  JOIN reality_internal.external_verifier_recheck_candidate_v1 candidate
+   ON candidate.trigger_event_id=parent.trigger_event_id AND candidate.verdict_receipt_sha256=parent.verdict_receipt_sha256
+  JOIN reality_internal.external_universe_verified_readback_v1 original ON original.target_event_id=candidate.previous_event_id
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+    p_event,p_owner,original.verifier_readback->>'target_receipt_sha256') original_scope ON true
+  JOIN reality_internal.owner_routine_delegations_v1 delegation ON delegation.owner_id=candidate.owner_id
+   AND delegation.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND delegation.activated_at=candidate.grant_activated_at
+   AND delegation.enabled AND delegation.expires_at>clock_timestamp()
+  CROSS JOIN LATERAL reality_internal.read_verifier_dependency_evidence_v1(successor.allowance_id,parent.allowance_id) proof(item)
+  WHERE candidate.owner_id=p_owner AND candidate.previous_event_id=p_event AND candidate.verdict_receipt_sha256=p_receipt
+   AND original.verifier_readback->>'receipt_sha256'=p_receipt AND original.verifier_readback->>'standing'='CURRENT_VERIFIED'
+   AND original.verifier_readback->>'owner_id'=p_owner::text
+   AND original_scope.scope_id=candidate.source_scope_id AND original_scope.scope_revision=candidate.source_scope_revision
+   AND original_scope.grant_activated_at=candidate.grant_activated_at
+   AND parent.receipt#>>'{dependency_hypothesis,kind}'='CAUSAL'
+   AND parent.revoked_at IS NULL AND successor.revoked_at IS NULL AND candidate.known_at<=p_as_of AND l.linked_at<=p_as_of
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 correction
+    WHERE correction.target_event_id=p_event AND correction.prior_verifier_receipt_sha256=p_receipt)
+   AND proof.item IS NOT NULL
+  ORDER BY l.mechanism_verdict_sha256,l.linked_at DESC
+ ) items;
+$premises$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(uuid,uuid,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_experience_v1(
  p_owner uuid,p_event uuid,p_receipt text,p_as_of timestamptz
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_experience$
@@ -1154,7 +1192,9 @@ BEGIN
  match:=reality_internal.read_ppf_recheck_forecast_context_v1(p_owner,p_event,p_receipt,p_as_of);
  IF match IS NULL THEN RETURN NULL; END IF;
  RETURN (match-ARRAY['decision_value_hypothesis','decision_before','causal_assumptions'])
-   ||jsonb_build_object('current_applicability_verified',false,'learning_established',false);
+   ||jsonb_build_object('independently_checked_causal_premises',
+      reality_internal.read_ppf_checked_causal_premises_v1(p_owner,p_event,p_receipt,p_as_of),
+      'causal_conclusion_established',false,'current_applicability_verified',false,'learning_established',false);
 END $forecast_experience$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_forecast_experience_v1(uuid,uuid,text,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;
