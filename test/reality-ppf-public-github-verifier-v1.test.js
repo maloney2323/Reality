@@ -77,6 +77,13 @@ test('verifier callback passes a committed receipt through the Learning Chain an
      known_at:new Date(now()).toISOString(),standing:'CURRENT_VERIFIED',disposition:'DISPROVEN'};
     return Response.json(saved);
    }
+   if(p_phase==='ppf_reconsideration'){
+    assert.deepEqual(p_payload,{verification_id:verificationId,receipt_sha256:vr});
+    return Response.json({status:'PPF_EXACT_RELEASE_HOLD_RECORDED',target_observation_id:target,
+     target_receipt_sha256:rc,verification_id:verificationId,verification_receipt_sha256:vr,
+     decision_receipt_sha256:'sha256:'+'9'.repeat(64),execution_authorized:false,
+     installation_authorized:false,original_job_completed:false,production_changed:false});
+   }
    assert.equal(p_phase,'ppf_experience');
    assert.deepEqual(p_payload,{verification_id:verificationId,receipt_sha256:vr});
    if(failReadback){failReadback=false;return Response.json(null,{status:503});}
@@ -88,6 +95,7 @@ test('verifier callback passes a committed receipt through the Learning Chain an
  const restored=await host.callback(notice,metadata);
  assert.equal(restored.ppf_experience,'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED');
  assert.equal(restored.ppf_disposition,'DISPROVEN');
+ assert.equal(restored.ppf_reconsideration,'PPF_EXACT_RELEASE_HOLD_RECORDED');
  assert.equal(restored.execution_authorized,false);
  assert.equal(restored.recovered,true);
  revoked=true;

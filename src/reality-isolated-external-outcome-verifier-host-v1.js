@@ -148,10 +148,18 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
  const run=publicPpf?async notice=>{
   const result=await verify(notice);
   if(result.status!=='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')return result;
-  return returnVerifiedReleaseExperience({result,owner,target,receipt,sourceRef:source_ref,now,
-   readExact:()=>until>now()?readLedger('ppf_experience',{
-     verification_id:result.verification_id,receipt_sha256:result.receipt_sha256
-   }):null});
+  const reference={verification_id:result.verification_id,receipt_sha256:result.receipt_sha256};
+  const experience=await returnVerifiedReleaseExperience({result,owner,target,receipt,sourceRef:source_ref,now,
+   readExact:()=>until>now()?readLedger('ppf_experience',reference):null});
+  if(experience.ppf_disposition!=='DISPROVEN'||until<=now())return experience;
+  const hold=await readLedger('ppf_reconsideration',reference);
+  if(hold?.status!=='PPF_EXACT_RELEASE_HOLD_RECORDED'||hold.target_observation_id!==target||
+     hold.target_receipt_sha256!==receipt||hold.verification_receipt_sha256!==result.receipt_sha256||
+     hold.verification_id!==result.verification_id||!sha.test(hold.decision_receipt_sha256??'')||
+     hold.execution_authorized!==false||hold.installation_authorized!==false||
+     hold.original_job_completed!==false||hold.production_changed!==false)return experience;
+  return Object.freeze({...experience,ppf_reconsideration:hold.status,
+   ppf_decision_receipt_sha256:hold.decision_receipt_sha256});
  }:verify;
  return {key:targetKey(owner,target),receipt,until,run};
 }

@@ -9,6 +9,11 @@ ALTER TABLE reality_internal.external_business_observation_outbox_v1
  ADD COLUMN private_provider_event_id text;
 \ir ../sql/reality-isolate-ppf-release-admission-v1.sql
 \ir ../sql/reality-isolate-ppf-release-chat-handoff-v1.sql
+CREATE TABLE reality_internal.external_universe_inquiry_v1 (
+ event_id uuid PRIMARY KEY REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ claim_id uuid NOT NULL, claim_until timestamptz NOT NULL, source_scope_id uuid,
+ source_scope_revision text, grant_activated_at timestamptz, receipt jsonb
+);
 \ir ../sql/reality-isolate-ppf-release-verifier-experience-return-v1.sql
 BEGIN;
 DO $test$
@@ -17,7 +22,7 @@ DECLARE
  other uuid := '00000000-0000-0000-0000-000000000002';
  auth_key text := repeat('a',64);
  key text; first jsonb; again jsonb; ev uuid; rc text; a jsonb;
- proof jsonb; saved jsonb; requested jsonb; projected jsonb;
+ proof jsonb; saved jsonb; requested jsonb; projected jsonb; held jsonb;
  cap text:=repeat('b',64);
 BEGIN
  INSERT INTO auth.users(id) VALUES(own),(other);
@@ -78,11 +83,24 @@ BEGIN
   OR public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_experience',jsonb_set(requested,'{receipt_sha256}',to_jsonb('sha256:'||repeat('0',64)))) IS NOT NULL
   OR has_function_privilege('authenticated','public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'automatic return did not stay bound to the saved receipt'; END IF;
+ IF public.reality_isolate_external_outcome_verifier_v1(cap,other,ev,rc,'ppf_reconsideration',requested) IS NOT NULL
+  OR public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_reconsideration',
+   jsonb_set(requested,'{receipt_sha256}',to_jsonb('sha256:'||repeat('0',64)))) IS NOT NULL
+  OR EXISTS(SELECT 1 FROM reality_internal.external_universe_inquiry_v1) THEN
+  RAISE EXCEPTION 'unverified evidence wrote a decision'; END IF;
+ held:=public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_reconsideration',requested);
+ IF held->>'status' IS DISTINCT FROM 'PPF_EXACT_RELEASE_HOLD_RECORDED'
+  OR held->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+  OR held IS DISTINCT FROM public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_reconsideration',requested)
+  OR (SELECT count(*) FROM reality_internal.external_universe_inquiry_v1)<>1 THEN
+  RAISE EXCEPTION 'the same verified result must save exactly one HOLD'; END IF;
  a:=reality_internal.admit_isolate_ppf_release_consent_v1(own,key,'revoke');
  IF (a->>'status') IS DISTINCT FROM 'REVOKED'
   OR (reality_internal.admit_isolate_ppf_release_consent_v1(own,key,'approve')->'notice') IS NOT NULL
   OR reality_internal.read_exact_external_outcome_allowance_v1(own,ev,rc) IS NOT NULL
   OR public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_experience',requested) IS NOT NULL
+  OR public.reality_isolate_external_outcome_verifier_v1(cap,own,ev,rc,'ppf_reconsideration',requested) IS NOT NULL
+  OR (SELECT receipt FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=ev) IS DISTINCT FROM held
   OR (SELECT count(*) FROM reality_internal.external_business_observation_outbox_v1)<>1 THEN
   RAISE EXCEPTION 'revoked handoff was replayed or historical record erased';
  END IF;
