@@ -44,7 +44,8 @@ export async function configureIsolatedExternalUniverse({
   }
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
-   const bound=byEvent.get(payload.owner_id+':'+payload.event_id);
+   const locator=payload.kind==='VERIFIED_VERDICT_CORRECTION'?payload.affected_event_id:payload.event_id;
+   const bound=byEvent.get(payload.owner_id+':'+locator);
    return bound?bound(phase,payload):null;
   };
   return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,

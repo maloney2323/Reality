@@ -930,7 +930,9 @@ BEGIN
  THEN RETURN NULL; END IF;
  SELECT * INTO pending FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE wake_id=(p->>'event_id')::uuid;
  IF NOT FOUND OR pending.source_scope_id IS DISTINCT FROM p_channel
-  OR pending.source_scope_revision IS DISTINCT FROM p_revision THEN RETURN NULL; END IF;
+  OR pending.source_scope_revision IS DISTINCT FROM p_revision
+  OR (p ? 'affected_event_id' AND p->>'affected_event_id' IS DISTINCT FROM pending.decision_event_id::text)
+ THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_outcome_verdict_correction_v1 WHERE correction_id=pending.correction_id;
  IF NOT FOUND OR c.owner_id IS DISTINCT FROM p_owner OR c.receipt_sha256 IS DISTINCT FROM p->>'evidence_receipt_sha256' THEN RETURN NULL; END IF;
  SELECT * INTO original FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=pending.decision_event_id;
@@ -1092,6 +1094,82 @@ CREATE TABLE IF NOT EXISTS reality_internal.isolate_external_outcome_verifier_v1
 ALTER TABLE reality_internal.isolate_external_outcome_verifier_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.isolate_external_outcome_verifier_v1 FROM PUBLIC,anon,authenticated,service_role;
 
+-- This adapter is reachable only through the prebound independent verifier.
+-- A normal check cannot turn itself into a correction or publish a wake.
+ALTER TABLE reality_internal.external_universe_verdict_reconsideration_v1
+ ADD COLUMN IF NOT EXISTS published_at timestamptz;
+CREATE OR REPLACE FUNCTION reality_internal.isolate_verifier_correction_v1(
+ p_grant uuid,p_owner uuid,p_target uuid,p_receipt text,p_phase text,p_payload jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $host_correction$
+DECLARE grant_scope reality_internal.external_outcome_source_allowance_v1%rowtype;
+ watch record; target jsonb; allowance jsonb; attempted jsonb; result jsonb; c reality_internal.external_outcome_verdict_correction_v1%rowtype;
+BEGIN
+ IF p_phase='record' THEN
+  SELECT * INTO watch FROM reality_internal.read_external_observation_source_scope_v1(p_target,p_owner,p_receipt);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  PERFORM 1 FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=p_owner
+   AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND activated_at=watch.grant_activated_at
+   AND enabled AND expires_at>clock_timestamp() FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+ END IF;
+ target:=reality_internal.read_external_outcome_verification_target_v1(p_owner,p_target,p_receipt);
+ IF target IS NULL THEN RETURN NULL; END IF;
+ SELECT * INTO grant_scope FROM reality_internal.external_outcome_source_allowance_v1
+ WHERE source_grant_id=p_grant AND owner_id=p_owner AND target_observation_id=p_target AND target_receipt_sha256=p_receipt
+  AND revalidation_of_receipt_sha256 IS NOT NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()
+  AND target_claim_sha256=target->>'target_claim_sha256' AND source_system<>target->>'target_source_system'
+  AND source_ref<>target->>'target_source_ref' FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ allowance:=jsonb_build_object('owner_id',p_owner,'target_observation_id',p_target,'target_receipt_sha256',p_receipt,
+  'source_grant_id',p_grant,'source_system',grant_scope.source_system,'source_ref',grant_scope.source_ref,
+  'target_claim_sha256',grant_scope.target_claim_sha256,'expires_at',grant_scope.expires_at,
+  'status','CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE','read_only',true,
+  'source_read_authorized',true,'execution_authorized',false);
+ IF p_phase='target' AND p_payload='{}' THEN RETURN target; END IF;
+ IF p_phase='allowance' AND p_payload='{}' THEN RETURN allowance; END IF;
+ IF p_phase='record' AND p_payload->'allowance'=allowance THEN
+  attempted:=reality_internal.append_external_outcome_correction_v1(p_owner,p_target,p_grant,p_payload->'proof');
+  IF attempted IS NULL THEN RETURN NULL; END IF;
+ END IF;
+ SELECT * INTO c FROM reality_internal.external_outcome_verdict_correction_v1 WHERE source_grant_id=p_grant;
+ IF p_phase='replay' AND p_payload=allowance THEN
+  result:=allowance-'status'-'expires_at';
+  IF NOT FOUND THEN RETURN result||jsonb_build_object('status','EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'); END IF;
+  RETURN result||jsonb_build_object('status','EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',
+   'verification_id',c.correction_id,'receipt_sha256',c.receipt_sha256);
+ END IF;
+ IF c.correction_id IS NULL THEN RETURN NULL; END IF;
+ IF p_phase='dispatch' AND p_payload->>'receipt_sha256'=c.receipt_sha256 THEN
+  SELECT coalesce(jsonb_agg(x.event),'[]'::jsonb) INTO result FROM (
+   SELECT jsonb_build_object('event_id',pending.wake_id,'owner_id',p_owner,'kind','VERIFIED_VERDICT_CORRECTION',
+    'source_ref',d.source_ref,'evidence_receipt_sha256',c.receipt_sha256,'affected_event_id',d.event_id) AS event
+   FROM reality_internal.external_universe_verdict_reconsideration_v1 pending
+   JOIN reality_internal.external_business_observation_outbox_v1 d
+    ON d.event_id=pending.decision_event_id AND d.owner_id=p_owner
+   WHERE pending.correction_id=c.correction_id AND pending.published_at IS NULL AND pending.receipt IS NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 successor
+     WHERE successor.target_event_id=c.target_event_id AND successor.prior_verifier_receipt_sha256=c.receipt_sha256)
+   ORDER BY pending.wake_id LIMIT 16
+  ) x;
+  RETURN jsonb_build_object('status','CORRECTION_WAKES_READY','receipt_sha256',c.receipt_sha256,
+   'wakes',result,'execution_authorized',false);
+ END IF;
+ IF p_phase='ack' AND p_payload->>'receipt_sha256'=c.receipt_sha256 THEN
+  UPDATE reality_internal.external_universe_verdict_reconsideration_v1
+  SET published_at=coalesce(published_at,clock_timestamp())
+  WHERE correction_id=c.correction_id AND wake_id::text=p_payload->>'wake_id';
+  IF FOUND THEN RETURN jsonb_build_object('status','CORRECTION_WAKE_PUBLISHED','execution_authorized',false); END IF;
+ END IF;
+ IF p_phase='record' AND attempted IS NOT NULL THEN
+  RETURN (c.proof-'outcome_check')||jsonb_build_object('schema','reality-independent-external-outcome-readback-v1',
+   'standing','CURRENT_VERIFIED','verification_id',c.correction_id,'receipt_sha256',c.receipt_sha256,
+   'disposition',CASE c.proof->>'outcome_check' WHEN 'MATCH' THEN 'CONFIRMED' ELSE 'DISPROVEN' END);
+ END IF;
+ RETURN NULL;
+END $host_correction$;
+REVOKE ALL ON FUNCTION reality_internal.isolate_verifier_correction_v1(uuid,uuid,uuid,text,text,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_isolate_external_outcome_verifier_v1(
  p_capability text,p_owner uuid,p_target uuid,p_receipt text,p_phase text,p_payload jsonb
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $host$
@@ -1099,12 +1177,17 @@ DECLARE binding reality_internal.isolate_external_outcome_verifier_v1%rowtype; a
 BEGIN
  IF p_owner IS NULL OR p_target IS NULL OR coalesce(p_receipt,'') !~ '^sha256:[0-9a-f]{64}$'
   OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
-  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record')
+  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','dispatch','ack')
   OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  SELECT * INTO binding FROM reality_internal.isolate_external_outcome_verifier_v1
  WHERE capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
   AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.external_outcome_source_allowance_v1 g
+  WHERE g.source_grant_id=binding.source_grant_id AND g.revalidation_of_receipt_sha256 IS NOT NULL)
+ THEN RETURN reality_internal.isolate_verifier_correction_v1(
+  binding.source_grant_id,p_owner,p_target,p_receipt,p_phase,p_payload); END IF;
+ IF p_phase IN ('dispatch','ack') THEN RETURN NULL; END IF;
  a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_target,p_receipt);
  IF a IS NULL OR a->>'source_grant_id' IS DISTINCT FROM binding.source_grant_id::text
   OR binding.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
@@ -1139,27 +1222,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS external_observation_release_delivery_capabili
 CREATE OR REPLACE FUNCTION public.reality_isolate_exact_release_observation_v1(
  p_capability text,p_scope_revision text,p_phase text,p_payload jsonb
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $release$
-DECLARE sought_event uuid;
+DECLARE sought_event uuid; correction boolean; bound record;
 BEGIN
  IF coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
   OR coalesce(p_scope_revision,'') !~ '^sha256:[a-f0-9]{64}$'
   OR coalesce(p_phase,'') NOT IN ('claim','read','record')
   OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
-  OR p_payload->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
+  OR coalesce(p_payload->>'kind','') NOT IN ('EXTERNAL_BUSINESS_OBSERVATION','VERIFIED_VERDICT_CORRECTION')
   OR coalesce(p_payload->>'event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
  THEN RETURN NULL; END IF;
- sought_event:=(p_payload->>'event_id')::uuid;
+ correction:=p_payload->>'kind'='VERIFIED_VERDICT_CORRECTION';
+ IF correction AND coalesce(p_payload->>'affected_event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+ THEN RETURN NULL; END IF;
+ sought_event:=(CASE WHEN correction THEN p_payload->>'affected_event_id' ELSE p_payload->>'event_id' END)::uuid;
  -- Do not take an owner lock before the source lock: the private reader
  -- takes them in source-to-owner order and rechecks the same live scope.
- PERFORM 1 FROM reality_internal.external_observation_source_scope_v1 s
+ SELECT s.scope_id,s.owner_id INTO bound FROM reality_internal.external_observation_source_scope_v1 s
  WHERE s.event_id=sought_event AND s.source_system='reality-release'
   AND s.source_ref=p_payload->>'source_ref' AND s.owner_id::text=p_payload->>'owner_id'
-  AND s.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256'
+  AND (correction OR s.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256')
   AND s.scope_revision=p_scope_revision AND s.revoked_at IS NULL
   AND s.expires_at>clock_timestamp()
   AND s.release_delivery_capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
  FOR SHARE OF s;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF correction THEN RETURN reality_internal.external_universe_verdict_wake_v1(
+  bound.owner_id,bound.scope_id,p_scope_revision,p_phase,p_payload); END IF;
  RETURN reality_internal.external_universe_inquiry_v1(p_phase,p_payload-'fresh_calendar_available');
 END $release$;
 REVOKE ALL ON FUNCTION public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb) FROM PUBLIC,anon,authenticated;

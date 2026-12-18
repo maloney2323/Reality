@@ -1,3 +1,4 @@
+import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
@@ -57,14 +58,17 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   byTarget.set(binding.key,binding);
  }
  const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
- return {callback:queue.handleNodeCallback((notice,metadata)=>{
+ return {callback:queue.handleNodeCallback(async(notice,metadata)=>{
   if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||!uuid.test(notice?.owner_id??'')||
      !uuid.test(notice?.target_observation_id??'')||!sha.test(notice?.target_receipt_sha256??''))
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
   const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
   if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  return binding.run(notice);
+  const result=await binding.run(notice);
+  if(binding.publish&&result.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')
+   await binding.publish(queue,result.receipt_sha256);
+  return result;
  },{retry:()=>({afterSeconds:35})})};
 }
 
@@ -86,6 +90,15 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
  const db=readDatabase({user_id:owner,config:auth},env);
  if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey||
     (!github&&url.origin===new URL(auth.url).origin))throw unavailable();
+ const call=async(phase,p_payload)=>{
+  const r=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_capability:attestation,p_owner:owner,p_target:target,p_receipt:receipt,p_phase:phase,p_payload})
+  });
+  if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
+  return json(r,16384);
+ };
  const ledger={async query(sql,args){
   const phase=queries.get(sql);
   if(!phase||args[0]!==owner||args[1]!==target||until<=now())return {rows:[]};
@@ -101,13 +114,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
     if(payload.source_grant_id!==allowance)return {rows:[]};
    }
   }
-  const r=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1',{
-   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
-   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
-   body:JSON.stringify({p_capability:attestation,p_owner:owner,p_target:target,p_receipt:receipt,p_phase:phase,p_payload:payload})
-  });
-  if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
-  return {rows:[{value:await json(r,16384)}]};
+  return {rows:[{value:await call(phase,payload)}]};
  }};
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
   expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,fetchImpl,now,json}):null;
@@ -128,5 +135,27 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return json(r,8192);
  }]]);
  const run=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
- return {key:targetKey(owner,target),receipt,until,run};
+ const publish=cfg.publish_correction_wakes===true?async(queue,receipt_sha256)=>{
+  for(let page=0;page<8;page++){
+   if(until<=now())return;
+   const batch=await call('dispatch',{receipt_sha256});
+   if(batch===null)return;
+   if(batch.status!=='CORRECTION_WAKES_READY'||batch.receipt_sha256!==receipt_sha256||
+     batch.execution_authorized!==false||!Array.isArray(batch.wakes)||batch.wakes.length>16)throw unavailable();
+   if(batch.wakes.length===0)return;
+   for(const wake of batch.wakes){
+    if(wake?.kind!=='VERIFIED_VERDICT_CORRECTION'||wake.owner_id!==owner||wake.evidence_receipt_sha256!==receipt_sha256||
+     !uuid.test(wake.event_id??'')||!uuid.test(wake.affected_event_id??'')||Object.keys(wake).length!==6||typeof wake.source_ref!=='string'||
+     !wake.source_ref.length||wake.source_ref.length>1024)throw unavailable();
+    const sent=await queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,wake,{
+      idempotencyKey:'verified-correction:'+wake.event_id,retentionSeconds:86400
+    });
+    if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('CORRECTION_QUEUE_RECEIPT_UNCONFIRMED');
+    const ack=await call('ack',{receipt_sha256,wake_id:wake.event_id});
+    if(ack?.status!=='CORRECTION_WAKE_PUBLISHED')throw Error('CORRECTION_WAKE_ACK_UNCONFIRMED');
+   }
+  }
+  throw Error('CORRECTION_WAKE_BATCH_REMAINING');
+ }:null;
+ return {key:targetKey(owner,target),receipt,until,run,publish};
 }

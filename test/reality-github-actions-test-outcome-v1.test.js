@@ -180,3 +180,53 @@ test('unresolved assessments can describe the gap but never write a verdict, and
  assert.deepEqual(await invoke(notice),{status:'EXTERNAL_OUTCOME_READ_BASIS_CHANGED',execution_authorized:false});
  assert.equal(everWrite,false);
 });
+
+
+test('independent verifier publishes a persisted correction wake and recovers lost queue acknowledgment without rechecking',async()=>{
+ const {configureIsolatedIndependentOutcomeVerifier,EXTERNAL_OUTCOME_TOPIC}=await import('../src/reality-isolated-external-outcome-verifier-host-v1.js');
+ const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
+ const config={owner:scope.owner_id,target:scope.target_observation_id,receipt:scope.target_receipt_sha256,
+  allowance:scope.source_grant_id,source_system:'github-actions',source_ref,access_token:'local-only',
+  github_expected_conclusion:'success',publish_correction_wakes:true,attestation:'a'.repeat(64),expires_at:'2026-12-17T18:15:00Z'};
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  VERCEL_DEPLOYMENT_ID:'fixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_test',
+  REALITY_CHAT_RECEIPT_HMAC_KEY:'workspace-test-only',REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify(config)};
+ const correction={verification_id:id(4),receipt_sha256:hash('3')};
+ const wake={event_id:id(8),owner_id:scope.owner_id,kind:'VERIFIED_VERDICT_CORRECTION',
+  source_ref:'provider:reality-release:fixture',evidence_receipt_sha256:correction.receipt_sha256,affected_event_id:id(9)};
+ let recorded=false,reads=0,acked=false,loseAck=true;const sends=[];
+ const fetchImpl=async(req,opts)=>{
+  if(req===run+'/attempts/2/jobs?per_page=100'){reads++;return Response.json({jobs:[job]});}
+  const {p_phase,p_payload}=JSON.parse(opts.body);
+  const fence={read_only:true,execution_authorized:false};
+  if(p_phase==='target')return Response.json({...notice,...fence,status:'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',
+   target_claim_sha256:scope.target_claim_sha256,target_source_system:'google-calendar',
+   target_source_ref:'provider:google-calendar:fixture-event',target_known_at:'2026-12-17T17:00:00Z'});
+  if(p_phase==='allowance')return Response.json({...scope,...fence,source_read_authorized:true,
+   status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',expires_at:config.expires_at});
+  if(p_phase==='replay')return Response.json({...scope,...fence,...(recorded?correction:{}),
+   status:recorded?'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED':'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
+  if(p_phase==='record'){
+   recorded=true;return Response.json({...p_payload.proof,...correction,
+    schema:'reality-independent-external-outcome-readback-v1',standing:'CURRENT_VERIFIED',disposition:'CONFIRMED'});
+  }
+  assert.equal(p_payload.receipt_sha256,correction.receipt_sha256);
+  if(p_phase==='dispatch')return Response.json({status:'CORRECTION_WAKES_READY',execution_authorized:false,
+   receipt_sha256:correction.receipt_sha256,wakes:acked?[]:[wake]});
+  assert.equal(p_phase,'ack');assert.equal(p_payload.wake_id,wake.event_id);
+  if(loseAck){loseAck=false;throw Error('ack transport interrupted');}
+  acked=true;
+  return Response.json({status:'CORRECTION_WAKE_PUBLISHED'});
+ };
+ const {callback}=await configureIsolatedIndependentOutcomeVerifier({env,now,
+  makeQueue:async()=>({handleNodeCallback:fn=>fn,send:async(topic,msg,options)=>{
+   assert.equal(topic,'reality-universe-external-evidence-v1');assert.deepEqual(msg,wake);
+   sends.push(options.idempotencyKey);return {messageId:'fixture-delivery'};
+  }}),readDatabase:()=>({strictSecrets:true,project,url,secretKey:'synthetic'}),fetchImpl});
+ await assert.rejects(callback(notice,{topicName:EXTERNAL_OUTCOME_TOPIC}),/ack transport interrupted/);
+ assert.equal((await callback(notice,{topicName:EXTERNAL_OUTCOME_TOPIC})).recovered,true);
+ assert.equal((await callback(notice,{topicName:EXTERNAL_OUTCOME_TOPIC})).recovered,true);
+ assert.deepEqual(sends,['verified-correction:'+wake.event_id,'verified-correction:'+wake.event_id]);
+ assert.equal(reads,1);
+});

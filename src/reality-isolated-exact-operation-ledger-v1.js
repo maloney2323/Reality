@@ -15,9 +15,11 @@ export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=D
   db.project!=='txqgqqievsttobujcsli'||auth?.url!=='https://'+db.project+'.supabase.co'||
   !db.secretKey||typeof fetchImpl!=='function')return null;
  return async(phase,payload)=>{
-  if(!phases.has(phase)||until<=now()||payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||
-    payload.owner_id!==owner||payload.event_id!==event||payload.source_ref!==source_ref||
-    payload.evidence_receipt_sha256!==receipt)return null;
+  const correction=payload?.kind==='VERIFIED_VERDICT_CORRECTION';
+  if(!phases.has(phase)||until<=now()||(!correction&&payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION')||
+    payload.owner_id!==owner||payload.source_ref!==source_ref||
+    (correction?(payload.affected_event_id!==event||!uuid.test(payload.event_id??'')||
+     !sha.test(payload.evidence_receipt_sha256??'')):(payload.event_id!==event||payload.evidence_receipt_sha256!==receipt)))return null;
   const response=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_exact_release_observation_v1',{
    method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
    headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},

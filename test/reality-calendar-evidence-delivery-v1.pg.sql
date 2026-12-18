@@ -753,7 +753,7 @@ BEGIN
  -- existing withdrawal test below or dispatching any model.
  DECLARE recheck_grant uuid:=gen_random_uuid(); correction jsonb; new_proof jsonb; known_before timestamptz;
   indirect_id uuid:=gen_random_uuid(); unrelated_id uuid:=gen_random_uuid(); different_scope uuid:=gen_random_uuid();
-  wake jsonb; wake_row uuid; lease jsonb; saved jsonb; reserved integer;
+  wake jsonb; wake_row uuid; lease jsonb; saved jsonb; reserved integer; dispatched jsonb; correction_access jsonb;
  BEGIN
   -- Model-free descendants represent decisions that used a stored advisory
   -- rather than the original verifier receipt. A different scope cannot follow it.
@@ -792,7 +792,17 @@ BEGIN
   IF reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof) IS NOT NULL
   THEN RAISE EXCEPTION 'revoked correction grant recorded an outcome'; END IF;
   UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=NULL WHERE source_grant_id=recheck_grant;
+  INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+   VALUES('sha256:'||encode(sha256(convert_to(repeat('e',64),'UTF8')),'hex'),recheck_grant,base_time+interval '10 minutes');
+  correction_access:=public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'allowance','{}');
+  IF correction_access->>'source_grant_id' IS DISTINCT FROM recheck_grant::text
+   OR public.reality_isolate_external_outcome_verifier_v1(repeat('f',64),own,prior_id,stored_receipt,'dispatch','{}') IS NOT NULL
+  THEN RAISE EXCEPTION 'ordinary verifier scope could publish correction work'; END IF;
+  saved:=public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'record',
+   jsonb_build_object('allowance',correction_access,'proof',new_proof));
   correction:=reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof);
+  IF saved->>'receipt_sha256' IS DISTINCT FROM correction->>'receipt_sha256' OR saved->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+  THEN RAISE EXCEPTION 'attested correction callback did not record the same proof'; END IF;
   IF correction->>'status' IS DISTINCT FROM 'INDEPENDENT_VERDICT_CORRECTION_RECORDED'
    OR correction->>'prior_verifier_receipt_sha256' IS DISTINCT FROM verified->>'receipt_sha256'
    OR correction IS DISTINCT FROM reality_internal.append_external_outcome_correction_v1(own,prior_id,recheck_grant,new_proof)
@@ -812,14 +822,22 @@ BEGIN
         #>>'{0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
   THEN RAISE EXCEPTION 'correction lost lineage or targeted reconsideration, rewrote history, or leaked superseded evidence'; END IF;
   SELECT wake_id INTO wake_row FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE decision_event_id=current_id;
-  wake:=jsonb_build_object('event_id',wake_row,'kind','VERIFIED_VERDICT_CORRECTION','owner_id',own,
-    'source_ref',scoped_ref,'evidence_receipt_sha256',correction->>'receipt_sha256');
+  dispatched:=public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'dispatch',
+    jsonb_build_object('receipt_sha256',correction->>'receipt_sha256'));
+  SELECT item INTO wake FROM jsonb_array_elements(dispatched->'wakes') q(item) WHERE item->>'event_id'=wake_row::text;
+  IF wake->>'affected_event_id' IS DISTINCT FROM current_id::text
+   OR public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'ack',
+    jsonb_build_object('receipt_sha256',correction->>'receipt_sha256','wake_id',wake_row))->>'status'
+       IS DISTINCT FROM 'CORRECTION_WAKE_PUBLISHED'
+   OR jsonb_array_length(public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'dispatch',
+      jsonb_build_object('receipt_sha256',correction->>'receipt_sha256'))->'wakes') IS DISTINCT FROM 1
+  THEN RAISE EXCEPTION 'scoped publication failed or repeated an acknowledged wake'; END IF;
   IF reality_internal.external_universe_verdict_wake_v1(own,source_scope,current_receipt,'claim',wake) IS NOT NULL
    OR reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',
      wake||jsonb_build_object('evidence_receipt_sha256',current_receipt)) IS NOT NULL
   THEN RAISE EXCEPTION 'correction wake was admitted outside its scope'; END IF;
   SELECT daily_reserved INTO reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=own;
-  lease:=reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',wake);
+  lease:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',wake);
   IF lease->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED'
    OR lease->'follow_up_model_reserved' IS DISTINCT FROM 'false'::jsonb
    OR reality_internal.external_universe_verdict_wake_v1(own,source_scope,revision,'claim',wake)->>'status'
