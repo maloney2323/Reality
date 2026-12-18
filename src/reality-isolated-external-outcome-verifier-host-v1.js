@@ -1,4 +1,5 @@
 import {bindGitHubActionsTestOutcome,preflightPublicPpfGitHubJob,PUBLIC_PPF_RELEASE_JOB_REF} from './reality-github-actions-test-outcome-v1.js';
+import {returnVerifiedReleaseExperience} from './reality-governed-auto-trigger-v1.0.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindLedgerIndependentExternalOutcomeReadback} from './reality-independent-external-outcome-readback-v1.js';
@@ -114,14 +115,17 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
     if(payload.source_grant_id!==allowance)return {rows:[]};
    }
   }
+  return {rows:[{value:await readLedger(phase,payload)}]};
+ }};
+ async function readLedger(phase,payload){
   const r=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1',{
    method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
    headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
    body:JSON.stringify({p_capability:attestation,p_owner:owner,p_target:target,p_receipt:receipt,p_phase:phase,p_payload:payload})
   });
   if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
-  return {rows:[{value:await json(r,16384)}]};
- }};
+  return json(r,16384);
+ }
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
   expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json}):null;
  if(github&&!githubReader)throw unavailable();
@@ -140,6 +144,14 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   }
   return json(r,8192);
  }]]);
- const run=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
+ const verify=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
+ const run=publicPpf?async notice=>{
+  const result=await verify(notice);
+  if(result.status!=='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')return result;
+  return returnVerifiedReleaseExperience({result,owner,target,receipt,sourceRef:source_ref,now,
+   readExact:()=>until>now()?readLedger('ppf_experience',{
+     verification_id:result.verification_id,receipt_sha256:result.receipt_sha256
+   }):null});
+ }:verify;
  return {key:targetKey(owner,target),receipt,until,run};
 }

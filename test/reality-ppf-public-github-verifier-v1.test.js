@@ -32,3 +32,65 @@ test('public route refuses an altered pin, other attempt, and ambiguous response
   [{...entry,name:'other job'},1],[entry,2]])
   assert.equal(await preflightPublicPpfGitHubJob({now,json,fetchImpl:fetchJob(job,count)}),null);
 });
+
+test('verifier callback passes a committed receipt through the Learning Chain and reads it back without repeating GitHub',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {configureIsolatedIndependentOutcomeVerifier,EXTERNAL_OUTCOME_TOPIC}=await import('../src/reality-isolated-external-outcome-verifier-host-v1.js');
+ const owner='00000000-0000-0000-0000-000000000001', target='00000000-0000-0000-0000-000000000200',
+  grant='00000000-0000-0000-0000-000000000300', verificationId='00000000-0000-0000-0000-000000000400';
+ const rc='sha256:'+'a'.repeat(64), vr='sha256:'+'b'.repeat(64);
+ const project='txqgqqievsttobujcsli', url='https://'+project+'.supabase.co';
+ const claim='GitHub Actions job 154751544021 in run 50180424580 attempt 1 passed for revision '+entry.head_sha+'.';
+ const cs='sha256:'+createHash('sha256').update(JSON.stringify(claim)).digest('hex');
+ const time='2026-12-18T01:54:00.000Z', expires='2026-12-18T02:24:00.000Z';
+ const notice={owner_id:owner,target_observation_id:target,target_receipt_sha256:rc};
+ const source='provider:reality-release:ppf-release-01:dpl_Example';
+ const fence={read_only:true,execution_authorized:false};
+ const allowance={...notice,...fence,status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',
+  source_read_authorized:true,source_grant_id:grant,source_system:'github-actions',source_ref:PUBLIC_PPF_RELEASE_JOB_REF,
+  target_claim_sha256:cs,expires_at:expires};
+ const {status:ignored,expires_at:ignoredExpiry,...scope}=allowance;
+ let saved=null,reads=0,records=0,revoked=false,failReadback=true;
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  VERCEL_DEPLOYMENT_ID:'isolated-fixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_fixture',
+  REALITY_CHAT_RECEIPT_HMAC_KEY:'a'.repeat(32),
+  REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify({owner,target,receipt:rc,allowance:grant,
+   source_system:'github-actions',source_ref:PUBLIC_PPF_RELEASE_JOB_REF,attestation:'b'.repeat(64),
+   expires_at:expires,public_ppf_release_job:true,github_expected_conclusion:'success'})};
+ const host=await configureIsolatedIndependentOutcomeVerifier({env,now,
+  makeQueue:()=>({handleNodeCallback:f=>f}),readDatabase:()=>({strictSecrets:true,project,url,secretKey:'fixture-key'}),
+  fetchImpl:async(u,opts)=>{
+   if(u.startsWith(base)){reads++;return fetchJob()(u,opts);}
+   assert.equal(u,url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1');
+   const {p_phase,p_payload}=JSON.parse(opts.body);
+   if(revoked)return Response.json(null);
+   if(p_phase==='target')return Response.json({...fence,...notice,status:'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',
+    target_source_system:'reality-release',target_source_ref:source,target_known_at:time,target_claim_sha256:cs});
+   if(p_phase==='allowance')return Response.json(allowance);
+   if(p_phase==='replay')return Response.json({...scope,status:saved?'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED':'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION',
+    ...(saved?{verification_id:verificationId,receipt_sha256:vr}:{})});
+   if(p_phase==='record'){
+    records++;
+    saved={...scope,schema:'reality-independent-external-outcome-readback-v1',verification_id:verificationId,
+     receipt_sha256:vr,source_receipt_sha256:p_payload.proof.source_receipt_sha256,verified_at:p_payload.proof.verified_at,
+     known_at:new Date(now()).toISOString(),standing:'CURRENT_VERIFIED',disposition:'DISPROVEN'};
+    return Response.json(saved);
+   }
+   assert.equal(p_phase,'ppf_experience');
+   assert.deepEqual(p_payload,{verification_id:verificationId,receipt_sha256:vr});
+   if(failReadback){failReadback=false;return Response.json(null,{status:503});}
+   return Response.json({verification:saved,observation:{owner_id:owner,source_ref:source,observation_id:target,
+    receipt_sha256:rc,claim,known_at:time,source_read_authorized:true}});
+  }});
+ const metadata={topicName:EXTERNAL_OUTCOME_TOPIC};
+ await assert.rejects(()=>host.callback(notice,metadata),/LEDGER_UNAVAILABLE/);
+ const restored=await host.callback(notice,metadata);
+ assert.equal(restored.ppf_experience,'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED');
+ assert.equal(restored.ppf_disposition,'DISPROVEN');
+ assert.equal(restored.execution_authorized,false);
+ assert.equal(restored.recovered,true);
+ revoked=true;
+ assert.equal((await host.callback(notice,metadata)).status,'EXTERNAL_OUTCOME_TARGET_UNVERIFIED');
+ assert.deepEqual([reads,records],[1,1]);
+});

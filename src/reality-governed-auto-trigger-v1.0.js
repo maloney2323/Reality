@@ -1034,3 +1034,23 @@ export async function stimulateStandaloneUniverse({
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }
 
+
+// Consume a committed independent receipt in the existing evidence-only lane.
+// Repeated delivery rechecks the same saved basis; it cannot open work.
+export async function returnVerifiedReleaseExperience({result,owner,target,receipt,sourceRef,readExact,now=Date.now}={}){
+ const hold=()=>Object.freeze({...result,ppf_experience:'NOT_ADMITTED',execution_authorized:false});
+ if(result?.status!=='EXTERNAL_OUTCOME_VERIFICATION_RECORDED'||result.execution_authorized!==false||
+  !signedShiftUUID.test(owner||'')||!signedShiftUUID.test(target||'')||!signedShiftSHA.test(receipt||'')||
+  !signedShiftUUID.test(result.verification_id||'')||!signedShiftSHA.test(result.receipt_sha256||'')||
+  typeof readExact!=='function')return hold();
+ const saved=await readExact();
+ if(!saved)return hold();
+ const {projectExternalOutcomeExperience}=await import('./reality-learning-chain-v0.1.js');
+ const exact=projectExternalOutcomeExperience({...saved,ownerId:owner,asOf:now()});
+ if(!exact||!exact.verification_known_at||exact.observation_id!==target||
+  exact.observation_receipt_sha256!==receipt||exact.verification_id!==result.verification_id||
+  exact.verification_receipt_sha256!==result.receipt_sha256||exact.verification_source_ref!==sourceRef)
+  return hold();
+ return Object.freeze({...result,ppf_experience:'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED',
+  ppf_disposition:exact.disposition,execution_authorized:false});
+}
