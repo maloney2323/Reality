@@ -7,9 +7,12 @@ on:
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
       - 'sql/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'sql/reality-exact-scheduled-evidence-wake-stage-v1.sql'
+      - 'sql/reality-exact-scheduled-evidence-wake-connection-v1.sql'
       - 'src/reality-exact-scheduled-evidence-delivery-v1.js'
       - 'src/reality-automatic-qualified-evidence-worker-v1.js'
       - 'test/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'test/reality-exact-scheduled-evidence-signed-transport-v1.sql'
       - 'test/reality-exact-qualified-evidence-delivery-v1.test.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
@@ -175,9 +178,12 @@ on:
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
       - 'src/reality-exact-signed-business-effect-preflight-v1.js'
       - 'sql/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'sql/reality-exact-scheduled-evidence-wake-stage-v1.sql'
+      - 'sql/reality-exact-scheduled-evidence-wake-connection-v1.sql'
       - 'src/reality-exact-scheduled-evidence-delivery-v1.js'
       - 'src/reality-automatic-qualified-evidence-worker-v1.js'
       - 'test/reality-exact-scheduled-evidence-broker-v1.sql'
+      - 'test/reality-exact-scheduled-evidence-signed-transport-v1.sql'
       - 'test/reality-exact-qualified-evidence-delivery-v1.test.js'
       - 'sql/reality-exact-business-effect-wake-*.sql'
       - 'test/reality-exact-signed-business-effect-preflight-v1.*'
@@ -735,6 +741,16 @@ jobs:
           createdb reality_exact_scheduled_evidence
           PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-scheduled-evidence-broker-v1.sql
+          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-effect-transport-functions.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
+            -f sql/reality-exact-business-effect-wake-connection-v1.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-stage-v1.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
+            -f test/reality-exact-scheduled-evidence-signed-transport-v1.sql
           createdb reality_exact_maintenance_target_review_wake
           PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
