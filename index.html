@@ -7125,8 +7125,13 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
        ['owner_approval_ready','provider_read_authorized','execution_authorized','installation_authorized',
         'shift_started','model_inquiry_authorized','production_changed'].some(key=>s[key]!==false)||
        s.verifier?.repository!=='maloney2323/Reality'||s.verifier?.run_id!=='50180424580'||
-       s.verifier?.attempt!==1||s.verifier?.job_id!=='154751544021')throw Error('PPF_RELEASE_SCOPE_UNVERIFIED');
-    body.textContent=s.scope+' '+s.hold;
+       s.verifier?.attempt!==1||s.verifier?.job_id!=='154751544021'||
+       s.release_record?.deployment_id!=='dpl_DnUyWSRoxYJ5T4Tt1gL8V9VBCK8h'||
+       s.release_record?.provider_state!=='READY'||
+       !/^sha256:[a-f0-9]{64}$/.test(s.release_record?.scope_fingerprint||''))
+      throw Error('PPF_RELEASE_SCOPE_UNVERIFIED');
+    body.textContent=s.scope+' Saved preview: '+s.release_record.deployment_id+
+     '. GitHub run '+s.verifier.run_id+', attempt '+s.verifier.attempt+', job '+s.verifier.job_id+'. '+s.hold;
    }catch{
     if(read!==pinnedRehearsalRead)return;
     body.textContent='The exact release evidence scope could not be verified. Nothing was approved.';

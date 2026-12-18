@@ -1,5 +1,5 @@
 import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
-import {isolatedRehearsalReview,directIsolatedRehearsalScope,directIsolatedPpfReleaseEvidenceScope} from '../../src/reality-isolated-rehearsal-review-v1.js';
+import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
 import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {reviewSavedWorkInquiry} from '../../src/reality-model-gateway-v0.1.js';
@@ -141,7 +141,8 @@ export default async function handler(req,res){
   if(!session)fail('CHAT_SIGN_IN_REQUIRED',401);
   if(req.query?.scope_review==='PPF-RELEASE-01'){
    if(req.method!=='GET'||Object.keys(req.query).length!==1)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
-   const scope=directIsolatedPpfReleaseEvidenceScope({session});
+   const scope=await readIsolatedPpfReleaseEvidenceScope({session,
+    db:resolvePrivateConversationDatabase(session),call:shiftRpc});
    if(!scope)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
    return res.status(200).json({ok:true,scope});
   }

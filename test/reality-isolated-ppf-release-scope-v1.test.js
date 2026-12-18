@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {directIsolatedPpfReleaseEvidenceScope,projectIsolatedPpfReleaseEvidenceScope} from '../src/reality-isolated-rehearsal-review-v1.js';
+import {directIsolatedPpfReleaseEvidenceScope,projectIsolatedPpfReleaseEvidenceScope,attachPpfReleaseSourceRecord} from '../src/reality-isolated-rehearsal-review-v1.js';
 test('PPF release proposal distinguishes a pinned preview and independent job without granting anything',()=>{
  const s=projectIsolatedPpfReleaseEvidenceScope();
  assert.equal(s.review_id,'PPF-RELEASE-01');
@@ -19,4 +19,23 @@ test('PPF release proposal is unavailable off the isolate or to an unbound accou
  assert.equal(directIsolatedPpfReleaseEvidenceScope({env,session}),null);
  assert.equal(directIsolatedPpfReleaseEvidenceScope({env:{...env,VERCEL_ENV:'production'},session}),null);
  assert.equal(directIsolatedPpfReleaseEvidenceScope({env:{...env,VERCEL_GIT_COMMIT_REF:'main'},session}),null);
+});
+
+test('the rendered PPF review requires an exact durable source without any authority',()=>{
+ const scope=projectIsolatedPpfReleaseEvidenceScope(),{preview,verifier}=scope;
+ const record={status:'PPF_RELEASE_SOURCE_RECORD_PENDING_APPROVAL_WIRING',review_id:scope.review_id,
+  source_system:'vercel-deployment',provider_state:'READY',deployment_id:preview.id,revision:preview.revision,
+  verifier_source_system:'github-actions',repository:verifier.repository,run_id:verifier.run_id,
+  run_attempt:verifier.attempt,job_id:verifier.job_id,scope_fingerprint:'sha256:'+'1'.repeat(64),
+  ready_at:'2026-12-17T23:11:46.818Z',read_at:'2026-12-18T01:02:00.000Z',read_only:true,
+  owner_approval_ready:false,source_read_authorized:false,model_inquiry_authorized:false,execution_authorized:false,
+  installation_authorized:false,shift_started:false,production_changed:false};
+ const now=Date.parse('2026-12-18T01:03:00.000Z');
+ const rendered=attachPpfReleaseSourceRecord(scope,record,{now});
+ assert.equal(rendered.release_record.scope_fingerprint,record.scope_fingerprint);
+ assert.equal(rendered.owner_approval_ready,false);
+ assert.equal(attachPpfReleaseSourceRecord(scope,null,{now}),null);
+ for(const mismatch of [{deployment_id:'other'},{job_id:'10'},{run_attempt:2},{source_read_authorized:true},
+  {owner_approval_ready:true},{read_at:'2026-12-18T01:03:01.000Z'},{scope_fingerprint:'forged'}])
+  assert.equal(attachPpfReleaseSourceRecord(scope,{...record,...mismatch},{now}),null);
 });

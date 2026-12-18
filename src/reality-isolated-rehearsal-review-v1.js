@@ -53,3 +53,32 @@ export function directIsolatedPpfReleaseEvidenceScope({session,env=process.env}=
     !env.VERCEL_DEPLOYMENT_ID||!directIsolatedRehearsalScope({session,env}))return null;
  return projectIsolatedPpfReleaseEvidenceScope();
 }
+
+export function attachPpfReleaseSourceRecord(scope,record,{now=Date.now()}={}){
+ const created=Date.parse(record?.ready_at),read=Date.parse(record?.read_at);
+ if(scope?.status!=='ISOLATED_PPF_RELEASE_EVIDENCE_REVIEW_ONLY'||
+    record?.status!=='PPF_RELEASE_SOURCE_RECORD_PENDING_APPROVAL_WIRING'||record.review_id!==scope.review_id||
+    record.source_system!=='vercel-deployment'||record.provider_state!=='READY'||
+    record.deployment_id!==scope.preview.id||record.revision!==scope.preview.revision||
+    record.verifier_source_system!=='github-actions'||record.repository!==scope.verifier.repository||
+    record.run_id!==scope.verifier.run_id||record.run_attempt!==scope.verifier.attempt||record.job_id!==scope.verifier.job_id||
+    !/^sha256:[a-f0-9]{64}$/.test(record.scope_fingerprint||'')||
+    !Number.isFinite(created)||!Number.isFinite(read)||!Number.isFinite(now)||created>read||read>now||
+    record.read_only!==true||
+    ['owner_approval_ready','source_read_authorized','model_inquiry_authorized','execution_authorized',
+     'installation_authorized','shift_started','production_changed'].some(key=>record[key]!==false))return null;
+ return Object.freeze({...scope,release_record:Object.freeze({
+  deployment_id:record.deployment_id,revision:record.revision,provider_state:record.provider_state,
+  ready_at:record.ready_at,read_at:record.read_at,scope_fingerprint:record.scope_fingerprint
+ }),hold:'The exact read is pinned to this saved release record. The hosted approval and verifier handoff are not ready. Nothing can be approved on this card.'});
+}
+
+export async function readIsolatedPpfReleaseEvidenceScope({session,db,call,env=process.env}={}){
+ const scope=directIsolatedPpfReleaseEvidenceScope({session,env});
+ if(!scope||db?.strictSecrets!==true||db.project!==project||db.url!==session.config.url||!db.secretKey||
+    typeof call!=='function')return null;
+ const record=await call(db,'reality_read_isolate_ppf_release_source_review_v1',{
+  p_owner:session.user_id,p_review:scope.review_id
+ },{timeoutMs:4000});
+ return attachPpfReleaseSourceRecord(scope,record);
+}
