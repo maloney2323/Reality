@@ -1155,7 +1155,12 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(
  FROM (
   SELECT DISTINCT ON (l.mechanism_verdict_sha256)
     l.mechanism_verdict_sha256 AS key,l.linked_at,
-    proof.item||jsonb_build_object('scope','EXACT_CHECKED_PREMISE_ONLY') AS result
+    proof.item||jsonb_build_object('scope','EXACT_CHECKED_PREMISE_ONLY',
+     'evidence_origin_relationship',CASE
+      WHEN provenance.mechanism_root IS NULL OR provenance.outcome_root IS NULL THEN 'ORIGIN_RELATION_UNKNOWN'
+      WHEN provenance.mechanism_root=provenance.outcome_root THEN 'COMMON_RECORDED_ORIGIN'
+      ELSE 'DISTINCT_RECORDED_ROOTS' END,
+     'origin_independence_established',false) AS result
   FROM reality_internal.external_verifier_dependency_evidence_v1 l
   JOIN reality_internal.external_verifier_recheck_judgment_v1 successor ON successor.allowance_id=l.successor_allowance_id
   JOIN reality_internal.external_verifier_recheck_judgment_v1 parent ON parent.allowance_id=successor.previous_check_allowance_id
@@ -1168,6 +1173,12 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(
    AND delegation.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND delegation.activated_at=candidate.grant_activated_at
    AND delegation.enabled AND delegation.expires_at>clock_timestamp()
   CROSS JOIN LATERAL reality_internal.read_verifier_dependency_evidence_v1(successor.allowance_id,parent.allowance_id) proof(item)
+  CROSS JOIN LATERAL (SELECT
+   reality_internal.read_verifier_evidence_origin_v1(p_owner,p_event,candidate.source_scope_revision,
+    candidate.grant_activated_at,original.verifier_readback->>'source_receipt_sha256',least(p_as_of,clock_timestamp())) AS outcome_root,
+   reality_internal.read_verifier_evidence_origin_v1(p_owner,l.mechanism_event_id,candidate.source_scope_revision,
+    candidate.grant_activated_at,proof.item->>'source_receipt_sha256',least(p_as_of,clock_timestamp())) AS mechanism_root
+  ) provenance
   WHERE candidate.owner_id=p_owner AND candidate.previous_event_id=p_event AND candidate.verdict_receipt_sha256=p_receipt
    AND original.verifier_readback->>'receipt_sha256'=p_receipt AND original.verifier_readback->>'standing'='CURRENT_VERIFIED'
    AND original.verifier_readback->>'owner_id'=p_owner::text

@@ -1260,6 +1260,8 @@ BEGIN
       mechanism_claim text:='Both records used the same effective conversion rule.';
       mechanism_target jsonb; mechanism_proof jsonb; mechanism_verdict jsonb; linked jsonb;
       premises jsonb; known_before_mechanism timestamptz:=clock_timestamp();
+      origin_ref text:='sha256:'||repeat('9',64); origin_attestation text:='sha256:'||repeat('a',64);
+      recorded_origin_at timestamptz; original_source_receipt text;
      BEGIN
       INSERT INTO reality_internal.external_business_observation_outbox_v1(
        event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
@@ -1299,11 +1301,31 @@ BEGIN
        OR premises#>>'{0,claim}' IS DISTINCT FROM mechanism_claim
        OR premises#>>'{0,claim_disposition}' IS DISTINCT FROM 'DISPROVEN'
        OR premises#>>'{0,scope}' IS DISTINCT FROM 'EXACT_CHECKED_PREMISE_ONLY'
+       OR premises#>>'{0,evidence_origin_relationship}' IS DISTINCT FROM 'ORIGIN_RELATION_UNKNOWN'
+       OR premises#>'{0,origin_independence_established}' IS DISTINCT FROM 'false'::jsonb
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,known_before_mechanism) IS DISTINCT FROM '[]'::jsonb
        OR reality_internal.read_ppf_checked_causal_premises_v1(foreign_owner,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,stored_receipt,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
        OR has_function_privilege('service_role','reality_internal.read_ppf_checked_causal_premises_v1(uuid,uuid,text,timestamptz)','EXECUTE')
       THEN RAISE EXCEPTION 'causal premise widened scope, leaked hindsight, or lost its independent result: %',premises; END IF;
+      SELECT verifier_readback->>'source_receipt_sha256' INTO original_source_receipt
+       FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=prior_id;
+      recorded_origin_at:=clock_timestamp();
+      INSERT INTO reality_internal.external_verifier_evidence_origin_v1(
+       owner_id,target_event_id,source_scope_revision,grant_activated_at,evidence_receipt_sha256,
+       upstream_receipt_sha256,primary_origin,provenance_attestation_sha256,learned_at)
+      VALUES
+       (own,prior_id,revision,grant_time,origin_ref,NULL,true,origin_attestation,recorded_origin_at),
+       (own,prior_id,revision,grant_time,original_source_receipt,origin_ref,false,origin_attestation,recorded_origin_at),
+       (own,mechanism,revision,grant_time,origin_ref,NULL,true,origin_attestation,recorded_origin_at),
+       (own,mechanism,revision,grant_time,source_receipt,origin_ref,false,origin_attestation,recorded_origin_at);
+      premises:=reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp());
+      IF premises#>>'{0,evidence_origin_relationship}' IS DISTINCT FROM 'COMMON_RECORDED_ORIGIN'
+       OR premises#>'{0,origin_independence_established}' IS DISTINCT FROM 'false'::jsonb
+       OR premises#>>'{0,claim_disposition}' IS DISTINCT FROM 'DISPROVEN'
+       OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,recorded_origin_at-interval '1 microsecond')
+        #>>'{0,evidence_origin_relationship}' IS DISTINCT FROM 'ORIGIN_RELATION_UNKNOWN'
+      THEN RAISE EXCEPTION 'causal check mistook an upstream copy for independent corroboration or backdated lineage'; END IF;
       UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=mechanism_grant;
       IF reality_internal.read_verifier_followup_basis_v1(next_allowance)->>'dependency_evidence' IS NOT NULL
        OR reality_internal.read_ppf_checked_causal_premises_v1(own,prior_id,basis,clock_timestamp()) IS DISTINCT FROM '[]'::jsonb
