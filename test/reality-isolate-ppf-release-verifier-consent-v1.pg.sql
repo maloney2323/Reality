@@ -93,6 +93,7 @@ DECLARE
  allowance jsonb;
  proof jsonb;
  saved jsonb;
+ experience jsonb;
 BEGIN
  INSERT INTO auth.users(id) VALUES (own);
  INSERT INTO reality_internal.isolate_ppf_release_source_review_v1 VALUES (
@@ -129,6 +130,9 @@ BEGIN
  UPDATE reality_internal.external_outcome_source_allowance_v1 SET source_ref=check_ref;
  allowance:=reality_internal.read_exact_external_outcome_allowance_v1(own,ev,receipt);
  IF allowance IS NULL THEN RAISE EXCEPTION 'exact GitHub allowance missing'; END IF;
+ IF reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp()) IS NOT NULL THEN
+  RAISE EXCEPTION 'unverified result was exposed as experience';
+ END IF;
  proof:=jsonb_build_object('schema','reality-independent-outcome-source-readback-v1',
   'owner_id',own,'target_observation_id',ev,'target_receipt_sha256',receipt,'source_ref',check_ref,
   'source_system','github-actions','source_receipt_sha256','sha256:'||repeat('b',64),
@@ -140,12 +144,23 @@ BEGIN
     saved IS DISTINCT FROM reality_internal.record_external_outcome_under_allowance_v1(own,ev,proof,allowance) THEN
   RAISE EXCEPTION 'existing verifier did not save and replay the exact claim';
  END IF;
+ experience:=reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp());
+ IF experience IS NULL OR experience->'verification' IS DISTINCT FROM saved
+    OR experience->'observation'->>'claim' IS DISTINCT FROM claim
+    OR reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,
+       (saved->>'known_at')::timestamptz-interval '1 microsecond') IS NOT NULL
+    OR reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,repeat('f',64),clock_timestamp()) IS NOT NULL
+    OR reality_internal.read_isolate_ppf_release_verified_experience_v1(grant_id,ev,receipt,bind_key,clock_timestamp()) IS NOT NULL
+    OR has_function_privilege('service_role',
+     'reality_internal.read_isolate_ppf_release_verified_experience_v1(uuid,uuid,text,text,timestamptz)','EXECUTE')
+ THEN RAISE EXCEPTION 'experience did not preserve exact claim, authority or knowledge cutoff'; END IF;
  IF reality_internal.record_external_outcome_under_allowance_v1(own,ev,
    jsonb_set(proof,'{source_ref}',to_jsonb(other_ref)),allowance) IS NOT NULL THEN
   RAISE EXCEPTION 'mismatched proof admitted';
  END IF;
  PERFORM reality_internal.isolate_ppf_release_consent_v1(own,'PPF-RELEASE-01',bind_key,'revoke');
  IF reality_internal.read_exact_external_outcome_allowance_v1(own,ev,receipt) IS NOT NULL OR
+    reality_internal.read_isolate_ppf_release_verified_experience_v1(own,ev,receipt,bind_key,clock_timestamp()) IS NOT NULL OR
     reality_internal.record_external_outcome_under_allowance_v1(own,ev,proof,allowance) IS NOT NULL OR
     (SELECT count(*) FROM reality_internal.external_universe_verified_readback_v1)<>1 THEN
   RAISE EXCEPTION 'revocation failed to fence reads and new writes while preserving historical proof';
