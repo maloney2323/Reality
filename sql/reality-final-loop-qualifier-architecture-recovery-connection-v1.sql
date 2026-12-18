@@ -5722,13 +5722,18 @@ BEGIN
   AND e.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
   AND e.signal_next_action='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH'
   AND a.state='CLAIMED_ONCE' AND a.capability_key=e.signal_next_action
+  AND a.expires_at>pg_catalog.clock_timestamp()
   AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) allowed
+   WHERE allowed->>'source_ref'=e.source_ref)
   AND a.runtime_scope @> pg_catalog.jsonb_build_object(
    'plan_fingerprint',p_plan_fingerprint,'business_effect_event_id',p_event_id,'business_effect_packet_id',p.packet_id,
    'business_effect_approval_receipt_sha256',p.approval_receipt_sha256,'original_work_id',p.original_work_id,'source_ref',p.source_ref,
    'child_execution_enabled',false,'parent_delivery_enabled',false)
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 n
-   WHERE n.scheduled_alias=a.scheduled_alias AND n.provider_alias_observed_at>a.provider_alias_observed_at)
+   WHERE n.scheduled_alias=a.scheduled_alias AND n.claim_id<>a.claim_id
+    AND n.provider_alias_observed_at>=a.provider_alias_observed_at)
   AND s.plan_fingerprint=p_plan_fingerprint AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
   AND s.status IN ('RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
   AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()

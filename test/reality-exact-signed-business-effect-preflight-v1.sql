@@ -17,11 +17,12 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  governed_wake_queued_at timestamptz,signal_next_action text);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,capability_key text,
- provider_alias_observed_at timestamptz,claimed_at timestamptz,runtime_scope jsonb,scheduled_alias text);
+ provider_alias_observed_at timestamptz,claimed_at timestamptz,runtime_scope jsonb,scheduled_alias text,
+ expires_at timestamptz,provider_alias_observed_deployment_id text);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
  shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,status text,
  planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,
  lease_expires_at timestamptz,claimed_at timestamptz);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,finished_at timestamptz,started_at timestamptz);
@@ -58,12 +59,13 @@ INSERT INTO reality_internal.governed_worker_release_approvals_v1
  clock_timestamp(),statement_timestamp(),jsonb_build_object(
  'plan_fingerprint','sha256:'||repeat('a',64),'business_effect_event_id',effect_fixture_id(3),'business_effect_packet_id',packet_id,
  'business_effect_approval_receipt_sha256',approval_receipt_sha256,'original_work_id',original_work_id,
- 'source_ref',source_ref,'child_execution_enabled',false,'parent_delivery_enabled',false),'isolate'
+ 'source_ref',source_ref,'child_execution_enabled',false,'parent_delivery_enabled',false,'target_deployment_id','fixture-preview'),'isolate',
+ clock_timestamp()+interval '5 minutes','fixture-preview'
  FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=effect_fixture_id(7);
 INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES
  (effect_fixture_id(2),effect_fixture_id(1),'sha256:'||repeat('a',64),now(),NULL,'RUNNING',now()-interval '1 minute',now()+interval '1 hour');
 INSERT INTO reality_internal.governed_employee_completion_warrants_v1
- SELECT shift_id,owner_id,plan_fingerprint,'ACTIVE' FROM reality_internal.governed_employee_shifts_v1;
+ SELECT shift_id,owner_id,plan_fingerprint,'ACTIVE','[{"source_ref":"source:7"}]'::jsonb FROM reality_internal.governed_employee_shifts_v1;
 INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
  VALUES (effect_fixture_id(6),'preview-governed-employee-shift-worker',NULL,now()+interval '2 minutes',now()-interval '2 seconds');
 INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(effect_fixture_id(5),'STARTED',NULL,now());
@@ -90,6 +92,15 @@ BEGIN
  IF pg_temp.check_exact_effect(3,4,5,6) IS NOT NULL THEN RAISE EXCEPTION 'stale source passed preflight'; END IF;
  UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET source_epoch_fingerprint='epoch:7'
   WHERE original_work_id='work:'||repeat('7',32);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=clock_timestamp()-interval '1 second';
+ IF pg_temp.check_exact_effect(3,4,5,6) IS NOT NULL THEN RAISE EXCEPTION 'expired release passed preflight'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=clock_timestamp()+interval '1 minute',
+  provider_alias_observed_deployment_id='another-preview';
+ IF pg_temp.check_exact_effect(3,4,5,6) IS NOT NULL THEN RAISE EXCEPTION 'substituted deployment passed preflight'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='fixture-preview';
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope='[{"source_ref":"source:8"}]'::jsonb;
+ IF pg_temp.check_exact_effect(3,4,5,6) IS NOT NULL THEN RAISE EXCEPTION 'removed source scope passed preflight'; END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope='[{"source_ref":"source:7"}]'::jsonb;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
  IF pg_temp.check_exact_effect(3,4,5,6) IS NOT NULL THEN RAISE EXCEPTION 'revoked warrant passed preflight'; END IF;
  IF EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE reserved_worker_run_id IS NOT NULL)
