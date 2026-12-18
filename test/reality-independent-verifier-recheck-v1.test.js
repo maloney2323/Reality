@@ -140,12 +140,13 @@ test('both Cleaner checkpoints preserve contradictions without letting the judge
  const s=snapshot();
  s.signals[0].description='Dock desk: delivery is claimed complete.\nCarrier: delivery is NOT confirmed.';
  const extra={...s.signals[0],ref:id(9),known_at:125,description:'Carrier states the record is ambiguous.',
-  source_receipt_sha256:id(10)};
+  source_receipt_sha256:id(10),evidence_origin_status:'COMMON_RECORDED_ORIGIN'};
  s.signals.push(extra);
  let checkpoint;
  const result=await call(s,{observeTransfer:value=>{checkpoint=value;},judge:async(packet)=>{
   assert.equal(packet.signals[0].description,s.signals[0].description);
   assert.equal(packet.signals[1].source_receipt_sha256,id(10));
+  assert.equal(packet.signals[1].evidence_origin_status,'COMMON_RECORDED_ORIGIN');
   assert.equal(packet.signals[1].description,extra.description);
   packet.signals[0].description='Altered working copy';
   return {decision:'WAIT',why_now:'The disputed delivery is not established.'};

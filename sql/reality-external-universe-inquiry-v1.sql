@@ -353,6 +353,49 @@ ALTER TABLE reality_internal.external_verifier_recheck_judgment_v1
  ADD COLUMN IF NOT EXISTS check_started_at timestamptz,
  ADD COLUMN IF NOT EXISTS check_receipt jsonb;
 
+-- Private provenance assertions supplied out of band by an accountable
+-- provenance review. A provider response and a model cannot insert them.
+-- A root is explicit; an absent link is never interpreted as a root.
+CREATE TABLE IF NOT EXISTS reality_internal.external_verifier_evidence_origin_v1(
+ owner_id uuid NOT NULL,
+ target_event_id uuid NOT NULL REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ source_scope_revision text NOT NULL CHECK(source_scope_revision ~ '^sha256:[0-9a-f]{64}$'),
+ grant_activated_at timestamptz NOT NULL,
+ evidence_receipt_sha256 text NOT NULL CHECK(evidence_receipt_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ upstream_receipt_sha256 text CHECK(upstream_receipt_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ primary_origin boolean NOT NULL,
+ provenance_attestation_sha256 text NOT NULL CHECK(provenance_attestation_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ learned_at timestamptz NOT NULL,
+ revoked_at timestamptz,
+ PRIMARY KEY(owner_id,target_event_id,source_scope_revision,grant_activated_at,evidence_receipt_sha256),
+ CHECK(primary_origin=(upstream_receipt_sha256 IS NULL)),
+ CHECK(upstream_receipt_sha256 IS DISTINCT FROM evidence_receipt_sha256)
+);
+ALTER TABLE reality_internal.external_verifier_evidence_origin_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_verifier_evidence_origin_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_verifier_evidence_origin_v1(
+ p_owner uuid,p_target uuid,p_revision text,p_grant_time timestamptz,p_evidence text,p_cutoff timestamptz
+) RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $origin$
+ WITH RECURSIVE lineage(receipt,upstream,is_root,visited) AS (
+  SELECT evidence_receipt_sha256,upstream_receipt_sha256,primary_origin,ARRAY[evidence_receipt_sha256]
+   FROM reality_internal.external_verifier_evidence_origin_v1
+   WHERE owner_id=p_owner AND target_event_id=p_target AND source_scope_revision=p_revision
+    AND grant_activated_at=p_grant_time AND evidence_receipt_sha256=p_evidence
+    AND learned_at<=p_cutoff AND revoked_at IS NULL
+  UNION ALL
+  SELECT o.evidence_receipt_sha256,o.upstream_receipt_sha256,o.primary_origin,l.visited||o.evidence_receipt_sha256
+   FROM lineage l JOIN reality_internal.external_verifier_evidence_origin_v1 o
+     ON o.evidence_receipt_sha256=l.upstream
+   WHERE o.owner_id=p_owner AND o.target_event_id=p_target AND o.source_scope_revision=p_revision
+    AND o.grant_activated_at=p_grant_time AND o.learned_at<=p_cutoff AND o.revoked_at IS NULL
+    AND NOT o.evidence_receipt_sha256=ANY(l.visited) AND cardinality(l.visited)<32
+ )
+ SELECT receipt FROM lineage WHERE is_root LIMIT 1;
+$origin$;
+REVOKE ALL ON FUNCTION reality_internal.read_verifier_evidence_origin_v1(uuid,uuid,text,timestamptz,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_verifier_followup_basis_v1(p_allowance uuid)
 RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $followup$
  SELECT pg_catalog.jsonb_build_object(
@@ -365,6 +408,11 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
      WHEN 'SOURCE_PENDING' THEN ' The source reported the record as pending.'
      WHEN 'SOURCE_INCONCLUSIVE' THEN ' The source reported inconclusive evidence.'
      WHEN 'SOURCE_RECORD_AMBIGUOUS' THEN ' The source reported an ambiguous record.'
+     WHEN 'SOURCE_COMMON_ORIGIN' THEN
+      CASE p.check_receipt->>'reported_outcome_check'
+       WHEN 'CONTRADICTS' THEN ' The source reported a contradiction that traces to an already considered upstream origin.'
+       ELSE ' The report traces to an already considered upstream origin.' END||
+      ' It cannot independently corroborate or change the verdict.'
      WHEN 'SOURCE_RECEIPT_REUSED' THEN
       CASE p.check_receipt->>'reported_outcome_check'
        WHEN 'CONTRADICTS' THEN ' The source reported a contradiction using an earlier receipt.'
@@ -374,7 +422,8 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
      ELSE '' END
    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
   END,
-  'source_receipt_sha256',p.check_receipt->'source_receipt_sha256')
+  'source_receipt_sha256',p.check_receipt->'source_receipt_sha256',
+  'evidence_origin_status',p.check_receipt->'evidence_origin_status')
  FROM reality_internal.external_verifier_recheck_judgment_v1 j
  JOIN reality_internal.external_verifier_recheck_judgment_v1 p ON p.allowance_id=j.previous_check_allowance_id
  JOIN reality_internal.external_verifier_recheck_candidate_v1 c
@@ -1605,6 +1654,7 @@ DECLARE
  before_row reality_internal.external_universe_verified_readback_v1%rowtype;
  new_scope record; old_scope record; grant_until timestamptz; expires timestamptz;
  stamp timestamptz; out jsonb; proof jsonb; expected_check text; prior_check text;
+ evidence_origin text; common_origin boolean;
 BEGIN
  IF p_phase NOT IN ('adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
   OR (p_payload-ARRAY['trigger_event_id','verdict_receipt_sha256','check_lease_id','operation'])<>'{}'::jsonb
@@ -1750,8 +1800,38 @@ BEGIN
    UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;
    RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RESULT_RECORDED','result',out);
   END IF;
+  evidence_origin:=reality_internal.read_verifier_evidence_origin_v1(
+   p_owner,p_target,c.source_scope_revision,c.grant_activated_at,proof->>'source_receipt_sha256',stamp);
+  IF evidence_origin IS NOT NULL THEN
+   WITH RECURSIVE earlier(allowance_id,previous_id,result) AS (
+    SELECT x.allowance_id,x.previous_check_allowance_id,x.check_receipt
+     FROM reality_internal.external_verifier_recheck_judgment_v1 x WHERE x.allowance_id=j.previous_check_allowance_id
+    UNION
+    SELECT x.allowance_id,x.previous_check_allowance_id,x.check_receipt
+     FROM reality_internal.external_verifier_recheck_judgment_v1 x JOIN earlier e ON x.allowance_id=e.previous_id
+   ), considered(receipt) AS (
+    SELECT p_receipt UNION SELECT before_row.verifier_readback->>'source_receipt_sha256'
+    UNION SELECT result->>'source_receipt_sha256' FROM earlier
+   )
+   SELECT EXISTS(SELECT 1 FROM considered WHERE receipt IS NOT NULL AND
+    reality_internal.read_verifier_evidence_origin_v1(
+     p_owner,p_target,c.source_scope_revision,c.grant_activated_at,receipt,stamp)=evidence_origin)
+   INTO common_origin;
+  END IF;
+  IF common_origin IS TRUE THEN
+   -- A different receipt and a different provider do not constitute another
+   -- source when the independently recorded ancestry converges.
+   out:=jsonb_build_object('status','ADAPTIVE_CHECK_UNRESOLVED','execution_authorized',false,
+    'source_assessment_reason','SOURCE_COMMON_ORIGIN','evidence_origin_status','COMMON_RECORDED_ORIGIN',
+    'origin_receipt_sha256',evidence_origin,'reported_outcome_check',proof->>'outcome_check',
+    'source_ref',g.source_ref,'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at',
+    'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
+   UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;
+   RETURN jsonb_build_object('status','ADAPTIVE_CHECK_RESULT_RECORDED','result',out);
+  END IF;
   IF proof->>'outcome_check'=prior_check THEN
    out:=jsonb_build_object('status','ADAPTIVE_CHECK_VERDICT_UNCHANGED',
+    'evidence_origin_status','INDEPENDENCE_NOT_ESTABLISHED',
     'source_receipt_sha256',proof->>'source_receipt_sha256','verified_at',proof->>'verified_at','execution_authorized',false,
     'known_at_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint);
    UPDATE reality_internal.external_verifier_recheck_judgment_v1 SET check_receipt=out WHERE allowance_id=j.allowance_id;

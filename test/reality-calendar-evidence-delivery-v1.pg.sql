@@ -879,6 +879,7 @@ BEGIN
     same:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_record',
       check_identity||jsonb_build_object('operation',jsonb_build_object('allowance',exact_allowance,'proof',check_proof)));
     IF same->>'status' IS DISTINCT FROM 'ADAPTIVE_CHECK_SAME_VERDICT'
+     OR same#>>'{result,evidence_origin_status}' IS DISTINCT FROM 'INDEPENDENCE_NOT_ESTABLISHED'
      OR EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 WHERE source_grant_id=check_grant)
      OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',
         check_identity-'check_lease_id')->'result' IS DISTINCT FROM same->'result'
@@ -963,6 +964,52 @@ BEGIN
      nw:=nw||jsonb_build_object('check_lease_id',n_ready->>'check_lease_id');
      n_packet:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_allowance',
          nw||jsonb_build_object('operation','{}'::jsonb));
+     DECLARE
+      root text:='sha256:'||repeat('a',64);
+      middle text:='sha256:'||repeat('e',64);
+      copy_receipt text:='sha256:'||repeat('7',64);
+      cycle_a text:='sha256:'||repeat('0',64);
+      cycle_b text:='sha256:'||repeat('9',64);
+      claim_receipt text:=check_proof->>'source_receipt_sha256';
+      attestation text:='sha256:'||repeat('2',64);
+      learned timestamptz:=clock_timestamp();
+     BEGIN
+      INSERT INTO reality_internal.external_verifier_evidence_origin_v1(
+       owner_id,target_event_id,source_scope_revision,grant_activated_at,evidence_receipt_sha256,
+       upstream_receipt_sha256,primary_origin,provenance_attestation_sha256,learned_at)
+      VALUES
+       (own,prior_id,revision,grant_time,root,NULL,true,attestation,learned),
+       (own,prior_id,revision,grant_time,claim_receipt,root,false,attestation,learned),
+       (own,prior_id,revision,grant_time,middle,root,false,attestation,learned),
+       (own,prior_id,revision,grant_time,copy_receipt,middle,false,attestation,learned),
+       (own,prior_id,revision,grant_time,cycle_a,cycle_b,false,attestation,learned),
+       (own,prior_id,revision,grant_time,cycle_b,cycle_a,false,attestation,learned);
+      IF has_table_privilege('service_role','reality_internal.external_verifier_evidence_origin_v1','INSERT') OR
+        has_function_privilege('authenticated','reality_internal.read_verifier_evidence_origin_v1(uuid,uuid,text,timestamptz,text,timestamptz)','EXECUTE') OR
+        reality_internal.read_verifier_evidence_origin_v1(own,prior_id,revision,grant_time,copy_receipt,learned) IS DISTINCT FROM root OR
+        reality_internal.read_verifier_evidence_origin_v1(own,prior_id,revision,grant_time,copy_receipt,learned-interval '1 microsecond') IS NOT NULL OR
+        reality_internal.read_verifier_evidence_origin_v1(foreign_owner,prior_id,revision,grant_time,copy_receipt,learned) IS NOT NULL OR
+        reality_internal.read_verifier_evidence_origin_v1(own,prior_id,revision,grant_time,cycle_a,learned) IS NOT NULL OR
+        reality_internal.read_verifier_evidence_origin_v1(own,prior_id,stored_receipt,grant_time,copy_receipt,learned) IS NOT NULL
+      THEN RAISE EXCEPTION 'provenance resolution skipped a scope, time, cycle, or private-writer guard'; END IF;
+      UPDATE reality_internal.external_verifier_evidence_origin_v1 SET revoked_at=clock_timestamp() WHERE evidence_receipt_sha256=middle;
+      IF reality_internal.read_verifier_evidence_origin_v1(own,prior_id,revision,grant_time,copy_receipt,clock_timestamp()) IS NOT NULL
+      THEN RAISE EXCEPTION 'revoked intermediate edge still counted as origin proof'; END IF;
+      UPDATE reality_internal.external_verifier_evidence_origin_v1 SET revoked_at=NULL WHERE evidence_receipt_sha256=middle;
+      n_result:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_record',
+       nw||jsonb_build_object('operation',jsonb_build_object('allowance',n_packet,'proof',
+        check_proof||jsonb_build_object('source_ref',next_ref,'outcome_check','CONTRADICTS','source_receipt_sha256',copy_receipt,
+         'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))));
+      IF n_result#>>'{result,source_assessment_reason}' IS DISTINCT FROM 'SOURCE_COMMON_ORIGIN' OR
+       n_result#>>'{result,evidence_origin_status}' IS DISTINCT FROM 'COMMON_RECORDED_ORIGIN' OR
+       n_result#>>'{result,origin_receipt_sha256}' IS DISTINCT FROM root OR
+       n_result#>>'{result,reported_outcome_check}' IS DISTINCT FROM 'CONTRADICTS' OR
+       EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 WHERE source_grant_id=next_grant)
+      THEN RAISE EXCEPTION 'different receipts with the same recorded origin inflated evidence or lost disagreement'; END IF;
+      RAISE EXCEPTION 'rollback common origin fixture';
+     EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback common origin fixture' THEN RAISE; END IF;
+     END;
      n_result:=public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_record',
       nw||jsonb_build_object('operation',jsonb_build_object('allowance',n_packet,'proof',
        check_proof||jsonb_build_object('source_ref',next_ref,'outcome_check','CONTRADICTS','verified_at',
