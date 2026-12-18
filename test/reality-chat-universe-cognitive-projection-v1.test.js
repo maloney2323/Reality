@@ -653,7 +653,7 @@ test('manual PPF accepts an exact independently verified outcome without requiri
  const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
   evidence_refs:[source.source_ref],evidence_window:[
    {id:'handoff',observation:'No exact handoff observed.',detail:null},
-   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+   {id:'registry',observation:'The new receiving process checks a different acceptance condition.',detail:null}]};
  const observation={owner_id:ownerRoot,observation_id:'11111111-1111-4111-8111-111111111111',
   source_ref:'fixture:receiving-event',receipt_sha256:sha('a'),source_read_authorized:true,
   claim:'The warehouse reported accepting the delivery.',known_at:known};
@@ -665,26 +665,41 @@ test('manual PPF accepts an exact independently verified outcome without requiri
   standing:'CURRENT_VERIFIED',disposition:'CONFIRMED',verified_at:verified};
  const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerRoot,source_id:ownerRoot,
   read_only:true,execution_authorized:false,advisories:[],external_experiences:[{observation,verification}]};
- for(const revoked of [false,true]){
+ const comparison={verification_ref:verification.receipt_sha256,expected_from:known,expected_by:verified,
+  success_probability:.6,actual_event_at:known,actual_success:true,outcome_known_at:verified,timing:'IN_WINDOW',
+  causal_assumptions_verified:false,execution_authorized:false,current_applicability_verified:false,learning_established:false,
+  causal_conclusion_established:false,independently_checked_causal_premises:[{
+   hypothesis_sha256:sha('c'),verdict_ref:sha('d'),source_receipt_sha256:sha('e'),
+   claim:'The earlier receiving process depended on a manual stamp.',claim_disposition:'CONFIRMED',
+   known_at:Date.parse(verified),scope:'EXACT_CHECKED_PREMISE_ONLY',
+   evidence_origin_relationship:'ORIGIN_RELATION_UNKNOWN',origin_independence_established:false}]};
+ for(const mode of ['plain','revoked','historical_only','with_current_registry']){
+  const causal=['historical_only','with_current_registry'].includes(mode);
+  const eligible=causal?{...packet,external_experiences:[{observation,verification:{...verification,known_at:verified,
+   actual_event_at:known},forecastComparison:comparison}]}:packet;
+  const ids=mode==='with_current_registry'?['evidence_3','evidence_2']:['evidence_3'];
   let calls=0,rereads=0;
   const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,now,ownerId:ownerRoot,
-   deadlineAdvisories:packet,rereadDeadlineAdvisories:async()=>{rereads++;return revoked?{...packet,external_experiences:[]}:packet;},
+   deadlineAdvisories:eligible,rereadDeadlineAdvisories:async()=>{rereads++;return mode==='revoked'?{...packet,external_experiences:[]}:eligible;},
    review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
     calls++;
     const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
     const seen=JSON.parse(sent.evidence[2].source.untrusted_observation);
     assert.equal(seen.verification_receipt_sha256,verification.receipt_sha256);
     assert.equal(seen.causal_explanation_verified,false);
-    const answer={reason:'The independent receipt confirms the earlier reported acceptance.',evidence_ids:['evidence_3'],
+    assert.equal(sent.universe_ppf.evidence_horizons.checked_causal_premises?.known_by_anchor?.[0]?.evidence_id,
+     causal?'evidence_3':undefined);
+    const answer={reason:causal?'The old stamp finding does not determine acceptance under the new process.':
+     'The independent receipt confirms the earlier reported acceptance.',evidence_ids:ids,
      materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
      check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
-      if_not_confirmed:'',evidence_ids:['evidence_3']}};
+      if_not_confirmed:'',evidence_ids:ids}};
     return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
    }})});
   assert.equal(calls,1);
   assert.equal(rereads,1);
-  if(revoked){assert.equal(result,null);continue;}
-  assert.deepEqual(result?.evidence_ids,['verified_experience_1']);
+  if(['revoked','historical_only'].includes(mode)){assert.equal(result,null);continue;}
+  assert.deepEqual(result?.evidence_ids,mode==='with_current_registry'?['verified_experience_1','registry']:['verified_experience_1']);
   assert.equal(result?.independently_verified,false);
   assert.equal(result?.execution_authorized,false);
  }

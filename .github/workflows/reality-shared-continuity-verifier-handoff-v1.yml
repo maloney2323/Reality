@@ -828,7 +828,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Check exact forecast investigation delivery and receipt recovery without a provider
-        run: node --test test/reality-isolated-external-outcome-verifier-host-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
+        run: node --test test/reality-isolated-external-outcome-verifier-host-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-chat-universe-cognitive-projection-v1.test.js
       - name: Exercise the existing bitemporal source and forecast fixture
         env:
           PGHOST: localhost
