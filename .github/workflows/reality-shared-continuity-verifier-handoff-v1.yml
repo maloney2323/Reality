@@ -113,6 +113,7 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
       - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
+      - 'test/reality-exact-standing-capability-inquiry-v1.test.js'
       - 'test/reality-shift-continuity-independent-review-v1.test.js'
       - 'src/reality-chat-self-visibility-v1.js'
       - 'src/reality-chat-optional-evidence-v1.js'
@@ -292,6 +293,7 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
       - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
+      - 'test/reality-exact-standing-capability-inquiry-v1.test.js'
       - 'test/reality-shift-continuity-independent-review-v1.test.js'
       - 'src/reality-chat-self-visibility-v1.js'
       - 'src/reality-chat-optional-evidence-v1.js'
@@ -407,6 +409,8 @@ jobs:
         run: node --test --test-name-pattern='one live source generates|invalid model source, shape and authority-like|employee inquiry consumes bounded' test/reality-dynamic-employee-inquiry-worker-v1.test.js
       - name: Verify standing inquiry receives bounded Continuity evidence
         run: node --test --test-name-pattern='standing inquiry reads an exact Continuity gap' test/reality-standing-scheduled-capability-inquiry-v1.test.js
+      - name: Prove exact standing inquiry consumer with no broad claim
+        run: node --test test/reality-exact-standing-capability-inquiry-v1.test.js
       - name: Verify fresh signed Universe feedback without execution authority
         run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
       - name: Verify independent historical pin and separately claimed current source
