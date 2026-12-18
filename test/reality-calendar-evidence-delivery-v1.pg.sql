@@ -718,6 +718,14 @@ BEGIN
     OR (SELECT count(*) FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id IN (f1,f2,hindsight))<>3
     OR reality_internal.record_ppf_exact_forecast_v1(gen_random_uuid(),hindsight,own,prior_id,stored_receipt,from_at,by_at,.1,assumptions) IS NOT NULL
    THEN RAISE EXCEPTION 'predictive accountability lost uncertain timing, hindsight, the earlier forecast, or the exact receipt'; END IF;
+   IF reality_internal.read_current_ppf_forecast_evaluation_v1(own,f1)->'evaluation' IS DISTINCT FROM first_score
+    OR reality_internal.read_current_ppf_forecast_evaluation_v1(foreign_owner,f1) IS NOT NULL
+   THEN RAISE EXCEPTION 'forecast evaluation leaked or was unavailable in its current scope'; END IF;
+   UPDATE reality_internal.external_universe_verified_readback_v1 SET
+    verifier_readback=verifier_readback||'{"standing":"WITHDRAWN"}'::jsonb WHERE target_event_id=prior_id;
+   IF reality_internal.read_current_ppf_forecast_evaluation_v1(own,f1) IS NOT NULL
+    OR (SELECT evaluation FROM reality_internal.ppf_exact_forecast_evaluation_v1 WHERE forecast_id=f1) IS DISTINCT FROM first_score
+   THEN RAISE EXCEPTION 'withdrawn forecast evidence leaked into current use or rewrote history'; END IF;
    RAISE EXCEPTION 'rollback standalone forecast qualification';
   EXCEPTION WHEN raise_exception THEN
    IF SQLERRM IS DISTINCT FROM 'rollback standalone forecast qualification' THEN RAISE; END IF;

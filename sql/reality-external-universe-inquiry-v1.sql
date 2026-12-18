@@ -2345,3 +2345,34 @@ DROP TRIGGER IF EXISTS ppf_exact_forecast_after_verified_outcome_v1 ON reality_i
 CREATE TRIGGER ppf_exact_forecast_after_verified_outcome_v1
  AFTER INSERT ON reality_internal.external_universe_verified_readback_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.evaluate_ppf_exact_forecast_from_verifier_v1();
+
+-- Current consumers may not reuse a score after the associated evidence
+-- was revoked, withdrawn or corrected. Historical rows are not rewritten.
+CREATE OR REPLACE FUNCTION reality_internal.read_current_ppf_forecast_evaluation_v1(
+ p_owner uuid,p_forecast uuid
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $current_forecast$
+ SELECT jsonb_build_object('forecast_id',f.forecast_id,'status',
+  CASE WHEN q.evaluation IS NOT NULL THEN q.evaluation->>'status'
+       WHEN v.target_event_id IS NOT NULL THEN 'OUTCOME_TIMING_NOT_ESTABLISHED'
+       ELSE 'AWAITING_INDEPENDENT_OUTCOME' END,
+  'evaluation',q.evaluation,'outcome_receipt_sha256',q.outcome_receipt_sha256,
+  'execution_authorized',false,'learning_established',false)
+ FROM reality_internal.ppf_exact_forecast_v1 f
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+  f.target_event_id,f.owner_id,f.target_receipt_sha256) w ON true
+ JOIN LATERAL (SELECT reality_internal.read_exact_external_outcome_allowance_v1(
+  f.owner_id,f.target_event_id,f.target_receipt_sha256) AS value) a ON true
+ LEFT JOIN reality_internal.external_universe_verified_readback_v1 v ON v.target_event_id=f.target_event_id
+ LEFT JOIN reality_internal.ppf_exact_forecast_evaluation_v1 q ON q.forecast_id=f.forecast_id
+ WHERE f.owner_id=p_owner AND f.forecast_id=p_forecast
+  AND w.scope_revision=f.scope_revision AND w.grant_activated_at=f.grant_activated_at
+  AND a.value->>'source_grant_id'=f.source_grant_id::text AND a.value->>'target_claim_sha256'=f.target_claim_sha256
+  AND (v.target_event_id IS NULL OR (v.verifier_readback->>'standing'='CURRENT_VERIFIED'
+    AND v.verifier_readback->>'source_ref'=a.value->>'source_ref'
+    AND (q.forecast_id IS NULL OR q.outcome_receipt_sha256=v.verifier_readback->>'receipt_sha256')
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 u
+      WHERE u.owner_id=f.owner_id AND u.target_event_id=f.target_event_id
+      AND u.prior_verifier_receipt_sha256=v.verifier_readback->>'receipt_sha256')));
+$current_forecast$;
+REVOKE ALL ON FUNCTION reality_internal.read_current_ppf_forecast_evaluation_v1(uuid,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
