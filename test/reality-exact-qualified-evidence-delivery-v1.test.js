@@ -135,3 +135,18 @@ test('signed worker bridge obtains the job from the event-bound broker, never th
   claim:{...canonical,event_id:id(99)}})).status,'EXACT_SCHEDULED_EVIDENCE_WITHHELD');
  assert.equal(calls.length,0);
 });
+
+test('the existing Auto Trigger canonical verifier accepts only an exact RESUME for scheduled evidence',async()=>{
+ const {verifyCanonicalGovernedWakeDelivery}=await import('../src/reality-governed-auto-trigger-v1.0.js');
+ const releaseSha='f'.repeat(40);
+ const env={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:assignment.owner_id,
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:assignment.shift_id,
+  VERCEL_GIT_COMMIT_SHA:releaseSha,
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY'};
+ const event={...assignment,nonce:id(8),kind:'RESUME',release_sha:releaseSha};
+ assert.equal(verifyCanonicalGovernedWakeDelivery(event,env),true);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...event,kind:'START',event_id:event.shift_id},env),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...event,kind:'DIAGNOSTIC'},env),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...event,shift_id:id(99)},env),false);
+});

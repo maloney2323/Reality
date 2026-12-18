@@ -54,7 +54,7 @@ test('only an exact RESUME enters this lane, and its worker dispatch has no gene
  const w=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const block=w.split('if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_BUSINESS_EFFECT_PREFLIGHT){')[1]
   .split('// One evidence-selected capability')[0];
- assert.match(w,/p_kind:governedWakeScope\.kind==='RESUME'&&process\.env\.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==EXACT_BUSINESS_EFFECT_PREFLIGHT\s+\?'RESUME_WITH_LEDGER_RETURN':governedWakeScope\.kind/);
+ assert.match(w,/p_kind:governedWakeScope\.kind==='RESUME'&&!\[EXACT_BUSINESS_EFFECT_PREFLIGHT,EXACT_SCHEDULED_EVIDENCE\]\s*\.includes\(process\.env\.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY\)\s*\?'RESUME_WITH_LEDGER_RETURN':governedWakeScope\.kind/);
  assert.match(block,/await readExactSignedBusinessEffectPreflight/);
  assert.match(block,/throw Error\(handoff.status\)/);
  assert.match(block,/await attestCompletion\(db\).*await releaseCompletedWake\(db\)/);
