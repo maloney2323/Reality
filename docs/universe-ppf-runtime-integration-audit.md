@@ -181,3 +181,9 @@ The shared grant-scoped Learning Chain read can now carry the independently chec
 
 
 The signed worker now has a read-only consumer for an exact owner-approved effect. It requires an already claimed canonical wake, live worker lease and warrant, current source epoch, and a separately qualified release which explicitly pins both the event and exact approval packet/receipt. It does not run the older next-packet selector, reserve an effect, or settle the original. This consumer does not produce or dispatch a signed event from owner approval, and it does not qualify the scheduled-evidence handoff or a hosted run.
+
+### Forecast investigations and scoped causal evidence (draft)
+
+An independently scored outcome can deliver or recover a wake to an exact, already admitted investigation candidate. The existing Auto Trigger uses the candidate's original stable identity. It does not create a candidate from a score, admit a source, bypass the Verifier's materiality judgment, or reread an outcome after receipt recovery. The draft does not prove a hosted publisher or automatic issuance of new allowances.
+
+The existing Learning Chain can now carry a causal premise that was separately checked, with its exact source and verdict receipts, checked statement, disposition and knowledge time. This only applies to the signed hypothesis and source scope of the forecast being reviewed. Evidence that is late, independently corrected, withdrawn, revoked, or tied to a different scope cannot enter the current decision. A premise added after an inquiry cannot change that inquiry's historical basis. A score and individually tested premise do not establish the overall cause, a transferable lesson, or an execution grant. Both current and historical evidence remain subject to present authorization. Hosted qualification, applicability in new circumstances and measured transfer are open.

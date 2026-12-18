@@ -1187,14 +1187,18 @@ REVOKE ALL ON FUNCTION reality_internal.read_ppf_checked_causal_premises_v1(uuid
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_experience_v1(
  p_owner uuid,p_event uuid,p_receipt text,p_as_of timestamptz
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $forecast_experience$
-DECLARE match jsonb;
+DECLARE match jsonb; premises jsonb;
 BEGIN
  match:=reality_internal.read_ppf_recheck_forecast_context_v1(p_owner,p_event,p_receipt,p_as_of);
  IF match IS NULL THEN RETURN NULL; END IF;
+ premises:=reality_internal.read_ppf_checked_causal_premises_v1(p_owner,p_event,p_receipt,p_as_of);
+ -- Keep recorded evidence-basis hashes stable when no new causal premise
+ -- was available. A premise that was added and then revoked does change
+ -- the current basis, so a pending decision cannot reuse it.
  RETURN (match-ARRAY['decision_value_hypothesis','decision_before','causal_assumptions'])
-   ||jsonb_build_object('independently_checked_causal_premises',
-      reality_internal.read_ppf_checked_causal_premises_v1(p_owner,p_event,p_receipt,p_as_of),
-      'causal_conclusion_established',false,'current_applicability_verified',false,'learning_established',false);
+   ||jsonb_build_object('current_applicability_verified',false,'learning_established',false)
+   ||CASE WHEN premises='[]'::jsonb THEN '{}'::jsonb
+     ELSE jsonb_build_object('independently_checked_causal_premises',premises,'causal_conclusion_established',false) END;
 END $forecast_experience$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_forecast_experience_v1(uuid,uuid,text,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;

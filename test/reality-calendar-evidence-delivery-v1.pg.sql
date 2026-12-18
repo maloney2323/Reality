@@ -787,10 +787,10 @@ BEGIN
      clock_timestamp()) ? 'causal_assumptions'
     OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
      clock_timestamp())->'learning_established' IS DISTINCT FROM 'false'::jsonb
-    OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
-     clock_timestamp())->'causal_conclusion_established' IS DISTINCT FROM 'false'::jsonb
-    OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',
-     clock_timestamp())->'independently_checked_causal_premises' IS DISTINCT FROM '[]'::jsonb
+    OR reality_internal.read_ppf_forecast_experience_v1(own,prior_id,outcome->>'receipt_sha256',clock_timestamp())
+     IS DISTINCT FROM ((reality_internal.read_ppf_recheck_forecast_context_v1(own,prior_id,outcome->>'receipt_sha256',clock_timestamp())
+        -ARRAY['decision_value_hypothesis','decision_before','causal_assumptions'])
+       ||'{"current_applicability_verified":false,"learning_established":false}'::jsonb)
    THEN RAISE EXCEPTION 'forecast feedback exposed hindsight or promoted speculation into learning'; END IF;
    scored_verdict:=outcome->>'receipt_sha256';
    INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
