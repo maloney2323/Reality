@@ -21,7 +21,7 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  provider_alias_observed_at timestamptz,claimed_at timestamptz,runtime_scope jsonb,scheduled_alias text,
  expires_at timestamptz,provider_alias_observed_deployment_id text,approval_receipt_sha256 text);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
- shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,status text,
+ shift_id uuid PRIMARY KEY,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,status text,
  planned_start_at timestamptz,planned_end_at timestamptz);
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb,mode text);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,
