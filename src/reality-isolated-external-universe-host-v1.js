@@ -1,6 +1,6 @@
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {dispatchGovernedStandingCapabilityInquiry} from './reality-governed-auto-trigger-v1.0.js';
+import {dispatchGovernedStandingCapabilityInquiry,queueGovernedStandingScheduleCommit} from './reality-governed-auto-trigger-v1.0.js';
 import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
@@ -73,8 +73,16 @@ export async function configureIsolatedExternalUniverse({
    const binding=standingByOwner.get(owner);
    return binding&&binding.expires>now()?binding.db:undefined;
   };
+  const invokeIntent=async (phase,fields)=>{
+   const db=lookupStandingDb(fields.owner_id);
+   if(!db)return {status:'EXACT_STANDING_SCHEDULE_INTENT_HELD',original_job_created:false,
+    verified_current_gap:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+   return shiftRpc(db,'reality_exact_standing_schedule_intent_v1',{p_operation:phase,p_request:fields},{fetchImpl});
+  };
   const standingInquiry=standingByOwner.size?{
    admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
+   invokeIntent,
+   publishInquiry:schedule=>publishStandingInquiry(schedule),
    async invokeLedger(phase,fields){
     const db=lookupStandingDb(fields.owner_id);
     if(!db)return {...fields,status:'EXACT_STANDING_INQUIRY_HELD',original_job_created:false,
@@ -95,7 +103,10 @@ export async function configureIsolatedExternalUniverse({
     publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
    });
   };
-  return {publishStandingInquiry,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,
+  const queueStandingSchedule=proposal=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+   publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+  });
+  return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:env.OPENAI_API_KEY,fetchImpl}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),

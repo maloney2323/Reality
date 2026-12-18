@@ -4,7 +4,7 @@ Scope frozen at the user's approved standalone Universe mission. This is one del
 
 | Gate | Required evidence | Current evidence status |
 | --- | --- | --- |
-| 1. Structural integration | One connected path for within, between and outside Past, Present and Future. Authenticated business event, due expectation and saved Chat each use the existing reasoning path under their own authority. Publish, claim, execute and read back an exact standing inquiry; finish any missing adaptive, verification, correction and learning return handoffs. | Open. The draft routes the exact notice through the existing authenticated queue and transactional broker. Provider-free host tests passed; joint PostgreSQL qualification is queued. A hosted producer proof is still outstanding. Do not substitute scheduled qualified evidence, which settles a different record. |
+| 1. Structural integration | One connected path for within, between and outside Past, Present and Future. Authenticated business event, due expectation and saved Chat each use the existing reasoning path under their own authority. Publish, claim, execute and read back an exact standing inquiry; finish any missing adaptive, verification, correction and learning return handoffs. | Open. The draft routes the exact notice through the existing authenticated queue and transactional broker. Provider-free host tests and the initial joint PostgreSQL qualification passed. The schedule-first interruption has a separate exact queue fixture. Hosted initiation and recovery are not yet proven. Do not substitute scheduled qualified evidence, which settles a different record. |
 | 2. Intelligence | From unfamiliar business evidence without a supplied objective, discover an opportunity or material uncertainty; choose a useful authorized check; weigh competing explanations; separate forecast accuracy from causal support; revise on material contradiction, stay stable on irrelevant evidence, and preserve uncertainty on non-occurrence. | Partial. CI proves evidence grounding and scoped handoffs, not semantic causal or applicability quality. |
 | 3. Integration and reliability | Correct exact work identity, current authority and lease at each handoff; no duplicate claim, read, model call or receipt after a lost acknowledgment; original obligation survives interruption and revocation. Confirm all real PPF Ledger regressions resolved without deleting behavioral equivalence. | Open. Shared Continuity 5/5; broader Ledger has 46 actual failing assertions (not 46 confirmed runtime defects). |
 | 4. Authorized real-model hosted proof | One autonomous hosted cycle across both Signal Cleaners, Universe, Auto Trigger, Independent Verifier, Ledger and Learning Chain; one later unfamiliar decision with matched conditions and independently scored improvement, and a near-match where the same lesson is withheld. Include a controlled interruption; old work must resume on its original identity. | No hosted proof for this draft. Do not use a provider-free fixture or successful HTTP response to claim completion. |
@@ -40,3 +40,15 @@ activate a hosted producer, replay historical schedules, or restore a broad
 claim. The hosted schedule writer must actually use the publication hook and
 preserve a retryable delivery obligation on an ambiguous publication; its presence
 as an injected function alone is not that proof.
+
+**Pre-publication interruption:** For an opted-in isolated owner, the schedule
+writer stages only the exact proposal in the private Ledger, then offers its
+opaque identity to the existing authenticated queue. The queue callback, not the
+writer, makes it an eligible schedule. After that write, the callback remains
+unacknowledged until the exact child inquiry is accepted; redelivery reuses the
+saved schedule, original event and idempotency key without another role
+triage. A failure before acceptance of the first queue message leaves the
+proposal staged, not an eligible schedule or a completion. Native CI tests the
+write, child-publication interruption, redelivery, and exact final receipt with
+a disposable database. This is not evidence that the hosted scheduler is
+active or that its upstream source can redeliver in the isolate.

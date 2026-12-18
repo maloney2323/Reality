@@ -424,7 +424,7 @@ jobs:
       - name: Prove exact standing inquiry delivery and recovery without a broad claim
         run: |
           node --test test/reality-exact-standing-capability-inquiry-v1.test.js test/reality-isolated-external-universe-host-v1.test.js
-          node --test --test-name-pattern='recovers an indeterminate commit reply|unconfirmed queue response' test/reality-capability-role-schedule-v1.test.js
+          node --test --test-name-pattern='recovers an indeterminate commit reply|unconfirmed queue response|configured standing writer|unavailable parent queue' test/reality-capability-role-schedule-v1.test.js
       - name: Verify fresh signed Universe feedback without execution authority
         run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
       - name: Verify independent historical pin and separately claimed current source

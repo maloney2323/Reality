@@ -40,6 +40,9 @@ do $privileges$ begin
 end $privileges$;
 
 set local role service_role;
+\if :{?standing_host_fixture}
+ set local reality.exact_standing_parent_fixture = 'on';
+\endif
 do $seed$
 declare
  v_owner uuid:='7a100000-0011-4000-8000-000000000001';
@@ -53,6 +56,7 @@ begin
    owner_id,capability_key,evidence_fingerprint,source_title,source_url,priority,capability_kind)
   values(v_owner,v_record->>'key',fp,v_record->>'title',v_record->>'source_url',4-i,'RESEARCH_OPPORTUNITY')
   returning claim_id into claim;
+  if i in (1,2) and current_setting('reality.exact_standing_parent_fixture',true)='on' then continue;end if;
   r:=public.reality_record_owner_capability_role_schedule_v1(
    v_owner,claim,fp,'fixture_investigator','Investigator','fixture_verified_reader','Reviewer',
    'Fixture rationale with sufficient detail for the exact inquiry.',

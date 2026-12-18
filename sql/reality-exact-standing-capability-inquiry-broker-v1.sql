@@ -486,3 +486,108 @@ revoke all on function public.reality_prepare_exact_standing_capability_inquiry_
 grant execute on function public.reality_prepare_exact_standing_capability_inquiry_v1(uuid,uuid,text) to service_role;
 revoke all on function public.reality_exact_standing_capability_inquiry_v1(text,jsonb) from public,anon,authenticated;
 grant execute on function public.reality_exact_standing_capability_inquiry_v1(text,jsonb) to service_role;
+
+-- In the exact producer path, the already-authenticated queue callback owns
+-- the eligible schedule transition. Store the proposal privately first. It
+-- is not an eligible schedule and does not grant authority or reserve budget.
+alter table reality_internal.owner_capability_employee_schedule_v1
+ add column if not exists exact_schedule_intent_id uuid unique,
+ add column if not exists exact_schedule_intent_epoch timestamptz,
+ add column if not exists exact_schedule_intent_expires_at timestamptz,
+ add column if not exists exact_schedule_proposal jsonb;
+
+create or replace function public.reality_exact_standing_schedule_intent_v1(
+ p_operation text,p_request jsonb)
+returns jsonb language plpgsql security invoker set search_path to '' as $fn$
+declare
+ t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+ g reality_internal.owner_routine_delegations_v1%rowtype;
+ v_owner uuid; v_claim uuid; v_intent uuid; v_fp text; v_record jsonb; v_result jsonb;
+ v_uuid text:='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
+ v_status text;
+ v_held jsonb:=pg_catalog.jsonb_build_object('status','EXACT_STANDING_SCHEDULE_INTENT_HELD',
+  'verified_current_gap',false,'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+begin
+ if current_user<>'service_role' then raise exception 'EXACT_STANDING_INQUIRY_SERVICE_REQUIRED';end if;
+ if pg_catalog.jsonb_typeof(p_request) is distinct from 'object'
+  or pg_catalog.octet_length(p_request::text)>12000
+  or coalesce(p_operation,'') not in ('stage','commit')
+  or coalesce(p_request->>'owner_id','') !~ v_uuid
+  or coalesce(p_request->>'claim_id','') !~ v_uuid
+  or coalesce(p_request->>'evidence_fingerprint','') !~ '^[a-f0-9]{64}$'
+ then return v_held;end if;
+ v_owner:=(p_request->>'owner_id')::uuid;
+ v_claim:=(p_request->>'claim_id')::uuid;
+ v_fp:=p_request->>'evidence_fingerprint';
+ select * into g from reality_internal.owner_routine_delegations_v1
+  where owner_id=v_owner and enabled and scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+   and expires_at>clock_timestamp() for update;
+ if not found then return v_held;end if;
+ select * into t from reality_internal.owner_capability_employee_schedule_v1
+  where owner_id=v_owner and claim_id=v_claim and evidence_fingerprint=v_fp for update;
+ if not found or g.activated_at>t.claimed_at or g.expires_at<=clock_timestamp()
+ then return v_held;end if;
+ if t.exact_schedule_intent_id is not null and
+  (t.exact_schedule_intent_epoch is distinct from g.activated_at or
+   t.exact_schedule_intent_expires_at is distinct from g.expires_at)
+ then return v_held;end if;
+ if p_operation='stage' then
+  v_record:=p_request->'proposal';
+  if pg_catalog.jsonb_typeof(v_record) is distinct from 'object'
+   or v_record->>'p_owner_id' is distinct from v_owner::text
+   or v_record->>'p_claim_id' is distinct from v_claim::text
+   or v_record->>'p_evidence_fingerprint' is distinct from v_fp
+   or (select count(*) from pg_catalog.jsonb_object_keys(v_record))<>14
+   or not (v_record ?& array['p_owner_id','p_claim_id','p_evidence_fingerprint','p_function_id','p_employee',
+    'p_reviewer_function_id','p_reviewer','p_rationale','p_scope','p_test_requirement','p_limitations',
+    'p_estimate_low','p_estimate_high','p_model_response_id'])
+   or coalesce(v_record->>'p_model_response_id','') !~ '^resp_[A-Za-z0-9_-]{4,160}$'
+   or coalesce(v_record->>'p_estimate_low','') !~ '^[0-9]{1,4}$'
+   or coalesce(v_record->>'p_estimate_high','') !~ '^[0-9]{1,4}$'
+  then return v_held;end if;
+  if t.exact_schedule_intent_id is null then
+   if t.phase<>'CLAIMED_FOR_ROLE_TRIAGE' or t.exact_event_id is not null then return v_held;end if;
+   update reality_internal.owner_capability_employee_schedule_v1
+   set exact_schedule_intent_id=gen_random_uuid(),exact_schedule_intent_epoch=g.activated_at,
+    exact_schedule_intent_expires_at=g.expires_at,exact_schedule_proposal=v_record
+   where owner_id=v_owner and claim_id=v_claim returning * into t;
+  elsif t.exact_schedule_proposal is distinct from v_record then return v_held;
+  end if;
+  v_status:='EXACT_STANDING_SCHEDULE_INTENT_STAGED';
+ else
+  if coalesce(p_request->>'intent_id','') !~ v_uuid then return v_held;end if;
+  v_intent:=(p_request->>'intent_id')::uuid;
+  if t.exact_schedule_intent_id is distinct from v_intent then return v_held;end if;
+  if t.phase='CLAIMED_FOR_ROLE_TRIAGE' then
+   v_record:=t.exact_schedule_proposal;
+   begin
+   v_result:=public.reality_record_owner_capability_role_schedule_v1(v_owner,v_claim,v_fp,
+    v_record->>'p_function_id',v_record->>'p_employee',v_record->>'p_reviewer_function_id',
+    v_record->>'p_reviewer',v_record->>'p_rationale',v_record->>'p_scope',
+    v_record->>'p_test_requirement',v_record->>'p_limitations',
+    (v_record->>'p_estimate_low')::int,(v_record->>'p_estimate_high')::int,v_record->>'p_model_response_id');
+   exception when raise_exception then
+    if sqlerrm in ('CAPABILITY_STANDING_OWNER_GRANT_REVOKED','CAPABILITY_ROLE_SOURCE_CHANGED_OR_QUALIFIED_ELSEWHERE',
+      'CAPABILITY_ROLE_EVIDENCE_DRIFT_NO_REPLAY','CAPABILITY_ROLE_PROPOSAL_INVALID')
+    then return v_held; else raise; end if;
+   end;
+   if v_result->>'status' is distinct from 'EMPLOYEE_CAPABILITY_INVESTIGATION_SCHEDULED'
+   then raise exception 'EXACT_STANDING_SCHEDULE_COMMIT_UNCONFIRMED';end if;
+   select * into t from reality_internal.owner_capability_employee_schedule_v1
+    where owner_id=v_owner and claim_id=v_claim;
+  end if;
+  if t.exact_event_id is null then return v_held;end if;
+  if t.phase='INQUIRY_SCHEDULED_REQUIRES_INDEPENDENT_GAP_PROOF' then
+   v_status:='EXACT_STANDING_SCHEDULE_COMMITTED';
+  elsif t.phase in ('INQUIRY_CLAIMED','INQUIRY_RECORDED_NEEDS_INDEPENDENT_GAP_PROOF') then
+   v_status:='EXACT_STANDING_SCHEDULE_ALREADY_DELIVERED';
+  else return v_held;
+  end if;
+ end if;
+ return v_held||pg_catalog.jsonb_build_object('status',v_status,'owner_id',v_owner,
+  'claim_id',v_claim,'evidence_fingerprint',v_fp,'intent_id',t.exact_schedule_intent_id,
+  'event_id',t.exact_event_id);
+end $fn$;
+revoke all on function public.reality_exact_standing_schedule_intent_v1(text,jsonb) from public,anon,authenticated;
+grant execute on function public.reality_exact_standing_schedule_intent_v1(text,jsonb) to service_role;

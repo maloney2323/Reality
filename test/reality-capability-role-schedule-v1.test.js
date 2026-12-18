@@ -274,3 +274,29 @@ test('an unconfirmed queue response preserves the already committed schedule and
  assert.equal(st.modelCalls,1);
  assert.equal(st.calls.some(c=>c.name==='reality_block_owner_capability_role_schedule_v1'),false);
 });
+
+test('the configured standing writer queues durable work before it can save an eligible schedule',async()=>{
+ const st=stub();
+ const intent_id='33333333-4444-4555-8666-777777777777';
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async queueStandingSchedule(proposal){
+  assert.equal(proposal.p_owner_id,owner);
+  assert.equal(proposal.p_claim_id,claimId);
+  assert.equal(proposal.p_evidence_fingerprint,hash);
+  return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id,execution_authorized:false};
+ }});
+ assert.equal(x.status,'STANDING_SCHEDULE_COMMIT_ACCEPTED');
+ assert.equal(x.schedule_intent_id,intent_id);
+ assert.equal(x.execution_authorized,false);
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>c.name==='reality_record_owner_capability_role_schedule_v1'),false);
+});
+
+test('an unavailable parent queue cannot fall back to the direct eligible schedule write',async()=>{
+ const st=stub();
+ const x=await schedule({db,env,call:st.call,invokeModel:st.invokeModel,async queueStandingSchedule(){
+  throw Error('parent send interrupted');
+ }});
+ assert.equal(x.status,'STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ assert.equal(st.modelCalls,1);
+ assert.equal(st.calls.some(c=>/reality_(record|block)_owner_capability_role_schedule/.test(c.name)),false);
+});

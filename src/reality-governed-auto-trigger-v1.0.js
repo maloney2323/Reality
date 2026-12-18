@@ -1241,7 +1241,8 @@ export async function dispatchGovernedStandingCapabilityInquiry({schedule,readEx
  const current=await readExactSchedule(locator);
  const identity=standingIdentity(current);
  if(!identity||current.status!=='EXACT_STANDING_INQUIRY_DELIVERY_READY'||
-   !standingNoAuthority(current)||!Object.entries(locator).every(([k,v])=>identity[k]===v))
+   !standingNoAuthority(current)||!Object.entries(locator).every(([k,v])=>identity[k]===v)||
+   (schedule.expected_event_id!=null&&identity.event_id!==schedule.expected_event_id))
    return {status:'STANDING_INQUIRY_NOT_ADMITTED',execution_authorized:false};
  const sent=await publish({...identity,kind:STANDING_INQUIRY_WAKE_KIND},{
   idempotencyKey:'standing-inquiry:'+identity.event_id,retentionSeconds:86400
@@ -1283,4 +1284,59 @@ export async function routeGovernedStandingCapabilityInquiry({delivery,invokeLed
  // An uncertain reply is not durable completion or a definitive denial.
  // The authenticated queue may redeliver; the Ledger fences replay.
  throw Error('STANDING_INQUIRY_RESULT_UNCONFIRMED');
+}
+
+export const STANDING_SCHEDULE_COMMIT_KIND='COMMIT_EXACT_STANDING_CAPABILITY_SCHEDULE';
+const standingCommitKeys=['owner_id','claim_id','evidence_fingerprint','intent_id'];
+function standingCommitIdentity(value){
+ if(!value||!['owner_id','claim_id','intent_id'].every(k=>standingUUID.test(value[k]??''))||
+   !standingEvidence.test(value.evidence_fingerprint??''))return null;
+ return Object.freeze(Object.fromEntries(standingCommitKeys.map(k=>[k,value[k]])));
+}
+
+export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish}={}){
+ if(!proposal||typeof invokeIntent!=='function'||typeof publish!=='function')
+  throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
+ const locator=Object.freeze({owner_id:proposal.p_owner_id,claim_id:proposal.p_claim_id,
+  evidence_fingerprint:proposal.p_evidence_fingerprint});
+ const staged=await invokeIntent('stage',{...locator,proposal});
+ const identity=standingCommitIdentity(staged);
+ if(!identity||staged.status!=='EXACT_STANDING_SCHEDULE_INTENT_STAGED'||!standingNoAuthority(staged)||
+   !Object.entries(locator).every(([k,v])=>identity[k]===v))
+   return {status:'STANDING_SCHEDULE_INTENT_NOT_ADMITTED',execution_authorized:false};
+ const queued=await publish({...identity,kind:STANDING_SCHEDULE_COMMIT_KIND},{
+  // Distinct from the downstream inquiry notice. Both identities are exact,
+  // stable across retries, and scoped to the same committed original.
+  idempotencyKey:'standing-schedule:'+identity.intent_id,retentionSeconds:86400
+ });
+ if(typeof queued?.messageId!=='string'||!queued.messageId)
+  throw Error('STANDING_SCHEDULE_INTENT_PUBLICATION_UNCONFIRMED');
+ return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id:identity.intent_id,execution_authorized:false};
+}
+
+export async function routeGovernedStandingScheduleCommit({delivery,invokeIntent,publishInquiry}={}){
+ const scope=standingCommitIdentity(delivery);
+ if(!scope||delivery.kind!==STANDING_SCHEDULE_COMMIT_KIND||
+   Object.keys(delivery).length!==standingCommitKeys.length+1||
+   typeof invokeIntent!=='function'||typeof publishInquiry!=='function')
+   return {status:'STANDING_SCHEDULE_COMMIT_REJECTED',execution_authorized:false};
+ const result=await invokeIntent('commit',scope);
+ if(!standingNoAuthority(result))throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_INTENT_HELD')
+  return {status:result.status,execution_authorized:false};
+ if(!Object.entries(scope).every(([k,v])=>result[k]===v)||!standingUUID.test(result.event_id??''))
+  throw Error('STANDING_SCHEDULE_ORIGINAL_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_ALREADY_DELIVERED')
+  return {status:result.status,execution_authorized:false};
+ if(result.status!=='EXACT_STANDING_SCHEDULE_COMMITTED')
+  throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ // ACK the authenticated parent message only after the child queue accepts
+ // the exact pinned event. A crash here causes the parent to be redelivered;
+ // commit is read back for that exact intent, never a second schedule.
+ const sent=await publishInquiry({owner_id:scope.owner_id,claim_id:scope.claim_id,
+  evidence_fingerprint:scope.evidence_fingerprint,expected_event_id:result.event_id});
+ if(sent?.status!=='STANDING_INQUIRY_DELIVERY_ACCEPTED'||sent.event_id!==result.event_id||
+   sent.execution_authorized!==false)
+   throw Error('STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ return {status:sent.status,execution_authorized:false};
 }

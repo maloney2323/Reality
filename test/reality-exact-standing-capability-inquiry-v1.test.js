@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {advanceExactStandingCapabilityInquiry as advance} from '../src/reality-standing-scheduled-capability-inquiry-v1.js';
 
-import {dispatchGovernedStandingCapabilityInquiry,STANDING_INQUIRY_WAKE_KIND} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {dispatchGovernedStandingCapabilityInquiry,STANDING_INQUIRY_WAKE_KIND,queueGovernedStandingScheduleCommit,STANDING_SCHEDULE_COMMIT_KIND} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {bindExternalUniverseEvidenceQueue,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe-inquiry-queue-v1.js';
 
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -204,4 +204,50 @@ test('temporary exact Ledger uncertainty keeps authenticated delivery retryable'
   }});
  await assert.rejects(callback({...notice,kind:STANDING_INQUIRY_WAKE_KIND},{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC}),
   /EXACT_STANDING_INQUIRY_BUSY/);
+});
+
+test('the unacknowledged parent recovers a saved schedule when child publication fails before acceptance',async()=>{
+ const {owner_id,claim_id,evidence_fingerprint,event_id}=scope;
+ const intent={owner_id,claim_id,evidence_fingerprint,intent_id:id(50)};
+ const flags={execution_authorized:false,installation_authorized:false,production_changed:false,
+  verified_current_gap:false,original_job_created:false};
+ let parent,callback,scheduleWrites=0,childPublications=0;
+ const calls=[];
+ const queue={handleNodeCallback(fn){callback=fn;return fn;},async send(_topic,msg,options){
+  parent=msg;
+  assert.equal(options.idempotencyKey,'standing-schedule:'+intent.intent_id);
+  return {messageId:'fixture-parent'};
+ }};
+ const inv=async (phase,payload)=>{
+  calls.push(phase);
+  if(phase==='stage'){
+   assert.equal(payload.proposal.p_owner_id,owner_id);
+   return {...flags,...intent,status:'EXACT_STANDING_SCHEDULE_INTENT_STAGED'};
+  }
+  assert.deepEqual(payload,intent);
+  if(scheduleWrites===0)scheduleWrites++;
+  return {...flags,...intent,event_id,status:'EXACT_STANDING_SCHEDULE_COMMITTED'};
+ };
+ bindExternalUniverseEvidenceQueue({queue,invokeLedger:async()=>assert.fail('unrelated Ledger lane'),standingInquiry:{
+  invokeIntent:inv,publishInquiry:async packet=>{
+   assert.deepEqual(packet,{owner_id,claim_id,evidence_fingerprint,expected_event_id:event_id});
+   if(++childPublications===1)throw Error('publication stopped before acceptance');
+   return {status:'STANDING_INQUIRY_DELIVERY_ACCEPTED',event_id,execution_authorized:false};
+  }
+ }});
+ const result=await queueGovernedStandingScheduleCommit({
+  proposal:{p_owner_id:owner_id,p_claim_id:claim_id,p_evidence_fingerprint:evidence_fingerprint},
+  invokeIntent:inv,publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+ });
+ assert.equal(result.status,'STANDING_SCHEDULE_COMMIT_ACCEPTED');
+ assert.deepEqual(parent,{...intent,kind:STANDING_SCHEDULE_COMMIT_KIND});
+ assert.deepEqual(calls,['stage']);
+ assert.equal(scheduleWrites,0);
+ const metadata={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
+ await assert.rejects(callback(parent,metadata),/stopped before acceptance/);
+ assert.equal(scheduleWrites,1);
+ assert.equal((await callback(parent,metadata)).status,'STANDING_INQUIRY_DELIVERY_ACCEPTED');
+ assert.deepEqual(calls,['stage','commit','commit']);
+ assert.equal(scheduleWrites,1);
+ assert.equal(childPublications,2);
 });
