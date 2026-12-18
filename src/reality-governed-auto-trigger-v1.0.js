@@ -1095,7 +1095,7 @@ function verifierWakeIdentity(notice,recheck){
  const kind=recheck?VERIFIER_RECHECK_WAKE_KIND:'EXTERNAL_BUSINESS_OBSERVATION';
  if(notice?.kind!==kind || !verifierWakeUuid.test(notice.owner_id??'') ||
     !verifierWakeUuid.test(notice.event_id??'') || !verifierWakeSha.test(notice.evidence_receipt_sha256??'') ||
-    typeof notice.source_ref!=='string' || !/^provider:reality-release:[a-zA-Z0-9._:/-]{1,160}$/.test(notice.source_ref) ||
+    typeof notice.source_ref!=='string' || !/^provider:(?!google-calendar:)[a-z][a-z0-9-]{1,63}:[a-zA-Z0-9._:/-]{1,160}$/.test(notice.source_ref) ||
     (recheck&&(!verifierWakeSha.test(notice.verdict_receipt_sha256??'') || Object.keys(notice).length!==6)))
   return null;
  return {kind,owner_id:notice.owner_id,event_id:notice.event_id,source_ref:notice.source_ref,
@@ -1121,6 +1121,20 @@ export async function dispatchGovernedVerifierRechecks({delivery,invokeLedger,pu
   if(typeof sent?.messageId!=='string'||!sent.messageId)
    throw Error('VERIFIER_RECHECK_DELIVERY_NOT_ACKNOWLEDGED');
  }
+}
+
+// Only a durable readback may nominate a successor. Use the existing queue
+// and candidate identity; neither queue contents nor the model open scope.
+export async function dispatchGovernedVerifierFollowup({ready,owner,trigger,verdict,publish}={}){
+ if(ready==null)return;
+ const next=verifierWakeIdentity(ready.notice,true);
+ if(ready.status!=='VERIFIER_FOLLOWUP_READY'||ready.execution_authorized!==false||!next||
+    next.owner_id!==owner||next.event_id===trigger||next.verdict_receipt_sha256!==verdict||
+    typeof publish!=='function')throw Error('VERIFIER_FOLLOWUP_SCOPE_UNCONFIRMED');
+ const sent=await publish(next,{
+  idempotencyKey:'verifier-recheck:'+next.event_id+':'+next.verdict_receipt_sha256,retentionSeconds:86400
+ });
+ if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('VERIFIER_FOLLOWUP_DELIVERY_NOT_ACKNOWLEDGED');
 }
 
 export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,publishCheck,now=Date.now}={}){

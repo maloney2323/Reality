@@ -486,7 +486,7 @@ test('a verified correction wakes a new advisory, never replays the old decision
 });
 
 test('existing governed evidence callback publishes one stable verifier wake and never reruns the judge on replay',async()=>{
- const origin={...delivery,source_ref:'provider:reality-release:acceptance'};
+ const origin={...delivery,source_ref:'provider:inventory-receiving:dock-4'};
  const prior=sha('d'),scope=sha('e'),check=sha('f'),lease=uuid(4);
  const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
  let saved=null,leased=false,judgments=0,lostAcknowledgment=true,notice;
@@ -599,4 +599,53 @@ test('exact business binding uses the existing delivery boundary and rejects sub
  assert.equal(await bindIsolatedExactOperationLedger({...args,config:{...config,publish_verifier_rechecks:false}})('recheck_ready',request),null);
  assert.equal((await run('recheck_ready',request)).status,'VERIFIER_RECHECK_DELIVERIES_READY');
  assert.equal(calls,1);
+});
+
+test('the hosted adapter replays a saved result into the existing business Verifier queue without another source read',async()=>{
+ const project='txqgqqievsttobujcsli',dbUrl='https://'+project+'.supabase.co';
+ const prior={kind:'VERIFIER_ADAPTIVE_EXACT_CHECK',owner_id:uuid(2),target_observation_id:uuid(6),
+  target_receipt_sha256:sha('c'),trigger_event_id:uuid(7),verdict_receipt_sha256:sha('d')};
+ const next={kind:'VERIFIER_RECHECK_CANDIDATE',owner_id:prior.owner_id,event_id:uuid(8),
+  source_ref:'provider:inventory-receiving:dock-4',evidence_receipt_sha256:sha('e'),
+  verdict_receipt_sha256:prior.verdict_receipt_sha256};
+ const a={owner:prior.owner_id,target:prior.target_observation_id,receipt:prior.target_receipt_sha256,
+  source_system:'receipt-register',source_ref:'provider:receipt-register:exact-original',allowance:uuid(11),
+  proof_url:'https://receiving.example.test/records/first',attestation:'8'.repeat(64),access_token:'one',
+  expires_at:'2026-03-04T00:00:00Z',adaptive_rechecks:true,publish_adaptive_followup:true,
+  trigger_event_id:prior.trigger_event_id,verdict_receipt_sha256:prior.verdict_receipt_sha256};
+ const b={...a,trigger_event_id:next.event_id,source_ref:'provider:receipt-register:exact-next',
+  allowance:uuid(12),attestation:'9'.repeat(64),publish_adaptive_followup:false};
+ const keys=[];const seen=[];
+ const {callback:verify}=await configureIsolatedIndependentOutcomeVerifier({
+  now:()=>Date.parse(at),makeQueue:()=>({handleNodeCallback:fn=>fn,async send(topic,value,options){
+   assert.equal(topic,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC);
+   assert.deepEqual(value,next);keys.push(options.idempotencyKey);
+   return keys.length===1?{}:{messageId:'ack'};
+  }}),
+  env:{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+   VERCEL_DEPLOYMENT_ID:'test-deployment',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+   REALITY_PERSONAL_CHAT_SUPABASE_URL:dbUrl,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_test',
+   REALITY_CHAT_RECEIPT_HMAC_KEY:'test-receipt-composition-only',
+   REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify([a,b])},
+  readDatabase:()=>({strictSecrets:true,project,url:dbUrl,secretKey:'db-fixture'}),
+  async fetchImpl(url,opts){
+   assert.equal(url,dbUrl+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1');
+   const r=JSON.parse(opts.body);seen.push([r.p_capability,r.p_phase]);
+   if(r.p_phase==='adaptive_followup'){
+    assert.equal(r.p_payload.trigger_event_id,a.trigger_event_id);
+    return Response.json({status:'VERIFIER_FOLLOWUP_READY',execution_authorized:false,notice:next});
+   }
+   assert.equal(r.p_phase,'adaptive_admit');
+   return Response.json({status:'ADAPTIVE_CHECK_RECOVERED',
+    result:{status:'ADAPTIVE_CHECK_UNRESOLVED',execution_authorized:false}});
+  }
+ });
+ const meta={topicName:EXTERNAL_OUTCOME_TOPIC};
+ assert.equal((await verify({...prior,trigger_event_id:uuid(9)},meta)).status,'EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+ await assert.rejects(verify(prior,meta),/VERIFIER_FOLLOWUP_DELIVERY_NOT_ACKNOWLEDGED/);
+ assert.equal((await verify(prior,meta)).recovered,true);
+ assert.equal((await verify({...prior,trigger_event_id:b.trigger_event_id},meta)).status,'ADAPTIVE_CHECK_UNRESOLVED');
+ assert.deepEqual(seen,[[a.attestation,'adaptive_admit'],[a.attestation,'adaptive_followup'],
+  [a.attestation,'adaptive_admit'],[a.attestation,'adaptive_followup'],[b.attestation,'adaptive_admit']]);
+ assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
 });

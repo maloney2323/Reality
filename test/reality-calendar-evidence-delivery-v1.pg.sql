@@ -865,6 +865,84 @@ BEGIN
      OR public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',
         check_identity-'check_lease_id')->'result' IS DISTINCT FROM same->'result'
     THEN RAISE EXCEPTION 'agreement either rewrote the verdict or was not recovered'; END IF;
+    DECLARE
+     next_event uuid:=gen_random_uuid(); next_allowance uuid:=gen_random_uuid(); next_grant uuid:=gen_random_uuid();
+     next_receipt text:='sha256:'||repeat('8',64);
+     next_token text:=repeat('1',64); next_host text:=repeat('2',64);
+     nw jsonb; n_packet jsonb; n_lease text; n_ready jsonb; n_result jsonb; follow_ref text;
+     next_ref text:='provider:'||verifier_source||':followup-fixture';
+    BEGIN
+     INSERT INTO reality_internal.external_business_observation_outbox_v1(
+      event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+     VALUES(next_event,revision,observed_source,own,scoped_ref,next_receipt,next_receipt,clock_timestamp(),
+      'A second observation warrants reconsideration only after the first check.');
+     INSERT INTO reality_internal.external_observation_source_scope_v1(
+      event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at,
+      release_delivery_capability_sha256,business_delivery_capability_sha256)
+     VALUES(next_event,own,observed_source,scoped_ref,next_receipt,source_scope,revision,grant_time,base_time+interval '1 day',
+      CASE WHEN observed_source='reality-release' THEN 'sha256:'||encode(sha256(convert_to(next_token,'UTF8')),'hex') END,
+      CASE WHEN observed_source='inventory-receiving' THEN 'sha256:'||encode(sha256(convert_to(next_token,'UTF8')),'hex') END);
+     INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+      source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,
+      source_ref,expires_at,revalidation_of_receipt_sha256)
+     VALUES(next_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256',verifier_source,
+      next_ref,base_time+interval '1 day',basis);
+     INSERT INTO reality_internal.external_verifier_recheck_judgment_v1(
+      allowance_id,trigger_event_id,verdict_receipt_sha256,check_source_grant_id,expires_at,check_cost_units,
+      read_budget_units,check_duration_ms,useful_until,previous_check_allowance_id)
+     SELECT next_allowance,next_event,basis,next_grant,expires_at,1,read_budget_units,1,useful_until,allowance_id
+      FROM reality_internal.external_verifier_recheck_judgment_v1 WHERE allowance_id=model_allowance;
+     IF public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_followup',
+         check_identity-'check_lease_id') IS NOT NULL
+     THEN RAISE EXCEPTION 'followup reset the investigation budget'; END IF;
+     UPDATE reality_internal.external_verifier_recheck_judgment_v1 n1 SET read_budget_units=
+       (SELECT p1.read_budget_units-p1.check_cost_units FROM reality_internal.external_verifier_recheck_judgment_v1 p1
+        WHERE p1.allowance_id=model_allowance) WHERE n1.allowance_id=next_allowance;
+     nw:=jsonb_build_object('kind','VERIFIER_RECHECK_CANDIDATE','owner_id',own,'event_id',next_event,'source_ref',scoped_ref,
+      'evidence_receipt_sha256',next_receipt,'verdict_receipt_sha256',basis);
+     n_ready:=public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_followup',
+         check_identity-'check_lease_id');
+     IF n_ready->'notice' IS DISTINCT FROM nw OR n_ready->>'status' IS DISTINCT FROM 'VERIFIER_FOLLOWUP_READY'
+      OR n_ready IS DISTINCT FROM public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,
+        'adaptive_followup',check_identity-'check_lease_id') THEN RAISE EXCEPTION 'followup wake was missing or unstable'; END IF;
+     IF public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_ready',
+       nw-'verdict_receipt_sha256'||'{"kind":"EXTERNAL_BUSINESS_OBSERVATION"}'::jsonb)->'verdict_receipts' IS DISTINCT FROM '[]'::jsonb
+     THEN RAISE EXCEPTION 'linked followup was also dispatched as ordinary evidence'; END IF;
+     UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp() WHERE source_grant_id=check_grant;
+     IF public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_claim',nw) IS NOT NULL
+     THEN RAISE EXCEPTION 'revoked prior evidence revived followup'; END IF;
+     UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=NULL WHERE source_grant_id=check_grant;
+     n_lease:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_claim',nw)->>'lease_id';
+     n_packet:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_read',nw||jsonb_build_object('lease_id',n_lease));
+     follow_ref:=n_packet#>>'{signals,1,ref}';
+     IF follow_ref IS NULL OR n_packet#>>'{signals,1,source_receipt_sha256}' IS DISTINCT FROM check_proof->>'source_receipt_sha256'
+     THEN RAISE EXCEPTION 'durable prior evidence did not reach the same judgment path'; END IF;
+     nw:=nw||jsonb_build_object('lease_id',n_lease);
+     BEGIN
+      n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
+       'result',(rec-ARRAY['check_ref','signal_refs','dependency_refs','resolving_evidence'])||'{"status":"WAIT"}'::jsonb));
+      IF n_result#>>'{receipt,status}' IS DISTINCT FROM 'WAIT' OR
+       public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_check_ready',nw-'lease_id') IS NOT NULL
+      THEN RAISE EXCEPTION 'stopping judgment issued a read'; END IF;
+      RAISE EXCEPTION 'rollback wait decision';
+     EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM IS DISTINCT FROM 'rollback wait decision' THEN RAISE; END IF;
+     END;
+     n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
+      'result',rec||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(next_receipt))));
+     IF n_result IS NOT NULL THEN RAISE EXCEPTION 'a followup recommendation ignored the preceding result'; END IF;
+     n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
+      'result',rec||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(follow_ref))));
+     nw:=jsonb_build_object('trigger_event_id',next_event,'verdict_receipt_sha256',basis);
+     INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
+     VALUES('sha256:'||encode(sha256(convert_to(next_host,'UTF8')),'hex'),next_grant,base_time+interval '10 minutes');
+     IF n_result#>>'{receipt,status}' IS DISTINCT FROM 'RECHECK_RECOMMENDED' OR
+      public.reality_isolate_external_outcome_verifier_v1(a_token,own,prior_id,stored_receipt,'adaptive_admit',nw) IS NOT NULL OR
+      public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',nw)->>'status'
+       IS DISTINCT FROM 'ADAPTIVE_CHECK_LEASED' OR
+      public.reality_isolate_external_outcome_verifier_v1(next_host,own,prior_id,stored_receipt,'adaptive_admit',nw) IS NOT NULL
+     THEN RAISE EXCEPTION 'second check did not enforce separate single-use authority'; END IF;
+    END;
     RAISE EXCEPTION 'rollback agreement fixture';
    EXCEPTION WHEN raise_exception THEN
     IF SQLERRM IS DISTINCT FROM 'rollback agreement fixture' THEN RAISE; END IF;

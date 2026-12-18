@@ -1,3 +1,4 @@
+import {dispatchGovernedVerifierFollowup} from './reality-governed-auto-trigger-v1.0.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
@@ -51,29 +52,34 @@ export async function configureIsolatedIndependentOutcomeVerifier({
  const bindings=Array.isArray(configured)?configured:[configured];
  if(bindings.length===0||bindings.length>16)throw unavailable();
  const auth=privateChatConfig(env);
- const byTarget=new Map();
+ const byTarget=new Map(),byRound=new Map();
  for(const cfg of bindings){
   const binding=bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable});
-  if(byTarget.has(binding.key))throw unavailable();
-  byTarget.set(binding.key,binding);
+  const map=binding.round?byRound:byTarget;
+  const key=binding.round?binding.key+':'+binding.round:binding.key;
+  if(map.has(key))throw unavailable();
+  map.set(key,binding);
  }
  const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
  return {callback:queue.handleNodeCallback((notice,metadata)=>{
   if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||!uuid.test(notice?.owner_id??'')||
      !uuid.test(notice?.target_observation_id??'')||!sha.test(notice?.target_receipt_sha256??''))
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
-  if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
-   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  const target=targetKey(notice.owner_id,notice.target_observation_id);
   const adaptive=notice.kind==='VERIFIER_ADAPTIVE_EXACT_CHECK';
   if(adaptive && (Object.keys(notice).length!==6 || !uuid.test(notice.trigger_event_id??'') ||
-     !sha.test(notice.verdict_receipt_sha256??'') || !binding.runAdaptive))
+     !sha.test(notice.verdict_receipt_sha256??'')))
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  const binding=(adaptive?byRound.get(target+':'+notice.trigger_event_id+':'+notice.verdict_receipt_sha256):null)??byTarget.get(target);
+  if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now()||(adaptive&&!binding.runAdaptive))
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
   const result=adaptive?binding.runAdaptive(notice):binding.run(notice);
-  return binding.publish?result.then(async outcome=>{
-   if(outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')await binding.publish(queue,outcome.receipt_sha256);
+  return result.then(async outcome=>{
+   if(binding.publish&&outcome.status==='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')await binding.publish(queue,outcome.receipt_sha256);
+   if(adaptive&&binding.publishFollowup&&['ADAPTIVE_CHECK_UNRESOLVED','ADAPTIVE_CHECK_VERDICT_UNCHANGED'].includes(outcome.status))
+    await binding.publishFollowup(queue,notice);
    return outcome;
-  }):result;
+  });
  },{retry:()=>({afterSeconds:35})})};
 }
 
@@ -85,6 +91,10 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
  if(!github){try{url=new URL(cfg?.proof_url);}catch{throw unavailable();}}
  const {owner,target,receipt,allowance,source_system,source_ref,attestation,access_token}=cfg;
  const until=Date.parse(cfg.expires_at);
+ const roundConfigured=cfg.trigger_event_id!=null||cfg.verdict_receipt_sha256!=null;
+ if(roundConfigured&&(cfg.adaptive_rechecks!==true||!uuid.test(cfg.trigger_event_id??'')||
+    !sha.test(cfg.verdict_receipt_sha256??'')))throw unavailable();
+ const round=roundConfigured?cfg.trigger_event_id+':'+cfg.verdict_receipt_sha256:null;
  if(!uuid.test(owner)||!uuid.test(target)||!sha.test(receipt)||!uuid.test(allowance)||
     !(/^[a-f0-9]{64}$/).test(attestation)||!provider.test(source_system)||source_system==='google-calendar'||
     typeof source_ref!=='string'||source_ref.length>1024||/[\x00-\x1f\x7f]/.test(source_ref)||
@@ -185,5 +195,11 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   }
   throw Error('CORRECTION_WAKE_BATCH_REMAINING');
  }:null;
- return {key:targetKey(owner,target),receipt,until,run,runAdaptive,publish};
+ const publishFollowup=cfg.publish_adaptive_followup===true?async(queue,notice)=>{
+  const trigger=notice.trigger_event_id,verdict=notice.verdict_receipt_sha256;
+  const ready=await call('adaptive_followup',{trigger_event_id:trigger,verdict_receipt_sha256:verdict});
+  await dispatchGovernedVerifierFollowup({ready,owner,trigger,verdict,
+   publish:(next,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,next,options)});
+ }:null;
+ return {key:targetKey(owner,target),round,receipt,until,run,runAdaptive,publish,publishFollowup};
 }

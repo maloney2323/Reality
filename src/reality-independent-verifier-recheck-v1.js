@@ -18,6 +18,7 @@ export const VERIFIER_RECHECK_GUIDANCE = [
   'Is any new evidence materially inconsistent with the claim or its applicability now?',
   'Distinguish changed reality, unreliable evidence, elapsed validity, and absence of data.',
   'A missed forecast or common dependency can warrant a check but is not causal proof.',
+  'On reconsideration, cite the result of the preceding check before recommending another check. An unresolved attempt is not disproof.',
   'Compare the consequences of being wrong with the cost, delay, and likely usefulness of each available check.',
   'Recommend at most one offered check that could change the assessment in time; otherwise wait.',
   'For a check, cite why now, the new evidence, the affected decision references (if any), and what evidence would resolve uncertainty.',
@@ -33,7 +34,8 @@ function packetFrom(s, now){
   const signals=s.signals.filter(x=>x?.scope_ref===s.scope_ref &&
     digest(x.ref) && x.ref!==s.verdict.ref && units(x.known_at) &&
     x.known_at>s.verdict.known_at && x.known_at<=now && label(x.description))
-    .map(({ref,known_at,description})=>({ref,known_at,description}));
+    .map(({ref,known_at,description,source_receipt_sha256})=>({ref,known_at,description,
+      ...(digest(source_receipt_sha256)?{source_receipt_sha256}:{})}));
   const dependencies=s.dependencies.filter(x=>x?.scope_ref===s.scope_ref &&
     x.verdict_ref===s.verdict.ref && digest(x.ref) && label(x.description))
     .map(({ref,description})=>({ref,description}));
