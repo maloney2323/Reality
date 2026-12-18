@@ -29,6 +29,8 @@ import {inspectFinalLoopSignedWorkerOperatingLane}
 import {routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {deliverSignedWeeklyInvestigation} from '../../src/reality-signed-weekly-investigation-v1.js';
 import {deliverSignedEmployeeInquiry} from '../../src/reality-exact-employee-inquiry-delivery-v1.js';
+import {EXACT_BUSINESS_EFFECT_PREFLIGHT,readExactSignedBusinessEffectPreflight}
+ from '../../src/reality-exact-signed-business-effect-preflight-v1.js';
 export const maxDuration=60;
 function validSecret(req,env){
  const secret=String(env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN||'');
@@ -274,6 +276,28 @@ export default async function handler(req,res){
    if(!await releaseCompletedWake(db))throw Error('WEEKLY_INVESTIGATION_WAKE_RELEASE_UNVERIFIED');
    return res.status(recorded?200:202).json({...evidence,execution_authorized:false,
     original_job_completed:false,installation_authorized:false,production_changed:false});
+  }
+  // This lane can only report a read-only HOLD for its exact approved packet.
+  // It never falls through to other lanes, even when the preflight is refused.
+  if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_BUSINESS_EFFECT_PREFLIGHT){
+   workerStage='EXACT_SIGNED_BUSINESS_EFFECT_PREFLIGHT';
+   if(!canonicalEventRuntime||claimedEvidenceCapability||claimedParentStage||claimedSourceAdmission)
+    throw Error('EXACT_BUSINESS_EFFECT_CANONICAL_LANE_UNVERIFIED');
+   const handoff=await readExactSignedBusinessEffectPreflight({
+    db,delivery:governedWakeScope,claim:canonicalWakeClaim,
+    workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId
+   });
+   if(handoff.status!=='EXACT_APPROVED_BUSINESS_EFFECT_REGISTERED_HANDLER_REQUIRED')
+    throw Error(handoff.status);
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:handoff.status
+   });
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+    throw Error('EXACT_BUSINESS_EFFECT_PREFLIGHT_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))
+    throw Error('EXACT_BUSINESS_EFFECT_PREFLIGHT_CLOSEOUT_UNVERIFIED');
+   return res.status(202).json(handoff);
   }
   // One evidence-selected capability, one shared trusted lifecycle. The
   // signed claim determines which adapter runs; ordinary worker effects are

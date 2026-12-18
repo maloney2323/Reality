@@ -178,3 +178,6 @@ When an existing signed adaptive candidate reopens that exact verdict, its judge
 
 
 The shared grant-scoped Learning Chain read can now carry the independently checked comparison of a prior expectation with its actual outcome and timing. Both Cleaner checkpoints inspect the comparison without giving the model scope to create or verify one. The current score is receipt-bound and knowledge-time fenced; late forecasts and withdrawn/corrected results do not enter current feedback. The projection strips the proposed economic value and causal assumptions: this feedback is evidence for future reasoning, not a verified explanation, a transferable lesson, or proof of improvement. Automatic discrepancy investigations and held-out transfer are still open.
+
+
+The signed worker now has a read-only consumer for an exact owner-approved effect. It requires an already claimed canonical wake, live worker lease and warrant, current source epoch, and a separately qualified release which explicitly pins both the event and exact approval packet/receipt. It does not run the older next-packet selector, reserve an effect, or settle the original. This consumer does not produce or dispatch a signed event from owner approval, and it does not qualify the scheduled-evidence handoff or a hosted run.

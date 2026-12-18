@@ -5687,3 +5687,74 @@ GRANT EXECUTE ON FUNCTION reality_internal.claim_saved_signed_builder_triage_wak
  TO service_role;
 GRANT EXECUTE ON FUNCTION reality_internal.read_saved_signed_builder_failure_for_triage_v1(uuid,uuid,text)
  TO service_role;
+
+
+-- Read-only one-use effect preflight: never select "next" for a shift.
+-- The separately governed release must already pin both exact identities.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_business_effect_preflight_v1(
+ p_owner_id uuid,p_shift_id uuid,p_event_id uuid,p_nonce uuid,p_release_sha text,
+ p_plan_fingerprint text,p_worker_run_id uuid,p_lease_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $exact_effect_preflight$
+DECLARE packet reality_internal.owner_business_original_effect_approvals_v1%ROWTYPE;
+ current_proof jsonb;
+BEGIN
+ IF current_user<>'service_role' OR p_event_id IS NULL OR p_event_id=p_shift_id
+  OR coalesce(p_release_sha,'') !~ '^[a-f0-9]{40}$'
+  OR coalesce(p_plan_fingerprint,'') !~ '^sha256:[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ SELECT p.* INTO STRICT packet
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=p_release_sha
+ JOIN reality_internal.owner_business_original_effect_approvals_v1 p ON p.packet_id::text=a.runtime_scope->>'business_effect_packet_id'
+  AND p.owner_id=e.owner_id AND p.shift_id=e.shift_id AND p.original_work_id=e.original_work_id AND p.source_ref=e.source_ref
+  AND p.approval_receipt_sha256=e.source_receipt_sha256
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=e.shift_id AND s.owner_id=e.owner_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id
+  AND w.plan_fingerprint=s.plan_fingerprint AND w.state='ACTIVE'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id
+ JOIN reality_internal.owner_continuity_qualification_routes_v1 route ON route.owner_id=p.owner_id
+  AND route.original_work_id=p.original_work_id AND route.continuity_ref=p.continuity_ref AND route.source_ref=p.source_ref
+  AND route.source_epoch_fingerprint=p.source_epoch_fingerprint
+ WHERE e.event_id=p_event_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id AND e.governed_wake_nonce=p_nonce
+  AND e.state='SHADOW_PENDING' AND e.parent_continuation_stage IS NULL AND e.ledger_return_condition_sha256 IS NULL
+  AND e.governed_wake_worker_run_id=p_worker_run_id AND e.governed_wake_request_id IS NOT NULL
+  AND e.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
+  AND e.signal_next_action='PREFLIGHT_EXACT_OWNER_APPROVED_BUSINESS_EFFECT_NO_DISPATCH'
+  AND a.state='CLAIMED_ONCE' AND a.capability_key=e.signal_next_action
+  AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+   'plan_fingerprint',p_plan_fingerprint,'business_effect_event_id',p_event_id,'business_effect_packet_id',p.packet_id,
+   'business_effect_approval_receipt_sha256',p.approval_receipt_sha256,'original_work_id',p.original_work_id,'source_ref',p.source_ref,
+   'child_execution_enabled',false,'parent_delivery_enabled',false)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 n
+   WHERE n.scheduled_alias=a.scheduled_alias AND n.provider_alias_observed_at>a.provider_alias_observed_at)
+  AND s.plan_fingerprint=p_plan_fingerprint AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
+  AND s.status IN ('RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+  AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND r.status='STARTED' AND r.finished_at IS NULL
+  AND r.started_at>=l.claimed_at
+  AND p.authority_state='APPROVED_ONE_USE_NOT_EXECUTED' AND p.reserved_worker_run_id IS NULL
+  AND p.approved_at>pg_catalog.clock_timestamp()-interval '30 minutes'
+ FOR SHARE OF e,a,p,s,w,l,r,route;
+ current_proof:=public.reality_read_owner_exact_business_effect_preflight_v1(
+  packet.owner_id,packet.original_work_id,packet.job_class,packet.effect_type);
+ IF NOT coalesce(current_proof @> pg_catalog.jsonb_build_object(
+  'status','OWNER_EXACT_BUSINESS_EFFECT_AUTHORITY_PREFLIGHT','shift_id',packet.shift_id,
+  'canonical_original_admission_verified',true,'canonical_source_current',true,
+  'consented_business_provider_verified',true,'registered_executor_independently_verified',true,
+  'independent_final_original_already_present',false,'registered_executor_adapter',packet.registered_execution_adapter),false)
+ THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_APPROVED_BUSINESS_EFFECT_REGISTERED_HANDLER_REQUIRED',
+  'owner_id',p_owner_id,'shift_id',p_shift_id,'event_id',p_event_id,'worker_run_id',p_worker_run_id,'release_sha',p_release_sha,
+  'packet_id',packet.packet_id,'original_work_id',packet.original_work_id,'approval_receipt_sha256',packet.approval_receipt_sha256,
+  'owner_exact_one_use_approval_verified',true,'handler_installed_and_verified_by_read',false,
+  'read_only',true,'execution_authorized_by_read',false,'effect_reserved',false,
+  'original_job_completed',false,'production_changed',false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $exact_effect_preflight$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_signed_business_effect_preflight_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_signed_business_effect_preflight_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid)
+ TO service_role;

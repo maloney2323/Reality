@@ -682,6 +682,12 @@ jobs:
             -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
             -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql
           echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
+          node --test test/reality-exact-signed-business-effect-preflight-v1.test.js
+          awk '/^CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_business_effect_preflight_v1\(/{active=1} active{print}' \
+            sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-exact-business-effect-rpc.sql
+          createdb reality_exact_business_effect_preflight
+          PGDATABASE=reality_exact_business_effect_preflight psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-signed-business-effect-preflight-v1.sql
           createdb reality_exact_maintenance_target_review_wake
           PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
