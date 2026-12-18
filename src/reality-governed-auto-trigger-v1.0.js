@@ -936,9 +936,12 @@ export async function stimulateStandaloneUniverse({
   const experienceBasis=snapshot.experience_basis_sha256??null;
   if(scope.kind==='TEMPORAL_OBSERVATION'&&
      (experiences.length?!signedShiftSHA.test(experienceBasis||''):experienceBasis!==null))return null;
+  // Delayed delivery does not advance what was knowable at this wake.
+  // Fence learning against the persisted anchor, not the worker clock.
+  const experienceAsOf=Date.parse(snapshot.observations[0].known_at);
   const verificationIds=new Set();
   for(const item of experiences){
-   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
+   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:experienceAsOf});
    if(!projected||verificationIds.has(projected.verification_id)||
       projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
    verificationIds.add(projected.verification_id);

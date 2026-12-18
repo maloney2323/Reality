@@ -391,3 +391,48 @@ test('a deadline can retain its prior advice while safely selecting, declining o
   assert.equal(records,mode==='revoke'?0:1);
  }
 });
+
+test('a later verifier receipt cannot enter an earlier release inquiry even on delayed delivery',async()=>{
+ const release={...delivery,source_ref:'provider:reality-release:readiness'};
+ const anchorAt='2026-03-02T00:00:00.000Z';
+ const olderAt='2026-03-01T00:00:00.000Z';
+ const checkedAt='2026-03-01T20:00:00.000Z';
+ const laterAt='2026-03-02T00:05:00.000Z';
+ const claim='The previous release passed independent verification.';
+ const old={owner_id:release.owner_id,source_ref:release.source_ref,
+  observation_id:uuid(50),receipt_sha256:sha('6'),claim,known_at:olderAt,source_read_authorized:true};
+ const proof={owner_id:release.owner_id,source_ref:'provider:github-actions:qualification',
+  target_observation_id:old.observation_id,target_receipt_sha256:old.receipt_sha256,
+  target_claim_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(claim)).digest('hex'),
+  verification_id:uuid(51),receipt_sha256:sha('7'),verified_at:checkedAt,
+  read_only:true,execution_authorized:false,source_read_authorized:true,
+  schema:'reality-independent-external-outcome-readback-v1',standing:'CURRENT_VERIFIED',disposition:'CONFIRMED'};
+ for(const {verified,recorded,visible} of [
+  {verified:checkedAt,recorded:checkedAt,visible:true},
+  {verified:checkedAt,recorded:laterAt,visible:false},
+  {verified:laterAt,recorded:laterAt,visible:false}
+ ]){
+  let reviewed=0;
+  const base={...common,...release};
+  const callback=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},
+   now:()=>Date.parse('2026-03-02T00:10:00.000Z'),
+   review:async input=>{
+    reviewed++;
+    assert.match(input.evidence[1].observation,/INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME/);
+    return null; // No language-model answer, simulated or otherwise.
+   },
+   invokeLedger:async phase=>{
+    if(phase==='claim')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};
+    if(phase==='read')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+     observations:[{owner_id:release.owner_id,source_ref:release.source_ref,source_read_authorized:true,
+      known_at:anchorAt,observation_receipt_sha256:release.evidence_receipt_sha256,
+      evidence_basis_sha256:sha('8'),observation:'A different release entered readiness review.'}],
+     external_experiences:[{observation:old,verification:{...proof,verified_at:verified,known_at:recorded}}]};
+    assert.fail('No advisory write without a model decision');
+   }});
+  const result=await callback(release,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  assert.equal(reviewed,visible?1:0);
+  assert.equal(result.status,visible?'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND':'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+ }
+});
