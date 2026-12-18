@@ -786,7 +786,21 @@ BEGIN
   rec:=jsonb_build_object('status','RECHECK_RECOMMENDED','verdict_ref',basis,'check_ref',review#>>'{checks,0,ref}',
    'signal_refs',jsonb_build_array(current_receipt),'dependency_refs','[]'::jsonb,'why_now','The new observation may matter.',
    'resolving_evidence','Independent result for the exact claim.',
-   'execution_authorized',false,'external_read_authorized',false,'verdict_changed',false,'learning_established',false);
+   'execution_authorized',false,'external_read_authorized',false,'verdict_changed',false,'learning_established',false,
+   'dependency_hypothesis',jsonb_build_object('kind','ASSUMPTION','verdict_ref',basis,
+    'signal_refs',jsonb_build_array(current_receipt),'suspected_dependency','Both reports may rely on the same expectation.',
+    'competing_explanation','The reports may reflect separate actual observations.',
+    'distinguishing_evidence','Look for the original independent read showing what happened.',
+    'standing','UNVERIFIED_HYPOTHESIS'));
+  IF reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
+       jsonb_build_object('dependency_hypothesis',rec->'dependency_hypothesis'||'{"standing":"VERIFIED"}'::jsonb)) IS NOT NULL
+   OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
+       jsonb_build_object('dependency_hypothesis',rec->'dependency_hypothesis'||
+         jsonb_build_object('signal_refs',jsonb_build_array(stored_receipt)))) IS NOT NULL
+   OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
+       jsonb_build_object('dependency_hypothesis',rec->'dependency_hypothesis'||
+         '{"execution_authorized":true}'::jsonb)) IS NOT NULL
+  THEN RAISE EXCEPTION 'hypothesis fabricated evidence, authority or established knowledge'; END IF;
   IF reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
       '{"external_read_authorized":true}'::jsonb) IS NOT NULL
    OR reality_internal.external_verifier_recheck_judgment_v1('record',own,current_id,basis,lease,rec||
@@ -935,11 +949,13 @@ BEGIN
      n_packet:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_read',nw||jsonb_build_object('lease_id',n_lease));
      follow_ref:=n_packet#>>'{signals,1,ref}';
      IF follow_ref IS NULL OR n_packet#>>'{signals,1,source_receipt_sha256}' IS DISTINCT FROM check_proof->>'source_receipt_sha256'
-     THEN RAISE EXCEPTION 'durable prior evidence did not reach the same judgment path'; END IF;
+      OR n_packet#>'{signals,1,prior_hypothesis}' IS DISTINCT FROM rec->'dependency_hypothesis'
+      OR n_packet#>>'{signals,1,prior_hypothesis,standing}' IS DISTINCT FROM 'UNVERIFIED_HYPOTHESIS'
+     THEN RAISE EXCEPTION 'durable prior evidence and unverified hypothesis did not reach the same judgment path'; END IF;
      nw:=nw||jsonb_build_object('lease_id',n_lease);
      BEGIN
       n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
-       'result',(rec-ARRAY['check_ref','signal_refs','dependency_refs','resolving_evidence'])||'{"status":"WAIT"}'::jsonb));
+       'result',(rec-ARRAY['check_ref','signal_refs','dependency_refs','resolving_evidence','dependency_hypothesis'])||'{"status":"WAIT"}'::jsonb));
       IF n_result#>>'{receipt,status}' IS DISTINCT FROM 'WAIT' OR
        public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_check_ready',nw-'lease_id') IS NOT NULL
       THEN RAISE EXCEPTION 'stopping judgment issued a read'; END IF;
@@ -948,10 +964,10 @@ BEGIN
       IF SQLERRM IS DISTINCT FROM 'rollback wait decision' THEN RAISE; END IF;
      END;
      n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
-      'result',rec||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(next_receipt))));
+      'result',(rec-'dependency_hypothesis')||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(next_receipt))));
      IF n_result IS NOT NULL THEN RAISE EXCEPTION 'a followup recommendation ignored the preceding result'; END IF;
      n_result:=public.reality_isolate_exact_release_observation_v1(next_token,revision,'recheck_record',nw||jsonb_build_object(
-      'result',rec||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(follow_ref))));
+      'result',(rec-'dependency_hypothesis')||jsonb_build_object('check_ref',n_packet#>>'{checks,0,ref}','signal_refs',jsonb_build_array(follow_ref))));
      nw:=jsonb_build_object('trigger_event_id',next_event,'verdict_receipt_sha256',basis);
      INSERT INTO reality_internal.isolate_external_outcome_verifier_v1(capability_sha256,source_grant_id,expires_at)
      VALUES('sha256:'||encode(sha256(convert_to(next_host,'UTF8')),'hex'),next_grant,base_time+interval '10 minutes');

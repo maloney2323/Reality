@@ -423,7 +423,9 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $f
    ELSE 'The preceding independent read agreed with the earlier exact verdict; corroboration and shared origin remain separate questions.'
   END,
   'source_receipt_sha256',p.check_receipt->'source_receipt_sha256',
-  'evidence_origin_status',p.check_receipt->'evidence_origin_status')
+  'reported_source_ref',g.source_ref,
+  'evidence_origin_status',p.check_receipt->'evidence_origin_status',
+  'prior_hypothesis',p.receipt->'dependency_hypothesis')
  FROM reality_internal.external_verifier_recheck_judgment_v1 j
  JOIN reality_internal.external_verifier_recheck_judgment_v1 p ON p.allowance_id=j.previous_check_allowance_id
  JOIN reality_internal.external_verifier_recheck_candidate_v1 c
@@ -463,7 +465,7 @@ DECLARE
  observed reality_internal.external_business_observation_outbox_v1%rowtype;
  now_scope record; old_scope record;
  source_grant reality_internal.external_outcome_source_allowance_v1%rowtype;
- packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
+ packet jsonb; followup jsonb; checkpoint jsonb; advisory jsonb; hypothesis jsonb; scope_ref text; check_ref text; at_time timestamptz; end_time timestamptz; delegation_until timestamptz;
 BEGIN
  IF phase IS NULL OR phase NOT IN ('claim','read','record') THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.external_verifier_recheck_candidate_v1
@@ -550,9 +552,11 @@ BEGIN
   'read_budget_units',ad.read_budget_units,
   'verdict',jsonb_build_object('ref',p_verdict,
     'claim',left(prior.external_observation->>'claim',500)||' [prior verdict: '||(prior.verifier_readback->>'disposition')||']',
+    'reported_source_ref',prior.external_observation->>'source_ref','verifier_source_ref',prior.verifier_readback->>'source_ref',
     'known_at',floor(extract(epoch from prior.recorded_at)*1000)::bigint,'withdrawn',false),
   'signals',jsonb_build_array(jsonb_build_object('scope_ref',scope_ref,'ref',c.new_evidence_receipt_sha256,
-    'description',observed.observation,'known_at',floor(extract(epoch from c.known_at)*1000)::bigint))||
+    'description',observed.observation,'reported_source_ref',observed.source_ref,
+    'known_at',floor(extract(epoch from c.known_at)*1000)::bigint))||
     CASE WHEN followup IS NULL THEN '[]'::jsonb
      ELSE jsonb_build_array(followup||jsonb_build_object('scope_ref',scope_ref)) END,
   'dependencies','[]'::jsonb,
@@ -586,6 +590,27 @@ BEGIN
    encode(sha256(convert_to((packet-'expires_at'-'admission_ref')::text,'UTF8')),'hex'));
  END IF;
  p_result:=advisory;
+ IF p_result?'dependency_hypothesis' THEN
+  hypothesis:=p_result->'dependency_hypothesis';
+  IF jsonb_typeof(hypothesis) IS DISTINCT FROM 'object'
+   OR (hypothesis-ARRAY['kind','verdict_ref','signal_refs','suspected_dependency','competing_explanation',
+                        'distinguishing_evidence','standing']) IS DISTINCT FROM '{}'::jsonb
+   OR coalesce(hypothesis->>'kind','') NOT IN ('SOURCE','ASSUMPTION','METHOD','MODEL','CAUSAL')
+   OR hypothesis->>'standing' IS DISTINCT FROM 'UNVERIFIED_HYPOTHESIS'
+   OR hypothesis->>'verdict_ref' IS DISTINCT FROM p_verdict
+   OR jsonb_typeof(hypothesis->'signal_refs') IS DISTINCT FROM 'array'
+   OR (SELECT count(*) FROM jsonb_each(hypothesis))<>7
+   OR EXISTS(SELECT 1 FROM unnest(ARRAY['suspected_dependency','competing_explanation','distinguishing_evidence']) AS q(key)
+      WHERE jsonb_typeof(hypothesis->q.key) IS DISTINCT FROM 'string'
+       OR length(btrim(hypothesis->>q.key)) NOT BETWEEN 1 AND 280 OR length(hypothesis->>q.key)>280)
+  THEN RETURN NULL; END IF;
+  IF jsonb_array_length(hypothesis->'signal_refs') NOT BETWEEN 1 AND 4
+   OR (SELECT count(DISTINCT v.value) FROM jsonb_array_elements(hypothesis->'signal_refs') AS v(value)) <>
+      jsonb_array_length(hypothesis->'signal_refs')
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(hypothesis->'signal_refs') v(value)
+      WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(packet->'signals') q(signal) WHERE q.signal->'ref'=v.value))
+  THEN RETURN NULL; END IF;
+ END IF;
  IF jsonb_typeof(p_result) IS DISTINCT FROM 'object' OR octet_length(p_result::text)>5000
    OR p_result->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
    OR p_result->'external_read_authorized' IS DISTINCT FROM 'false'::jsonb
@@ -594,12 +619,12 @@ BEGIN
    OR (CASE p_result->>'status'
     WHEN 'WAIT' THEN
       (p_result-ARRAY['status','execution_authorized','external_read_authorized','verdict_changed','learning_established',
-       'verdict_ref','why_now'])='{}'::jsonb
+       'verdict_ref','why_now','dependency_hypothesis'])='{}'::jsonb
        AND p_result->>'verdict_ref' IS NOT DISTINCT FROM p_verdict
        AND jsonb_typeof(p_result->'why_now')='string' AND length(btrim(p_result->>'why_now')) BETWEEN 1 AND 800
     WHEN 'RECHECK_RECOMMENDED' THEN
       (p_result-ARRAY['status','execution_authorized','external_read_authorized','verdict_changed','learning_established',
-       'verdict_ref','why_now','check_ref','signal_refs','dependency_refs','resolving_evidence'])='{}'::jsonb
+       'verdict_ref','why_now','check_ref','signal_refs','dependency_refs','resolving_evidence','dependency_hypothesis'])='{}'::jsonb
        AND p_result->>'verdict_ref' IS NOT DISTINCT FROM p_verdict
        AND p_result->>'check_ref' IS NOT DISTINCT FROM check_ref
        AND CASE WHEN followup IS NULL

@@ -8,6 +8,18 @@ const units = x => Number.isSafeInteger(x) && x >= 0;
 const fresh = (t, at) => Number.isSafeInteger(t) && t > at;
 const bounded = (xs,n) => Array.isArray(xs) && xs.length <= n;
 const sameSet = (xs) => new Set(xs).size === xs.length;
+const kinds=['SOURCE','ASSUMPTION','METHOD','MODEL','CAUSAL'];
+const hypothesisFields=['kind','verdict_ref','signal_refs','suspected_dependency','competing_explanation','distinguishing_evidence'];
+const sourceRef=x=>typeof x==='string' && x.length<=1024 &&
+  /^provider:[a-z][a-z0-9-]{1,63}:[^\x00-\x1f\x7f]+$/.test(x);
+function hypothesisBody(h){
+  if(!h||!kinds.includes(h.kind)||!digest(h.verdict_ref)||
+     !bounded(h.signal_refs,4)||!h.signal_refs.length||!sameSet(h.signal_refs)||!h.signal_refs.every(digest)||
+     ![h.suspected_dependency,h.competing_explanation,h.distinguishing_evidence].every(x=>label(x,280)))return null;
+  return {kind:h.kind,verdict_ref:h.verdict_ref,signal_refs:[...h.signal_refs],
+   suspected_dependency:h.suspected_dependency,competing_explanation:h.competing_explanation,
+   distinguishing_evidence:h.distinguishing_evidence,standing:'UNVERIFIED_HYPOTHESIS'};
+}
 const answer = (status, fields={}) => Object.freeze({
   status,...fields, external_read_authorized:false, execution_authorized:false,
   verdict_changed:false, learning_established:false
@@ -20,7 +32,9 @@ export const VERIFIER_RECHECK_GUIDANCE = [
   'Distinguish changed reality, unreliable evidence, elapsed validity, and absence of data.',
   'Distinguish repetition, independent corroboration, correlation, causal support and a prediction evaluated later.',
   'Separate source names and receipt identifiers do not establish independent origins. Treat recorded common roots as shared evidence and unestablished origins as uncertain.',
-  'A missed forecast or shared dependency can warrant a check but is not causal proof. Hypotheses about shared assumptions are not established dependencies without evidence.',
+  'Look for an unfamiliar shared source, premise, method, model, or causal mechanism only if the reports give a reason. Do not infer a dependency from similarity or separate sources alone.',
+  'If proposing a hypothesis, cite the exact prior verdict and new signal refs. Name a competing explanation and independent evidence that could distinguish them; otherwise return no hypothesis.',
+  'Treat an earlier hypothesis as a question, not evidence for itself. None establishes truth or changes allowed reads.',
   'On reconsideration, cite the result of the preceding check before recommending another check. An unresolved attempt is not disproof.',
   'Compare the consequences of being wrong with the cost, delay, and likely usefulness of each available check.',
   'Recommend at most one offered check that could change the assessment in time; otherwise wait.',
@@ -37,9 +51,12 @@ function packetFrom(s, now){
   const signals=s.signals.filter(x=>x?.scope_ref===s.scope_ref &&
     digest(x.ref) && x.ref!==s.verdict.ref && units(x.known_at) &&
     x.known_at>s.verdict.known_at && x.known_at<=now && label(x.description))
-    .map(({ref,known_at,description,source_receipt_sha256,evidence_origin_status})=>({ref,known_at,description,
+    .map(({ref,known_at,description,source_receipt_sha256,evidence_origin_status,reported_source_ref,prior_hypothesis})=>({
+      ref,known_at,description,...(sourceRef(reported_source_ref)?{reported_source_ref}:{}),
       ...(digest(source_receipt_sha256)?{source_receipt_sha256}:{}),
-      ...(['COMMON_RECORDED_ORIGIN','INDEPENDENCE_NOT_ESTABLISHED'].includes(evidence_origin_status)?{evidence_origin_status}:{})}));
+      ...(['COMMON_RECORDED_ORIGIN','INDEPENDENCE_NOT_ESTABLISHED'].includes(evidence_origin_status)?{evidence_origin_status}:{}),
+      ...(prior_hypothesis?.standing==='UNVERIFIED_HYPOTHESIS'&&hypothesisBody(prior_hypothesis)?
+       {prior_hypothesis:hypothesisBody(prior_hypothesis)}:{})}));
   const dependencies=s.dependencies.filter(x=>x?.scope_ref===s.scope_ref &&
     x.verdict_ref===s.verdict.ref && digest(x.ref) && label(x.description))
     .map(({ref,description})=>({ref,description}));
@@ -50,7 +67,9 @@ function packetFrom(s, now){
     .map(({ref,description,cost_units,duration_ms,useful_until,offer_expires_at})=>
       ({ref,description,cost_units,duration_ms,useful_until,offer_expires_at}));
   if(![signals,dependencies,checks].every(list=>sameSet(list.map(x=>x.ref))))return null;
-  return {as_of:now,verdict:{ref:s.verdict.ref,claim:s.verdict.claim,known_at:s.verdict.known_at},
+  return {as_of:now,verdict:{ref:s.verdict.ref,claim:s.verdict.claim,known_at:s.verdict.known_at,
+     ...(sourceRef(s.verdict.reported_source_ref)?{reported_source_ref:s.verdict.reported_source_ref}:{}),
+     ...(sourceRef(s.verdict.verifier_source_ref)?{verifier_source_ref:s.verdict.verifier_source_ref}:{})},
     signals,dependencies,checks};
 }
 
@@ -88,9 +107,19 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,obse
        .some((value,i)=>value!==binding[i]) ||
      JSON.stringify({...current,as_of:initial.as_of})!==JSON.stringify(initial))
     return answer('ADMISSION_CHANGED');
-  if(result?.decision==='WAIT' && Object.keys(result).length===2 && label(result.why_now))
-    return finish(answer('WAIT',{verdict_ref:current.verdict.ref,why_now:result.why_now}));
-  if(result?.decision!=='RECOMMEND_CHECK' || Object.keys(result).length!==7 ||
+  let hypothesis;
+  if(result&&Object.hasOwn(result,'dependency_hypothesis')){
+   const h=result.dependency_hypothesis;
+   hypothesis=hypothesisBody(h);
+   if(!hypothesis||Object.keys(h).length!==hypothesisFields.length||
+      !hypothesisFields.every(k=>Object.hasOwn(h,k))||
+      h.verdict_ref!==current.verdict.ref||!h.signal_refs.every(r=>current.signals.some(v=>v.ref===r)))
+    return answer('JUDGMENT_NOT_GROUNDED');
+  }
+  const extra=hypothesis?{dependency_hypothesis:hypothesis}:{};
+  if(result?.decision==='WAIT' && Object.keys(result).length===(hypothesis?3:2) && label(result.why_now))
+    return finish(answer('WAIT',{verdict_ref:current.verdict.ref,why_now:result.why_now,...extra}));
+  if(result?.decision!=='RECOMMEND_CHECK' || Object.keys(result).length!==(hypothesis?8:7) ||
      result.verdict_ref!==current.verdict.ref ||
      !current.checks.some(x=>x.ref===result.check_ref) ||
      !bounded(result.signal_refs,current.signals.length) || !result.signal_refs.length ||
@@ -102,7 +131,7 @@ export async function assessIndependentVerifierRecheck({readAdmission,judge,obse
   return finish(answer('RECHECK_RECOMMENDED',{
     verdict_ref:current.verdict.ref, check_ref:result.check_ref,
     signal_refs:[...result.signal_refs], dependency_refs:[...result.dependency_refs],
-    why_now:result.why_now, resolving_evidence:result.resolving_evidence
+    why_now:result.why_now, resolving_evidence:result.resolving_evidence,...extra
   }));
 }
 

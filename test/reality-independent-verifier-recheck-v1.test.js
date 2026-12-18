@@ -160,3 +160,46 @@ test('both Cleaner checkpoints preserve contradictions without letting the judge
  assert.notEqual(checkpoint.output.raw_content_digest,checkpoint.input[0].raw_content_digest);
  assert.equal(result.learning_established,false);
 });
+
+test('unlabeled parallel reports can produce a scoped hypothesis without certifying it or scheduling a read',async()=>{
+ const snap=snapshot();
+ snap.verdict.claim='East count found 40 items short. Four sealed cases of 10 were expected.';
+ snap.verdict.reported_source_ref='provider:stock-count:east';
+ snap.signals[0].description='West count also found 40 items short. Four sealed cases of 10 were expected.';
+ snap.signals[0].reported_source_ref='provider:warehouse-count:west';
+ snap.dependencies=[];
+ const proposal={kind:'ASSUMPTION',verdict_ref:verdict,signal_refs:[signal],
+  suspected_dependency:'Both counts may use the same incorrect case-to-item conversion.',
+  competing_explanation:'The warehouses may each be short four real cases.',
+  distinguishing_evidence:'A separately counted sealed case and an independently maintained pack specification.'};
+ const input=JSON.stringify(snap);
+ const {reviewVerifierRecheck}=await import('../src/reality-model-gateway-v0.1.js');
+ let calls=0;
+ const judge=(packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:'simulated-only',fetchImpl:async(_url,opts)=>{
+  calls++;
+  const request=JSON.parse(opts.body),source=JSON.parse(request.input[1].content);
+  assert.equal(request.tools,undefined);
+  assert.equal(request.max_output_tokens,550);
+  assert.equal(source.verdict.reported_source_ref,snap.verdict.reported_source_ref);
+  assert.equal(source.signals[0].reported_source_ref,snap.signals[0].reported_source_ref);
+  assert.equal(source.dependency_hypothesis,undefined);
+  assert.equal(source.signals[0].prior_hypothesis,undefined);
+  assert.deepEqual(source.dependencies,[]);
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
+   decision:'WAIT',verdict_ref:'',check_ref:'',signal_refs:[],dependency_refs:[],
+   why_now:'The offered record does not distinguish the two explanations.',
+   resolving_evidence:'',dependency_hypothesis:proposal
+  })})};
+ }});
+ const result=await call(snap,{judge});
+ assert.equal(calls,1);assert.equal(result.status,'WAIT');assert.equal(result.check_ref,undefined);
+ assert.equal(result.verdict_changed,false);assert.equal(result.learning_established,false);
+ assert.equal(result.external_read_authorized,false);assert.equal(result.execution_authorized,false);
+ assert.deepEqual(result.dependency_hypothesis,{...proposal,standing:'UNVERIFIED_HYPOTHESIS'});
+ assert.equal(JSON.stringify(snap),input);
+ for(const bad of [{signal_refs:[id(99)]},{standing:'VERIFIED'},{execution_authorized:true},{competing_explanation:''}]){
+  assert.equal((await call(snap,{judge:async()=>({
+   decision:'WAIT',why_now:'The sources resolve nothing further.',dependency_hypothesis:{...proposal,...bad}
+  })})).status,'JUDGMENT_NOT_GROUNDED');
+ }
+});
