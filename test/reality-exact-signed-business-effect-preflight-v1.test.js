@@ -54,8 +54,87 @@ test('only an exact RESUME enters this lane, and its worker dispatch has no gene
  const w=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const block=w.split('if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_BUSINESS_EFFECT_PREFLIGHT){')[1]
   .split('// One evidence-selected capability')[0];
+ assert.match(w,/p_kind:governedWakeScope\.kind==='RESUME'&&process\.env\.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==EXACT_BUSINESS_EFFECT_PREFLIGHT\s+\?'RESUME_WITH_LEDGER_RETURN':governedWakeScope\.kind/);
  assert.match(block,/await readExactSignedBusinessEffectPreflight/);
  assert.match(block,/throw Error\(handoff.status\)/);
  assert.match(block,/await attestCompletion\(db\).*await releaseCompletedWake\(db\)/);
  assert.doesNotMatch(block,/reality_claim_approved_business_original_effect_v1|reality_read_next_signed_business_effect_handoff_v1/);
+});
+
+test('authenticated worker consumes a signed RESUME without changing its kind and closes out a read-only HOLD',async t=>{
+ const {default:worker}=await import('../api/reality/governed-employee-shift-worker.js');
+ const project='hvkfreoagbrphwghjajw',dbUrl='https://'+project+'.supabase.co',token='a'.repeat(64);
+ const env={
+  VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:commit,REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:token,
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_CANONICAL_EVENT_ONLY_WORKER_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_STAGING_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:delivery.owner_id,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:delivery.shift_id,
+  REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_CONTINUOUS_RELIABILITY_ENABLED:'true',
+  REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,
+  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:dbUrl,REALITY_UNIVERSE_PERSISTENCE_KEY:'fixture-only-do-not-send',
+  REALITY_FINAL_LOOP_EVENT_TRIGGER_ENABLED:'true',REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',REALITY_FINAL_LOOP_EVENT_RESUME_SHADOW_ENABLED:'true',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:EXACT_BUSINESS_EFFECT_PREFLIGHT,
+  REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED:'false',REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED:'false',
+  REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED:'false',REALITY_FINAL_LOOP_PREVIEW_SOURCE_PLAN_WAKE_ONLY:'false',
+  REALITY_PPF_DEADLINE_OBSERVATIONS_ENABLED:'false'
+ };
+ const before={...process.env};
+ Object.assign(process.env,env);
+ t.after(()=>{for(const k of Object.keys(env)){if(Object.hasOwn(before,k))process.env[k]=before[k];else delete process.env[k];}});
+ const base={original_job_completed:false,installation_authorized:false,production_changed:false};
+ const calls=[];
+ let leaseId,runId;
+ const network=t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.ok(url.startsWith(dbUrl+'/rest/v1/rpc/'));
+  const rpc=url.split('/').at(-1),p=JSON.parse(options.body);
+  calls.push(rpc);
+  let answer;
+  switch(rpc){
+   case 'reality_read_current_shift_execution_graph_v1':
+    answer={...base,status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',owner_id:delivery.owner_id,shift_id:delivery.shift_id,
+     plan_fingerprint:sha,completion_bound:true,execution_scope_from_owner_warrant_only:true,new_job_created:false};break;
+   case 'reality_claim_governed_shift_worker_run_v1':
+    leaseId=p.p_claim_id;answer={...base,status:'WAKE_CLAIMED',claim_id:leaseId};break;
+   case 'reality_record_signed_worker_actual_run_v1':
+    if(p.p_status==='STARTED'){
+     runId=p.p_run_id;answer={...base,status:'SIGNED_WORKER_RUN_STARTED',run_id:runId,actual_worker_process_seen:true,repair_executed:false};
+    }else{
+     assert.equal(p.p_status,'COMPLETED');assert.equal(p.p_run_id,runId);assert.equal(p.p_stage,'EXACT_SIGNED_BUSINESS_EFFECT_PREFLIGHT');
+     answer={...base,status:'SIGNED_WORKER_RUN_COMPLETED',run_id:runId};
+    }break;
+   case 'reality_claim_canonical_governed_wake_v1':
+    assert.deepEqual(p,{p_owner_id:delivery.owner_id,p_shift_id:delivery.shift_id,p_plan_fingerprint:sha,
+     p_event_id:delivery.event_id,p_nonce:delivery.nonce,p_kind:'RESUME',p_release_sha:commit,p_worker_run_id:runId,p_lease_id:leaseId});
+    answer={...claim,worker_run_id:runId};break;
+   case 'reality_record_current_shift_worker_pulse_v1':
+    assert.equal(p.p_status,'WAKE_RECEIVED');
+    answer={...base,status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:delivery.shift_id};break;
+   case 'reality_read_exact_signed_business_effect_preflight_v1':
+    assert.deepEqual(p,{p_owner_id:delivery.owner_id,p_shift_id:delivery.shift_id,p_plan_fingerprint:sha,
+     p_event_id:delivery.event_id,p_nonce:delivery.nonce,p_release_sha:commit,p_worker_run_id:runId,p_lease_id:leaseId});
+    answer={...reply,worker_run_id:runId};break;
+   case 'reality_record_employee_shift_worker_pulse_v1':
+    assert.equal(p.p_status,'WAKE_COMPLETED');assert.equal(p.p_safe_result,reply.status);
+    answer={...base,status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:delivery.shift_id,worker_status:'WAKE_COMPLETED',job_started_by_pulse:false};break;
+   case 'reality_release_governed_shift_worker_run_v1':
+    assert.equal(p.p_claim_id,leaseId);answer={...base,status:'WAKE_RELEASED'};break;
+   default:assert.fail('unexpected worker RPC '+rpc);
+  }
+  return Response.json(answer);
+ });
+ const res={code:0,body:null,setHeader(){return this},status(code){this.code=code;return this},json(body){this.body=body;return this}};
+ await worker({method:'POST',headers:{authorization:'Bearer '+token,
+  'x-reality-governed-owner-id':delivery.owner_id,'x-reality-governed-shift-id':delivery.shift_id,
+  'x-reality-governed-plan-fingerprint':sha,'x-reality-governed-event-id':delivery.event_id,'x-reality-governed-wake-nonce':delivery.nonce,
+  'x-reality-governed-wake-kind':delivery.kind,'x-reality-governed-release-sha':commit},body:{},query:{}},res);
+ assert.equal(res.code,202,JSON.stringify(res.body));
+ assert.equal(res.body.status,reply.status);
+ assert.equal(res.body.packet_id,id(7));
+ assert.equal(res.body.original_job_completed,false);
+ assert.equal(res.body.execution_authorized,false);
+ assert.deepEqual(calls.slice(-4),['reality_read_exact_signed_business_effect_preflight_v1','reality_record_employee_shift_worker_pulse_v1',
+  'reality_record_signed_worker_actual_run_v1','reality_release_governed_shift_worker_run_v1']);
+ assert.equal(network.mock.callCount(),calls.length);
 });

@@ -202,7 +202,11 @@ export default async function handler(req,res){
   if(governedWakeScope&&canonicalEventRuntime&&!['EMPLOYEE_INQUIRY','WEEKLY_SOURCE_INVESTIGATION'].includes(governedWakeScope.kind)){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
-    p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
+    p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,
+    // Exact effect preflight has no Ledger-return authorization. Retain the
+    // signed RESUME kind; only the established continuation lanes negotiate it.
+    p_kind:governedWakeScope.kind==='RESUME'&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==EXACT_BUSINESS_EFFECT_PREFLIGHT
+     ?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
     p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId});
    canonicalWakeClaim=receipt;
    if(governedWakeScope.kind==='SOURCE_ADMISSION'){
