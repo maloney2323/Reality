@@ -706,6 +706,29 @@ BEGIN
  INSERT INTO reality_internal.external_observation_source_scope_v1(
    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
  VALUES(current_id,own,'reality-release',scoped_ref,current_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ -- Discovery is driven by the actual scope admission, not by a hand-picked verdict.
+ IF (SELECT count(*) FROM reality_internal.external_verifier_recheck_candidate_v1 WHERE trigger_event_id=current_id)<>1
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.external_verifier_recheck_candidate_v1
+   WHERE trigger_event_id=current_id AND previous_event_id=prior_id AND owner_id=own
+    AND new_evidence_receipt_sha256=current_receipt AND verdict_receipt_sha256=verified->>'receipt_sha256'
+    AND source_scope_revision=revision AND grant_activated_at=grant_time)
+  OR has_table_privilege('service_role','reality_internal.external_verifier_recheck_candidate_v1','SELECT')
+  OR has_table_privilege('authenticated','reality_internal.external_verifier_source_challenge_v1','INSERT')
+ THEN RAISE EXCEPTION 'admitted observation did not discover only the exact prior candidate'; END IF;
+ DECLARE other_event uuid:=gen_random_uuid(); other_receipt text:='sha256:'||repeat('3',64);
+ BEGIN
+  INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+   VALUES(other_event,revision,'reality-release',own,scoped_ref,other_receipt,other_receipt,clock_timestamp(),'Different scope cannot question the old verdict.');
+  INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+   VALUES(other_event,own,'reality-release',scoped_ref,other_receipt,source_scope,other_receipt,grant_time,base_time+interval '1 day');
+  IF EXISTS(SELECT 1 FROM reality_internal.external_verifier_recheck_candidate_v1 WHERE trigger_event_id=other_event)
+  THEN RAISE EXCEPTION 'recheck discovery leaked across a changed scope revision'; END IF;
+  RAISE EXCEPTION 'synthetic recheck isolation rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic recheck isolation rollback' THEN RAISE; END IF;
+ END;
  notice:=notice||jsonb_build_object('event_id',current_id,'evidence_receipt_sha256',current_receipt);
  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',notice) IS NOT NULL
  THEN RAISE EXCEPTION 'unbound release host entered inquiry'; END IF;
@@ -821,6 +844,48 @@ BEGIN
    OR reality_internal.read_ppf_verified_experiences_v1(own,known_before,source_scope,revision,NULL,NULL,'reality-release')
         #>>'{0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
   THEN RAISE EXCEPTION 'correction lost lineage or targeted reconsideration, rewrote history, or leaked superseded evidence'; END IF;
+  IF (SELECT count(*) FROM reality_internal.external_verifier_source_challenge_v1)<>1
+   OR EXISTS(SELECT 1 FROM reality_internal.external_verifier_source_challenge_v1 WHERE prior_distinct_correction_id IS NOT NULL)
+  THEN RAISE EXCEPTION 'one reversal or replay was counted as a systemic pattern'; END IF;
+  DECLARE other_event uuid:=gen_random_uuid(); other_receipt text:='sha256:'||repeat('5',64);
+   other_target jsonb; other_first jsonb; other_proof jsonb; other_result jsonb; other_grant uuid:=gen_random_uuid();
+  BEGIN
+   INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+   VALUES(other_event,revision,'reality-release',own,scoped_ref,other_receipt,other_receipt,clock_timestamp(),'A distinct prior release claim.');
+   INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+   VALUES(other_event,own,'reality-release',scoped_ref,other_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+   IF EXISTS(SELECT 1 FROM reality_internal.external_verifier_recheck_candidate_v1
+     WHERE trigger_event_id=other_event AND previous_event_id=prior_id)
+   THEN RAISE EXCEPTION 'a superseded verdict was newly nominated'; END IF;
+   other_target:=reality_internal.read_external_outcome_verification_target_v1(own,other_event,other_receipt);
+   other_proof:=proof||jsonb_build_object('target_observation_id',other_event,'target_receipt_sha256',other_receipt,
+     'target_claim_sha256',other_target->>'target_claim_sha256','source_receipt_sha256','sha256:'||repeat('6',64),
+     'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+   other_first:=reality_internal.record_independent_external_outcome_v1(own,other_event,other_proof);
+   IF other_first->>'disposition' IS DISTINCT FROM 'CONFIRMED' THEN RAISE EXCEPTION 'second fixture could not record original'; END IF;
+   other_proof:=other_proof||jsonb_build_object('outcome_check','CONTRADICTS','source_ref',new_proof->>'source_ref',
+     'source_receipt_sha256','sha256:'||repeat('7',64),
+     'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+   INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+    source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,
+    source_ref,expires_at,revalidation_of_receipt_sha256)
+   VALUES(other_grant,own,other_event,other_receipt,other_target->>'target_claim_sha256','github-actions',
+    other_proof->>'source_ref',base_time+interval '1 day',other_first->>'receipt_sha256');
+   other_result:=reality_internal.append_external_outcome_correction_v1(own,other_event,other_grant,other_proof);
+   IF other_result->>'status' IS DISTINCT FROM 'INDEPENDENT_VERDICT_CORRECTION_RECORDED'
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.external_verifier_source_challenge_v1 latest
+       JOIN reality_internal.external_verifier_source_challenge_v1 previous
+        ON previous.correction_id=latest.prior_distinct_correction_id
+       JOIN reality_internal.external_outcome_verdict_correction_v1 newer ON newer.correction_id=latest.correction_id
+       JOIN reality_internal.external_outcome_verdict_correction_v1 older ON older.correction_id=previous.correction_id
+       WHERE newer.receipt_sha256=other_result->>'receipt_sha256' AND older.receipt_sha256=correction->>'receipt_sha256')
+   THEN RAISE EXCEPTION 'distinct reversals of a shared source were not linked'; END IF;
+   RAISE EXCEPTION 'synthetic source pattern rollback';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'synthetic source pattern rollback' THEN RAISE; END IF;
+  END;
   SELECT wake_id INTO wake_row FROM reality_internal.external_universe_verdict_reconsideration_v1 WHERE decision_event_id=current_id;
   dispatched:=public.reality_isolate_external_outcome_verifier_v1(repeat('e',64),own,prior_id,stored_receipt,'dispatch',
     jsonb_build_object('receipt_sha256',correction->>'receipt_sha256'));

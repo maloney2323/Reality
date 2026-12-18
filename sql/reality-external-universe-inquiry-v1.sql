@@ -215,6 +215,106 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_outcome_verdict_correction_
 ALTER TABLE reality_internal.external_outcome_verdict_correction_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.external_outcome_verdict_correction_v1 FROM PUBLIC,anon,authenticated,service_role;
 
+
+-- An admitted non-Calendar observation can challenge earlier knowledge.
+-- This inbox is not a verifier verdict, reasoner lease, or authority to read.
+CREATE TABLE IF NOT EXISTS reality_internal.external_verifier_recheck_candidate_v1(
+  trigger_event_id uuid NOT NULL REFERENCES reality_internal.external_observation_source_scope_v1(event_id),
+  previous_event_id uuid NOT NULL REFERENCES reality_internal.external_universe_verified_readback_v1(target_event_id),
+  owner_id uuid NOT NULL,
+  source_scope_id uuid NOT NULL,
+  source_scope_revision text NOT NULL,
+  grant_activated_at timestamptz NOT NULL,
+  new_evidence_receipt_sha256 text NOT NULL,
+  verdict_receipt_sha256 text NOT NULL,
+  known_at timestamptz NOT NULL,
+  PRIMARY KEY(trigger_event_id,verdict_receipt_sha256),
+  CHECK(trigger_event_id<>previous_event_id)
+);
+ALTER TABLE reality_internal.external_verifier_recheck_candidate_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_verifier_recheck_candidate_v1 FROM PUBLIC,anon,authenticated,service_role;
+CREATE INDEX IF NOT EXISTS external_verifier_prior_scope_v1
+ ON reality_internal.external_observation_source_scope_v1
+  (owner_id,scope_id,scope_revision,grant_activated_at,source_system,source_ref,event_id)
+ WHERE revoked_at IS NULL;
+
+CREATE OR REPLACE FUNCTION reality_internal.stage_external_verifier_recheck_candidates_v1()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $recheck$
+DECLARE
+  a reality_internal.external_business_observation_outbox_v1%rowtype;
+  seen timestamptz:=clock_timestamp();
+BEGIN
+  IF NEW.revoked_at IS NOT NULL OR NEW.expires_at<=seen THEN RETURN NEW; END IF;
+  SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 q
+    WHERE q.event_id=NEW.event_id AND q.owner_id=NEW.owner_id AND q.source_provider=NEW.source_system
+      AND q.source_ref=NEW.source_ref AND q.evidence_receipt_sha256=NEW.evidence_receipt_sha256
+      AND q.known_at<=seen AND q.known_at>=NEW.grant_activated_at
+      AND starts_with(q.source_ref,'provider:'||q.source_provider||':')
+      AND length(q.source_ref)>length('provider:'||q.source_provider||':')
+      AND length(q.observation)<=500 AND length(btrim(q.observation)) BETWEEN 1 AND 500;
+  IF NOT FOUND OR NOT EXISTS(
+    SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g
+      WHERE g.owner_id=NEW.owner_id AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+        AND g.activated_at=NEW.grant_activated_at AND g.enabled AND g.expires_at>seen
+  ) THEN RETURN NEW; END IF;
+  INSERT INTO reality_internal.external_verifier_recheck_candidate_v1(
+    trigger_event_id,previous_event_id,owner_id,source_scope_id,source_scope_revision,
+    grant_activated_at,new_evidence_receipt_sha256,verdict_receipt_sha256,known_at)
+  SELECT NEW.event_id,p.target_event_id,NEW.owner_id,NEW.scope_id,NEW.scope_revision,
+    NEW.grant_activated_at,NEW.evidence_receipt_sha256,p.verifier_readback->>'receipt_sha256',seen
+  FROM reality_internal.external_observation_source_scope_v1 b
+  JOIN reality_internal.external_universe_verified_readback_v1 p ON p.target_event_id=b.event_id
+  JOIN reality_internal.external_business_observation_outbox_v1 old_event
+    ON old_event.event_id=b.event_id AND old_event.owner_id=b.owner_id
+    AND old_event.source_provider=b.source_system AND old_event.source_ref=b.source_ref
+    AND old_event.evidence_receipt_sha256=b.evidence_receipt_sha256
+  WHERE b.owner_id=NEW.owner_id AND b.scope_id=NEW.scope_id AND b.scope_revision=NEW.scope_revision
+    AND b.grant_activated_at=NEW.grant_activated_at AND b.source_system=NEW.source_system AND b.source_ref=NEW.source_ref
+    AND b.event_id<>NEW.event_id AND b.revoked_at IS NULL AND b.expires_at>seen
+    AND old_event.known_at<a.known_at AND p.recorded_at<a.known_at
+    AND old_event.observation<>a.observation AND old_event.evidence_receipt_sha256<>a.evidence_receipt_sha256
+    AND p.verifier_readback->>'standing'='CURRENT_VERIFIED'
+    AND p.verifier_readback->>'owner_id'=NEW.owner_id::text
+    AND p.verifier_readback->>'target_receipt_sha256'=b.evidence_receipt_sha256
+    AND p.verifier_readback->>'receipt_sha256' ~ '^sha256:[a-f0-9]{64}$'
+    AND NOT EXISTS(
+      SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 c
+      WHERE c.target_event_id=p.target_event_id
+        AND c.prior_verifier_receipt_sha256=p.verifier_readback->>'receipt_sha256')
+  ORDER BY p.recorded_at DESC,p.target_event_id
+  LIMIT 16
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END $recheck$;
+REVOKE ALL ON FUNCTION reality_internal.stage_external_verifier_recheck_candidates_v1()
+ FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS external_verifier_stage_recheck_v1 ON reality_internal.external_observation_source_scope_v1;
+CREATE TRIGGER external_verifier_stage_recheck_v1 AFTER INSERT
+ ON reality_internal.external_observation_source_scope_v1 FOR EACH ROW
+ EXECUTE FUNCTION reality_internal.stage_external_verifier_recheck_candidates_v1();
+
+
+-- Repeated reversals of distinct claims using the exact same original verifier
+-- source are a review signal, never a declaration that the source is unreliable.
+CREATE TABLE IF NOT EXISTS reality_internal.external_verifier_source_challenge_v1(
+  correction_id uuid PRIMARY KEY REFERENCES reality_internal.external_outcome_verdict_correction_v1(correction_id),
+  owner_id uuid NOT NULL,
+  scope_id uuid NOT NULL,
+  scope_revision text NOT NULL,
+  grant_activated_at timestamptz NOT NULL,
+  verifier_source_system text NOT NULL,
+  verifier_source_ref text NOT NULL,
+  target_claim_sha256 text NOT NULL,
+  correction_evidence_sha256 text NOT NULL,
+  prior_distinct_correction_id uuid REFERENCES reality_internal.external_outcome_verdict_correction_v1(correction_id),
+  known_at timestamptz NOT NULL
+);
+ALTER TABLE reality_internal.external_verifier_source_challenge_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_verifier_source_challenge_v1 FROM PUBLIC,anon,authenticated,service_role;
+CREATE INDEX IF NOT EXISTS external_verifier_source_challenge_basis_v1
+ ON reality_internal.external_verifier_source_challenge_v1(
+  owner_id,scope_id,scope_revision,grant_activated_at,verifier_source_system,verifier_source_ref,known_at DESC);
+
 -- The correction and affected-decision work are one transaction. Nothing
 -- here dispatches a model, replaces the previous advisory, or authorizes action.
 CREATE TABLE IF NOT EXISTS reality_internal.external_universe_verdict_reconsideration_v1(
@@ -318,6 +418,25 @@ BEGIN
   INSERT INTO reality_internal.external_outcome_verdict_correction_v1(
    owner_id,target_event_id,source_grant_id,prior_verifier_receipt_sha256,receipt_sha256,proof,known_at)
    VALUES(p_owner,p_event,p_grant,previous_receipt,proof_receipt,p_proof,stamp) RETURNING * INTO saved;
+
+  -- Only the first independent reversal of a confirmed claim contributes to
+  -- the original source cohort. Distinct receipts do not imply distinct trust roots.
+  IF previous_receipt=first_verdict->>'receipt_sha256' AND previous_check='MATCH'
+   AND p_proof->>'outcome_check'='CONTRADICTS' THEN
+   INSERT INTO reality_internal.external_verifier_source_challenge_v1(
+    correction_id,owner_id,scope_id,scope_revision,grant_activated_at,verifier_source_system,
+    verifier_source_ref,target_claim_sha256,correction_evidence_sha256,prior_distinct_correction_id,known_at)
+   SELECT saved.correction_id,p_owner,source_scope.scope_id,source_scope.scope_revision,
+    source_scope.grant_activated_at,first_verdict->>'source_system',first_verdict->>'source_ref',
+    g.target_claim_sha256,p_proof->>'source_receipt_sha256',(
+     SELECT c.correction_id FROM reality_internal.external_verifier_source_challenge_v1 c
+     WHERE c.owner_id=p_owner AND c.scope_id=source_scope.scope_id AND c.scope_revision=source_scope.scope_revision
+      AND c.grant_activated_at=source_scope.grant_activated_at AND c.verifier_source_system=first_verdict->>'source_system'
+      AND c.verifier_source_ref=first_verdict->>'source_ref'
+      AND c.target_claim_sha256<>g.target_claim_sha256 AND c.correction_evidence_sha256<>p_proof->>'source_receipt_sha256'
+      AND c.known_at<stamp
+     ORDER BY c.known_at DESC,c.correction_id LIMIT 1),stamp;
+  END IF;
   INSERT INTO reality_internal.external_universe_verdict_reconsideration_v1(
    correction_id,decision_event_id,decision_receipt_sha256,source_scope_id,source_scope_revision,grant_activated_at)
   WITH RECURSIVE scoped_decisions AS NOT MATERIALIZED (
