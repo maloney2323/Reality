@@ -27,8 +27,18 @@ export function bindCalendarEvidenceQueue({invokeLedger,queue,readScopedProvider
    readChannel:channel=>invokeLedger('read',channel,{}),
    enqueueExact:async wake=>{
     const saved=await call('enqueue',wake);
-    if(matches(saved,wake)&&['CALENDAR_WAKE_RECORDED','CALENDAR_WAKE_ALREADY_RECORDED'].includes(saved.status))
+    if(!matches(saved,wake)||!['CALENDAR_WAKE_RECORDED','CALENDAR_WAKE_ALREADY_RECORDED'].includes(saved.status))
+     return saved;
+    try{await publish(CALENDAR_EVIDENCE_TOPIC,wake,wake.wake_sha256);}
+    catch(firstFailure){
+     // The transactional wake is already present. One immediate retry
+     // revalidates the original watch/delegation and uses the exact same
+     // idempotency key, including when only the first response was lost.
+     // Persistent errors still return 503 so the provider can redeliver.
+     const current=await call('enqueue',wake);
+     if(!matches(current,wake)||current.status!=='CALENDAR_WAKE_ALREADY_RECORDED')throw firstFailure;
      await publish(CALENDAR_EVIDENCE_TOPIC,wake,wake.wake_sha256);
+    }
     return saved;
    }});
  }
