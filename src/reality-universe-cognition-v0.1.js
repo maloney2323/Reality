@@ -520,7 +520,7 @@ export function projectStandaloneInquiryHorizons(rows) {
  if(!anchor)return null;
  const cutoff=Date.parse(anchor.known_at);
  const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
- const independentlyChecked=[],lateIndependentChecks=[];
+ const independentlyChecked=[],lateIndependentChecks=[],unknownVerificationKnowledgeTime=[];
  const causalInTime=[],causalAfterAnchor=[],byExactPremise=new Map();
  for(const row of [anchor,...related]){
   const known=Date.parse(row.known_at);
@@ -530,18 +530,19 @@ export function projectStandaloneInquiryHorizons(rows) {
   else if(effective<cutoff)earlierEffective.push(row.id);
   else if(effective>cutoff)futureEffectiveClaims.push(row.id);
   if(row.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME'){
-   const learned=Date.parse(row.verification_known_at??row.verified_at);
+   const learned=Date.parse(row.verification_known_at);
    const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at,
     ...(row.verification_known_at==null?{}:{verification_known_at:row.verification_known_at})};
    // The independent check and when its result became knowable are distinct.
    // A late correction is not historical knowledge merely because it occurred earlier.
-   (learned>cutoff?lateIndependentChecks:independentlyChecked).push(check);
+   (!Number.isFinite(learned)||!Number.isFinite(cutoff)?unknownVerificationKnowledgeTime:
+    learned>cutoff?lateIndependentChecks:independentlyChecked).push(check);
    // A premise has its own knowledge time; it is not part of the older outcome.
    const premises=row.forecast_comparison?.independently_checked_causal_premises??row.checked_causal_premises;
    if(Array.isArray(premises))for(const premise of premises){
     if(premise?.scope!=='EXACT_CHECKED_PREMISE_ONLY'||!/^sha256:[0-9a-f]{64}$/.test(premise.verdict_ref||'')||
        !Number.isSafeInteger(premise.known_at)||!Number.isFinite(new Date(premise.known_at).getTime())||
-       !Number.isFinite(learned)||premise.known_at<learned||
+       !Number.isFinite(cutoff)||!Number.isFinite(learned)||premise.known_at<learned||
        !['CONFIRMED','DISPROVEN'].includes(premise.claim_disposition)||
        !['ORIGIN_RELATION_UNKNOWN','COMMON_RECORDED_ORIGIN','DISTINCT_RECORDED_ROOTS'].includes(premise.evidence_origin_relationship)||
        premise.origin_independence_established!==false)continue;
@@ -586,6 +587,7 @@ export function projectStandaloneInquiryHorizons(rows) {
   past:{known_before_anchor:past,earlier_effective_time:earlierEffective,
    independently_checked_outcomes:independentlyChecked},
   present:{known_at_or_after_anchor:present,independent_checks_after_anchor:lateIndependentChecks,
+   independent_checks_knowledge_time_unknown:unknownVerificationKnowledgeTime,
    effective_time_unknown:unknownEffective,
    source_window_is_bounded:true},
   future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},
