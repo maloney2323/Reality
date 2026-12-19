@@ -1,6 +1,9 @@
 \set ON_ERROR_STOP on
 -- Run in an empty, disposable PostgreSQL database only.
+\if :{?ppf_shared_transaction}
+\else
 begin;
+\endif
 do $roles$ begin
  if not exists(select 1 from pg_roles where rolname='anon') then create role anon;end if;
  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated;end if;
@@ -8,7 +11,7 @@ do $roles$ begin
  if not exists(select 1 from pg_roles where rolname='service_role' and rolbypassrls)
  then raise exception 'the disposable PostgreSQL fixture requires a Supabase-like service role';end if;
 end $roles$;
-create schema reality_internal;
+create schema if not exists reality_internal;
 grant usage on schema reality_internal to service_role;
 -- The preexisting legacy migration only needs to observe one watchdog config.
 -- There is no scheduler, notification, or deployment in this test database.
@@ -30,8 +33,13 @@ $fn$;
 \ir ../supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
 \ir ../supabase/migrations/20261117_owner_capability_employee_schedule_v1.sql
 \ir ../supabase/migrations/20261117_capability_scheduled_inquiry_execution_v1.sql
+\if :{?ppf_shared_transaction}
+\ir ../sql/reality-ppf-passive-runtime-routines-v1.sql
+\ir ../sql/reality-ppf-passive-runtime-routines-v1.sql
+\else
 \ir ../sql/reality-exact-standing-capability-inquiry-broker-v1.sql
 \ir ../sql/reality-exact-standing-capability-inquiry-broker-v1.sql
+\endif
 
 do $privileges$ begin
  if has_function_privilege('anon','public.reality_exact_standing_capability_inquiry_v1(text,jsonb)','EXECUTE')
@@ -211,4 +219,7 @@ begin
  then raise exception 'a retried delivery did not observe the same original receipt: %',r;end if;
 end $test$;
 reset role;
+\if :{?ppf_shared_transaction}
+\else
 rollback;
+\endif
