@@ -1,4 +1,6 @@
 import test from 'node:test';
+import chat from '../api/reality/personal-chat.js';
+import {establishVerifiedPasskeySession} from '../src/reality-private-chat-auth-v0.1.js';
 import assert from 'node:assert/strict';
 import {configureIsolatedExternalUniverse} from '../src/reality-isolated-external-universe-host-v1.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe-inquiry-queue-v1.js';
@@ -14,9 +16,10 @@ const business={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:id(3),event_id:id(
  source_ref:'provider:fixture-business:planned-check',evidence_receipt_sha256:h('b')};
 const expectedClaim='A scheduled fixture check is expected to pass during the authorized window.';
 const calendarClaim='The handover was moved to a later Calendar window; attendance and completion are unknown.';
+const gapClaim='A new workspace plan puts the label printer beside packing; this record does not describe whether inbound staff can still reach it.';
 const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
 
-function fixture(){
+function fixture({gap=false}={}){
  const clock={owner:calendar.owner_id,channel:id(5),attestation:'1'.repeat(64)};
  const exact={owner:business.owner_id,event:business.event_id,source_system:'fixture-business',
   source_ref:business.source_ref,receipt:business.evidence_receipt_sha256,scope_revision:h('2'),
@@ -46,13 +49,17 @@ function fixture(){
     assert.equal('objective' in data,false);
     assert.equal('shift_id' in data,false);
     const expected=!!data.forecast_offer;
-    assert.match(JSON.stringify(data),expected?/scheduled fixture check/:/handover was moved/);
+    assert.match(JSON.stringify(data),expected?/scheduled fixture check/:gap?/label printer/:/handover was moved/);
     assert.doesNotMatch(JSON.stringify(data),/verified-success|external result or proof|fixture-calendar-exact-read/);
     modelCalls.push(expected?'business':'calendar');
     if(!expected&&invalidateCalendarAfterReview)calendarUnavailable=true;
     return Response.json({status:'completed',output_text:JSON.stringify({
+     ...(gap?{reason:'The workspace change might reduce walking during packing; the supplied plan does not establish inbound access.',
+      evidence_ids:['evidence_1'],materiality:{significance:'SUPPORTED_OPERATIONAL_IMPLICATION',findings:[{
+       kind:'MATERIAL_UNCERTAINTY',finding:'Could packing use the nearer printer without making it harder for inbound staff to print?',
+       reconsider_if:'A floor plan or an independent walk-through clarifies inbound access.',evidence_ids:['evidence_1'],temporal_links:[]}]}}:{
      reason:expected?'The planned check can inform when the handover begins.':'A Calendar move does not establish the outcome.',
-     evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]}},
      check_basis:{value:'NO_MATERIAL_CHANGE',mode:'defer',next_step:'',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]},
      ...(expected?{forecast:{success_probability:0.7,expected_from:time(40000),expected_by:time(70000),
       decision_before:time(20000),decision_value:'Leave time to review the acceptance result.',
@@ -95,7 +102,7 @@ function fixture(){
    if(phase==='read')return Response.json({...scope,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
     observations:[{owner_id:a.owner_id,source_ref:a.source_ref,source_read_authorized:true,
      observation_receipt_sha256:a.evidence_receipt_sha256,evidence_basis_sha256:h('f'),known_at:time(-1000),
-     observation:calendarRoute?calendarClaim:expectedClaim}],
+     observation:calendarRoute?(gap?gapClaim:calendarClaim):expectedClaim}],
     ...(calendarRoute?{}:{forecast_offer:{offer_ref:h('c'),evidence_id:'evidence_1',
      outcome_claim:expectedClaim,available_until:time(360000),execution_authorized:false}})});
    assert.equal(phase,'record');
@@ -103,7 +110,7 @@ function fixture(){
    else assert.equal(w.forecast_proposal.offer_ref,h('c'));
    const receipt={...scope,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
     basis_sha256:w.basis_sha256,decision_sha256:w.decision_sha256,decision:JSON.parse(w.decision_text),
-    decision_receipt_sha256:calendarRoute?h('d'):h('e'),...(calendarRoute?{}:{forecast_id:scope.claim_id})};
+    advisory_signal:w.advisory_signal,decision_receipt_sha256:calendarRoute?h('d'):h('e'),...(calendarRoute?{}:{forecast_id:scope.claim_id})};
    saved.set(a.event_id,receipt);
    return Response.json(receipt);
   }};
@@ -160,4 +167,70 @@ test('a missing exact Calendar revision cannot advertise a fresh read under the 
  const host=await configureIsolatedExternalUniverse(f.args);
  assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
  assert.deepEqual(f.modelCalls,['calendar']);
+});
+
+test('objective-free intake saves a conditional present-evidence gap and authenticated Chat surfaces it without a second model read',async()=>{
+ const f=fixture({gap:true}),host=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal((await host.callback(calendar,meta)).recovered,true);
+ const row=f.saved.get(calendar.event_id);
+ assert.equal(row.decision.mode,'defer');
+ assert.equal(row.forecast_id,undefined);
+ assert.match(row.advisory_signal.intake_transformation,/^tr:/);
+ assert.match(row.advisory_signal.output_transformation,/^tr:/);
+ const response=()=>({headers:{},setHeader(k,v){this.headers[k]=v;return this;},status(s){this.code=s;return this;},json(x){this.data=x;return this;}});
+ const keys={...f.env,REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,
+  REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url,
+  REALITY_UNIVERSE_PERSISTENCE_KEY:'synthetic-isolate-credential'};
+ const old=new Map(Object.keys(keys).map(k=>[k,process.env[k]])),fetchBefore=globalThis.fetch;
+ Object.assign(process.env,keys);
+ const reads=[];
+ let current=true;
+ globalThis.fetch=async(u,o)=>{
+  if(u===url+'/auth/v1/user')return Response.json({id:o.headers.authorization.endsWith('foreign')?business.owner_id:calendar.owner_id});
+  if(u===url+'/rest/v1/rpc/reality_read_owner_external_universe_advisories_v1'){
+   assert.equal(o.method,'POST'); // PostgREST RPC transport: function itself is read-only.
+   const {p_owner_id}=JSON.parse(o.body);
+   reads.push(p_owner_id);
+   return Response.json({owner_id:p_owner_id,coverage:'CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY',
+    items:current&&p_owner_id===calendar.owner_id?[{...row,known_at:time(-1000)}]:[]});
+  }
+  // The preexisting incident card can be unavailable independently. No
+  // provider model, outcome read, dispatch, or mutation may be requested.
+  if(u.startsWith(url+'/rest/v1/rpc/')&&u.includes('/reality_read_'))return Response.json(null);
+  assert.fail('unexpected effect '+u);
+ };
+ try{
+  const cookie=async tag=>{
+   const r=response();
+   await establishVerifiedPasskeySession(r,{access_token:'fixture-session-access-'+tag,
+    refresh_token:'fixture-session-refresh-'+tag,expires_in:3600});
+   return r.headers['Set-Cookie'].split(';')[0];
+  };
+  const request=async(c,extra={},headers={})=>{
+   const r=response();
+   await chat({method:'GET',headers:{...(c?{cookie:c}:{}),...headers},
+    query:{conversation_id:id(12),incident_readback:'1',...extra}},r);
+   return r;
+  };
+  const owner=await cookie('owner'),other=await cookie('foreign');
+  const denied=await request(null);assert.equal(denied.code,401);
+  const result=(await request(owner)).data.universe_discovery_readback;
+  assert.equal(result.items.length,1);assert.equal(result.independently_verified,false);
+  assert.equal(result.absence_established,false);assert.equal(result.execution_authorized,false);
+  assert.match(result.items[0].findings[0].finding,/Could packing/);
+  assert.equal(result.items[0].evidence_receipt_sha256,calendar.evidence_receipt_sha256);
+  assert.equal(result.items[0].question_or_suggestion,null);
+  assert.equal((await request(other)).data.universe_discovery_readback.items.length,0);
+  assert.equal((await request(other,{owner_id:calendar.owner_id})).data.universe_discovery_readback,null);
+  assert.equal((await request(owner,{}, {'sec-fetch-site':'cross-site'})).data.universe_discovery_readback,null);
+  current=false;
+  const superseded=(await request(owner)).data.universe_discovery_readback;
+  assert.deepEqual(superseded.items,[]);assert.equal(superseded.absence_established,false);
+  assert.deepEqual(reads,[calendar.owner_id,business.owner_id,calendar.owner_id]);
+  assert.deepEqual(f.modelCalls,['calendar']);
+ }finally{
+  globalThis.fetch=fetchBefore;
+  for(const [k,v]of old){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+ }
 });

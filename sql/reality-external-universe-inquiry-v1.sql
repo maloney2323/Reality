@@ -1624,6 +1624,17 @@ BEGIN
  common:=common||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',review.claim_id,
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
   'decision_receipt_sha256',receipt,'decision',decision,
+  'advisory_signal',CASE WHEN jsonb_typeof(p->'advisory_signal')='object'
+    AND p#>>'{advisory_signal,output_sha256}'=p->>'decision_sha256'
+    AND p#>>'{advisory_signal,intake_packet}' ~ '^rsp:[0-9a-f]{32}$'
+    AND p#>>'{advisory_signal,output_packet}' ~ '^rsp:[0-9a-f]{32}$'
+    AND p#>>'{advisory_signal,intake_transformation}' ~ '^tr:[0-9a-f]{32}$'
+    AND p#>>'{advisory_signal,output_transformation}' ~ '^tr:[0-9a-f]{32}$'
+    THEN jsonb_build_object('intake_packet',p#>>'{advisory_signal,intake_packet}',
+     'output_packet',p#>>'{advisory_signal,output_packet}',
+     'intake_transformation',p#>>'{advisory_signal,intake_transformation}',
+     'output_transformation',p#>>'{advisory_signal,output_transformation}',
+     'output_sha256',p#>>'{advisory_signal,output_sha256}') END,
   'experience_basis_sha256','sha256:'||encode(sha256(convert_to(experiences::text,'UTF8')),'hex'),
   'recorded_at',to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256')
@@ -2653,3 +2664,46 @@ BEGIN
      AND standing_capability_evidence_fingerprint ~ '^[a-f0-9]{64}$'));
  END IF;
 END $standing_pair$;
+
+-- Authenticated Chat passes the session owner, never a browser owner selector.
+-- This service-only projection does not use the mutating inquiry phases.
+CREATE OR REPLACE FUNCTION public.reality_read_owner_external_universe_advisories_v1(p_owner_id uuid)
+RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO '' AS $chat_advisory$
+ SELECT jsonb_build_object('owner_id',p_owner_id,
+  'coverage','CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY',
+  'items',coalesce(jsonb_agg(projected ORDER BY known_at DESC,event_id),'[]'::jsonb))
+ FROM (
+  SELECT a.known_at,a.event_id,jsonb_build_object(
+   'source_ref',a.source_ref,'known_at',a.known_at,
+   'evidence_receipt_sha256',a.evidence_receipt_sha256,
+   'decision_receipt_sha256',d.receipt->>'decision_receipt_sha256',
+   'decision',d.receipt->'decision','advisory_signal',d.receipt->'advisory_signal') AS projected
+  FROM reality_internal.external_business_observation_outbox_v1 a
+  JOIN reality_internal.external_universe_inquiry_v1 d ON d.event_id=a.event_id
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+     a.event_id,p_owner_id,a.evidence_receipt_sha256) s ON true
+  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=p_owner_id
+   AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.enabled
+   AND g.activated_at=s.grant_activated_at AND g.expires_at>pg_catalog.clock_timestamp()
+  WHERE a.owner_id=p_owner_id AND d.source_scope_id=s.scope_id
+   AND d.source_scope_revision=s.scope_revision AND d.grant_activated_at=s.grant_activated_at
+   AND d.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
+   AND (d.receipt#>>'{decision,mode}'='suggest' OR
+     (d.receipt#>>'{decision,mode}'='defer' AND jsonb_typeof(d.receipt#>'{decision,findings}')='array'
+      AND d.receipt#>'{decision,findings}'<>'[]'::jsonb))
+   AND d.receipt#>'{decision,evidence_ids}' ? 'evidence_1'
+   AND d.receipt#>>'{advisory_signal,output_sha256}'=d.receipt->>'decision_sha256'
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1 newer
+     JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+       newer.event_id,p_owner_id,newer.evidence_receipt_sha256) ns ON true
+     WHERE newer.owner_id=p_owner_id AND newer.source_ref=a.source_ref
+      AND newer.source_provider=a.source_provider AND newer.known_at>a.known_at
+      AND ns.scope_id=s.scope_id AND ns.scope_revision=s.scope_revision
+      AND ns.grant_activated_at=s.grant_activated_at)
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.external_outcome_verdict_correction_v1 c
+     WHERE c.owner_id=p_owner_id AND c.prior_verifier_receipt_sha256=ANY(d.basis_verifier_receipts))
+  ORDER BY a.known_at DESC,a.event_id LIMIT 5
+ ) bounded;
+$chat_advisory$;
+REVOKE ALL ON FUNCTION public.reality_read_owner_external_universe_advisories_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_read_owner_external_universe_advisories_v1(uuid) TO service_role;
