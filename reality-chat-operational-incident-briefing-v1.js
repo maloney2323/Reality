@@ -377,6 +377,52 @@
         card.append(node('p','',f.finding+' Revisit if: '+f.reconsider_if));
         for(const link of f.temporal_links||[])card.append(node('p','rx-owner-incidents-caption',link.assessment));
        }
+       const ask=node('details','rx-owner-incident-details');
+       ask.append(node('summary','','Ask Reality about this'));
+       const form=node('form','rx-owner-incidents-items');
+       const input=node('textarea','');
+       input.setAttribute('aria-label','Question about this saved discovery');
+       input.maxLength=2000;input.required=true;
+       const send=node('button','rx-owner-incidents-refresh','Ask about this discovery');
+       send.type='submit';
+       const reply=node('p','rx-owner-incidents-caption');
+       reply.setAttribute('aria-live','polite');
+       let attempt=null;
+       form.append(input,send,reply);ask.append(form);card.append(ask);
+       form.addEventListener('submit',async e=>{
+        e.preventDefault();
+        const question=String(input.value??'').trim();
+        if(!question||send.disabled||!isSigned()||id!==window.realityActiveConversationId?.()||
+           discovery.hidden)return;
+        const receipt=item.decision_receipt_sha256;
+        if(!/^sha256:[a-f0-9]{64}$/.test(receipt??''))return;
+        send.disabled=true;reply.textContent='Reading the exact saved advisory…';
+        try{
+         if(!attempt||attempt.question!==question){
+          const nonce=crypto.randomUUID();
+          const raw='discovery-question-v1|'+id+'|'+nonce+'|'+receipt;
+          const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),
+           x=>x.toString(16).padStart(2,'0')).join('');
+          const requestId=h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+          attempt={question,nonce,requestId};
+         }
+         const result=await fetch('/api/reality/personal-chat',{
+          method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(75000),
+          headers:{'content-type':'application/json',accept:'application/json'},
+          body:JSON.stringify({conversation_id:id,request_id:attempt.requestId,message:question,
+           discovery_question:{nonce:attempt.nonce,receipt_sha256:receipt}})});
+         const answered=await result.json().catch(()=>null);
+         if(!isSigned()||id!==window.realityActiveConversationId?.()||discovery.hidden)return;
+         if(!result.ok||answered?.ok!==true||answered.read_only_conversation!==true||
+            answered.continuity?.current_answer_persisted!==true||typeof answered.answer!=='string')
+          throw Error('EXACT_DISCOVERY_ANSWER_NOT_CONFIRMED');
+         reply.textContent=answered.answer;
+         if(typeof window.realityChatRefreshTranscript==='function')await window.realityChatRefreshTranscript();
+        }catch{
+         if(isSigned()&&id===window.realityActiveConversationId?.()&&!discovery.hidden)
+          reply.textContent='The exact discovery answer could not be confirmed. No source check or action was started.';
+        }finally{send.disabled=false;}
+       });
        discoveryItems.append(card);
       }
       if(!proof.items.length)discoveryItems.append(node('p','','No advisory in this limited readback.'));

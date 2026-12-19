@@ -1,4 +1,4 @@
-import {readOwnerExternalUniverseAdvisories} from '../../src/reality-owner-external-universe-chat-v1.js';
+import {readOwnerExternalUniverseAdvisories,readExactSelectedDiscovery,discoveryQuestionRequestId,isDiscoveryQuestionRequestId} from '../../src/reality-owner-external-universe-chat-v1.js';
 import {historicalPpfChatScopeDecision,historicalPpfBrokerGrantCheck} from '../../src/reality-isolated-ppf-historical-source-v1.js';
 import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-release-handoff-v1.js';
@@ -341,6 +341,7 @@ export default async function handler(req,res){
    fail('SAVED_WORK_ADVISORY_REQUEST_NOT_ALLOWED',403);
   if(req.method==='GET'&&String(req.query?.work_readback||'')==='1'||savedWorkAdvisory){
    const targetRequestId=String((savedWorkAdvisory?req.body?.request_id:req.query?.request_id)||'');
+   if(isDiscoveryQuestionRequestId(targetRequestId))fail('EXACT_DISCOVERY_DISALLOWS_WORK_RESUME',403);
    if(!validUuid(targetRequestId))fail('CHAT_REQUEST_ID_INVALID',400);
    const exact=await readPrivateChatRequest(session,{
     conversationId,requestId:targetRequestId});
@@ -443,6 +444,18 @@ export default async function handler(req,res){
   if(!validUuid(requestId)||!text||text.length>6000)fail('CHAT_MESSAGE_INVALID',400);
   // This field originates only from the signed-in USER's explicit UI action,
   // never from the LLM, conversation text, reviewer or default prompt parser.
+  const discoveryQuestion=req.body?.discovery_question;
+  let selectedDiscovery=null;
+  if(discoveryQuestion!==undefined||isDiscoveryQuestionRequestId(requestId)){
+   if(!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
+      !discoveryQuestion||Object.keys(discoveryQuestion).sort().join(',')!=='nonce,receipt_sha256'||
+      Object.keys(req.body).some(k=>!['conversation_id','request_id','message','discovery_question'].includes(k))||
+      discoveryQuestionRequestId({conversationId,nonce:discoveryQuestion.nonce,receipt:discoveryQuestion.receipt_sha256})!==requestId)
+    fail('EXACT_DISCOVERY_QUESTION_SCOPE_INVALID',409);
+   selectedDiscovery=await readExactSelectedDiscovery({session,db:resolvePrivateConversationDatabase(session),
+    receipt:discoveryQuestion.receipt_sha256});
+   if(!selectedDiscovery)fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
+  }
   const goalCommand=req.body?.goal_command;
   if(goalCommand!==undefined&&goalCommand!==null&&
      goalCommand!=='SET_ACTIVE'&&goalCommand!=='START_DETOUR')
@@ -483,7 +496,7 @@ export default async function handler(req,res){
   // Text never selects another intelligence pipeline. The only separate
   // transaction is an explicit authenticated UI command that changes a goal.
   const readOnlyTurn=goalCommand==null;
-  const workInstruction=!isProportionalReadOnlyChat({message:text});
+  const workInstruction=!selectedDiscovery&&!isProportionalReadOnlyChat({message:text});
   // Qualify the existing signed work-intake environment BEFORE saving a
   // consequential instruction. This is a precondition for admission, not a
   // second cognition route or a grant of execution authority.
@@ -565,6 +578,27 @@ export default async function handler(req,res){
   // The immutable saved row fixes identity across retry and publication.
   const originSignal=Universe.receiveAuthenticatedOrigin({message:text,requestId,
    sourceRef:recordedUser.source_ref,observedAt:recordedUser.created_at});
+  if(selectedDiscovery){
+   stage='EXACT_DISCOVERY_READ_ONLY_REASONING';
+   const current=()=>readExactSelectedDiscovery({session,db:isolated,receipt:discoveryQuestion.receipt_sha256});
+   const same=value=>value&&JSON.stringify(value)===JSON.stringify(selectedDiscovery);
+   if(!same(await current()))fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
+   const explanation=await generateProportionalReadOnlyReply({
+    message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
+    selectedDiscovery,worldlineId:scopedRoot,apiKey:key,model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'
+   });
+   if(!same(await current()))fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
+   const answer=explanation.answer+'\n\nThis explains an unverified discovery. No new source check was performed and no action was authorized.';
+   const finalSignal=universe.contribute({message:text,answer,requestId,sourceRef:recordedUser.source_ref,originSignal});
+   const publication=await publishPrivateConversationReply(session,{
+    conversationId,requestId,sourceRef:recordedUser.source_ref,text:answer,db:isolated});
+   if(!publication)fail('EXACT_DISCOVERY_REPLY_NOT_CONFIRMED',503);
+   return res.status(200).json({ok:true,conversation_id:conversationId,original_request_id:requestId,answer,
+    read_only_conversation:true,selected_discovery_receipt_sha256:selectedDiscovery.decision_receipt_sha256,
+    provider_read_performed:false,independently_verified:false,execution_authorized:false,
+    final_signal_integrity:finalSignal,continuity:{current_answer_persisted:true,
+     history_source:'AUTHENTICATED_SUPABASE_RLS'}});
+  }
   if(readOnlyTurn&&String(req.headers?.accept||'').includes('application/x-ndjson')&&
      typeof res.write==='function'&&typeof res.end==='function'){
    live={conversation_id:conversationId,request_id:requestId};

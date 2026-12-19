@@ -1,3 +1,4 @@
+import {isDiscoveryQuestionRequestId} from './reality-owner-external-universe-chat-v1.js';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha=/^sha256:[a-f0-9]{64}$/;
 const sourcePattern=/^supabase:reality_chat_messages:([a-f0-9-]{36})$/;
@@ -14,7 +15,7 @@ function sourceFor({session,db,env,conversationId,requestId,source,fetchImpl}){
  if(!chatVerifiedExperienceAvailable(env)||db?.project!==isolate||
     db?.strictSecrets!==true||db.url!==session?.config?.url||
     db.url!=='https://'+isolate+'.supabase.co'||!db.secretKey||
-    !uuid.test(session?.user_id??'')||!uuid.test(conversationId??'')||!uuid.test(requestId??'')||
+    !uuid.test(session?.user_id??'')||!uuid.test(conversationId??'')||!uuid.test(requestId??'')||isDiscoveryQuestionRequestId(requestId)||
     source?.role!=='user'||typeof fetchImpl!=='function')return null;
  const id=sourcePattern.exec(source.source_ref??'')?.[1];
  return uuid.test(id??'')?id:null;
