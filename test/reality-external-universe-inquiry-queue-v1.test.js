@@ -271,3 +271,57 @@ test('ordinary discovery is durable before optional verifier and standing failur
  assert.equal(after.execution_authorized,false);assert.equal(reviews,1);
  assert.deepEqual(events.slice(4),['recover','optional-verifier','optional-standing']);
 });
+
+test('local admitted observations and independent lessons remain distinct across contradiction and withdrawal',async()=>{
+ const notice={...delivery,source_ref:'provider:operations:handover'};
+ const base={...common,...notice};
+ const row=(source_ref,observation,receipt,known_at)=>({owner_id:notice.owner_id,source_ref,observation,known_at,
+  source_read_authorized:true,observation_receipt_sha256:receipt,evidence_basis_sha256:sha('a')});
+ const anchor=row(notice.source_ref,'The new handover was reported as complete.',notice.evidence_receipt_sha256,at);
+ const companion=row('provider:warehouse:handover','The local work record reports missing inventory.',sha('c'),'2026-03-01T10:00:00.000Z');
+ const claim='An earlier handover completed without a stock check.';
+ const learned={observation:{owner_id:notice.owner_id,source_ref:'provider:operations:historical',
+  observation_id:uuid(62),receipt_sha256:sha('4'),claim,known_at:'2026-02-28T00:00:00.000Z',
+  source_read_authorized:true},verification:{owner_id:notice.owner_id,source_ref:'provider:auditor:historical',
+  verification_id:uuid(63),receipt_sha256:sha('5'),target_observation_id:uuid(62),target_receipt_sha256:sha('4'),
+  target_claim_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(claim)).digest('hex'),
+  verified_at:'2026-02-28T00:01:00.000Z',known_at:'2026-02-28T00:04:00.000Z',schema:'reality-independent-external-outcome-readback-v1',
+  standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}};
+ for(const withdrawn of ['none','local-admission','verification']){
+  let reads=0,records=0,reviews=0;
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at),
+   async invokeLedger(phase,request){
+    if(phase==='claim')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true,follow_up_model_reserved:false};
+    if(phase==='read'){
+     const initial=++reads===1;
+     return {...base,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+      observations:initial||withdrawn!=='local-admission'?[anchor,companion]:[anchor],
+      external_experiences:initial||withdrawn!=='verification'?[learned]:[]};
+    }
+    assert.equal(phase,'record');records++;
+    return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('d'),
+     decision:JSON.parse(request.decision_text)};
+   },async review({evidence,universePPF}){
+    reviews++;
+    assert.equal(evidence.length,3);
+    const [reported,related,history]=evidence.map(x=>JSON.parse(x.observation));
+    assert.match(reported.untrusted_observation,/reported as complete/);
+    assert.match(related.untrusted_observation,/missing inventory/);
+    assert.equal(related.kind,undefined);
+    assert.equal(history.kind,'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME');
+    assert.equal(history.disposition,'DISPROVEN');
+    assert.equal(history.current_applicability_verified,false);
+    assert.deepEqual(universePPF.evidence_horizons.past.independently_checked_outcomes,[{id:'evidence_3',
+     disposition:'DISPROVEN',verified_at:'2026-02-28T00:01:00.000Z',verification_known_at:'2026-02-28T00:04:00.000Z'}]);
+    return {mode:'defer',reason:'The conflicting current reports do not establish completion.',next_step:'',
+     evidence_ids:evidence.map(x=>x.id)};
+   }});
+  const result=await handler(notice,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  assert.equal(reviews,1,withdrawn);
+  assert.equal(records,withdrawn==='none'?1:0,withdrawn);
+  assert.equal(result.status,withdrawn==='none'?'UNIVERSE_WAKE_DECISION_RECORDED':'UNIVERSE_WAKE_BASIS_CHANGED',withdrawn);
+  assert.equal(result.execution_authorized,false);
+ }
+});
