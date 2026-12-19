@@ -28,7 +28,7 @@ function fixture(){
   REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY:JSON.stringify(clock),
   REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION:JSON.stringify(exact),
   REALITY_ISOLATE_CALENDAR_EXACT_ACCESS:JSON.stringify({owner_id:clock.owner,channel_id:clock.channel,
-   connection_id:id(6),calendar_id:'fixture-calendar',scope:'https://www.googleapis.com/auth/calendar.events.readonly',
+   connection_id:id(6),channel_revision:h('6'),calendar_id:'fixture-calendar',scope:'https://www.googleapis.com/auth/calendar.events.readonly',
    access_token:'fixture-calendar-exact-read',expires_at:time(3600000)})
  };
  const counts=new Map(),saved=new Map(),modelCalls=[];
@@ -82,7 +82,10 @@ function fixture(){
     return Response.json(null);
    }
    assert.equal(w.event_id,a.event_id);
-   if(phase==='claim'&&calendarRoute)assert.equal(w.fresh_calendar_available,true);
+   if(phase==='claim'&&calendarRoute){
+    const access=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||'null');
+    assert.equal(w.fresh_calendar_available,access?.channel_revision?true:undefined);
+   }
    if(!calendarRoute)assert.equal(Object.hasOwn(w,'fresh_calendar_available'),false);
    if(calendarRoute&&calendarUnavailable)return Response.json(null);
    const scope={...a,...confine,claim_id:calendarRoute?id(7):id(8)};
@@ -137,4 +140,24 @@ test('exact Calendar correction cannot request a fresh provider read, and a miss
  const onlyBusiness=await configureIsolatedExternalUniverse(f.args);
  assert.equal((await onlyBusiness.callback(calendar,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
  assert.equal(f.routes.length,1);
+});
+
+test('a malformed optional Calendar binding cannot widen or block disjoint exact business evidence',async()=>{
+ const f=fixture();f.env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY='not-a-watch';
+ const host=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.equal(f.routes.length,0);
+ assert.equal((await host.callback(business,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.deepEqual(f.modelCalls,['business']);
+ assert.ok(f.routes.every(([route])=>route==='business'));
+});
+
+test('a missing exact Calendar revision cannot advertise a fresh read under the existing watch',async()=>{
+ const f=fixture();
+ const access=JSON.parse(f.env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS);
+ delete access.channel_revision;
+ f.env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS=JSON.stringify(access);
+ const host=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.deepEqual(f.modelCalls,['calendar']);
 });

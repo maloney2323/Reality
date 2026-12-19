@@ -44,8 +44,12 @@ function boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,conne
  let calendarAccess;
  try{calendarAccess=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||'null')}catch{throw unavailable()}
  const readScopedProviderAccess=calendarAccess?.owner_id===owner&&calendarAccess.channel_id===channel&&
-  uuid.test(calendarAccess.connection_id??'')&&typeof calendarAccess.calendar_id==='string'&&
-  typeof calendarAccess.access_token==='string'&&calendarAccess.scope==='https://www.googleapis.com/auth/calendar.events.readonly'&&
+  uuid.test(calendarAccess.connection_id??'')&&/^sha256:[a-f0-9]{64}$/.test(calendarAccess.channel_revision??'')&&
+  typeof calendarAccess.calendar_id==='string'&&calendarAccess.calendar_id.length>0&&calendarAccess.calendar_id.length<=512&&
+  calendarAccess.calendar_id!=='primary'&&!/[/?#\\\x00-\x1f\x7f]/.test(calendarAccess.calendar_id)&&
+  !['.','..'].includes(calendarAccess.calendar_id)&&typeof calendarAccess.access_token==='string'&&
+  calendarAccess.access_token.length>0&&calendarAccess.access_token.length<=4096&&
+  calendarAccess.scope==='https://www.googleapis.com/auth/calendar.events.readonly'&&
   Date.parse(calendarAccess.expires_at)>now()?async(op,provider_event_id)=>{
    if(op.owner_id!==owner||op.channel_id!==channel||op.connection_id!==calendarAccess.connection_id||
       op.channel_revision!==calendarAccess.channel_revision||Date.parse(calendarAccess.expires_at)<=now())return null;
@@ -78,8 +82,11 @@ export async function configureIsolatedExternalUniverse({
   // The single queue may serve two separately authorized source families.
   // A Calendar locator never enters an exact business/release broker, nor
   // can a business locator borrow a watch or its fresh-read credential.
-  const calendar=!env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY?null:
-   boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable});
+  let calendar=null;
+  if(env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY){
+   try{calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable});}
+   catch{ /* A broken watch does not authorize fallback or disable disjoint exact work. */ }
+  }
   const bindings=[];
   for(const [raw,business] of [[env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION,false],
                               [env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION,true]]){
