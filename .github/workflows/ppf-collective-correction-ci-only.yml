@@ -1,15 +1,15 @@
-name: PPF durable reviewer and signed Reality Chat (CI only)
+name: PPF collective evidence and corrected Reality Chat (CI only)
 on:
   push:
-    branches: [qualification/ppf-durable-native-4ae1ff8]
+    branches: [qualification/ppf-collective-correction-4ae1ff8]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   ppf-github-discovery-native:
-    if: github.ref == 'refs/heads/qualification/ppf-durable-native-4ae1ff8'
+    if: github.ref == 'refs/heads/qualification/ppf-collective-correction-4ae1ff8'
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:17
@@ -56,36 +56,22 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-draft-reconsideration-v1.sql
           PPF_DURABLE_DRAFT_FIXTURE=1 node --test test/reality-isolate-github-discovery-runtime-v1.mjs
 
-  ppf-github-owner-consent-native:
-    if: github.ref == 'refs/heads/qualification/ppf-durable-native-4ae1ff8'
-    runs-on: ubuntu-latest
-    timeout-minutes: 16
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: qualification-fixture-only
-          POSTGRES_DB: reality_github_owner_consent_fixture
-        ports: [5432:5432]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 15
-    env:
-      PGHOST: 127.0.0.1
-      PGPORT: '5432'
-      PGUSER: postgres
-      PGPASSWORD: qualification-fixture-only
-      PGDATABASE: reality_github_owner_consent_fixture
-    steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 4ae1ff87d101de4b49f85c13430d5dd4b75e8360
+          path: exact-qualification-files
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Qualify exact review approval interpretation and revoke plus owner session boundaries
-        run: PPF_QUALIFY_EXISTING_PREVIEW=1 node --test test/reality-isolate-github-consent-runtime-v1.mjs
+      - name: Qualify both PPF connections without model or hosted access
+        run: |
+          cp exact-qualification-files/sql/*.sql sql/
+          cp exact-qualification-files/test/* test/
+          cmp <(git show HEAD:src/reality-governed-auto-trigger-v1.0.js) src/reality-governed-auto-trigger-v1.0.js
+          if node --test test/reality-isolated-verified-correction-chat-loop-v1.test.js > /tmp/correction-baseline.log 2>&1; then cat /tmp/correction-baseline.log; exit 1; fi
+          grep -q 'lost receipt reply' /tmp/correction-baseline.log
+          cp exact-qualification-files/src/reality-governed-auto-trigger-v1.0.js src/
+          node --test test/reality-isolated-verified-correction-chat-loop-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
+          psql -X -v ON_ERROR_STOP=1 -f sql/qualification-baseline-external-inquiry-readback.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-current-correction-chat-v1.sql
+          if psql -X -v ON_ERROR_STOP=1 -v apply_collective_patch=false -f test/reality-isolate-ppf-collective-adaptive-read-v1.pg.sql > /tmp/collective-baseline.log 2>&1; then cat /tmp/collective-baseline.log; exit 1; fi
+          cat /tmp/collective-baseline.log
+          grep -q 'one exact collective follow-up was not reserved' /tmp/collective-baseline.log
+          psql -X -v ON_ERROR_STOP=1 -v apply_collective_patch=true -f test/reality-isolate-ppf-collective-adaptive-read-v1.pg.sql
