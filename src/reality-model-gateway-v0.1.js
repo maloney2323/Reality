@@ -726,7 +726,11 @@ async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,
   if(!includeResponseIdentity)return result;
   if(!/^resp_[A-Za-z0-9_-]+$/.test(body.id||'')||typeof body.model!=='string')return null;
   return {...result,model_response_id:body.id,model_id:body.model};
- }catch{return null}
+ }catch(error){
+  // Retry the existing delivery only to read the already reserved response.
+  if(error?.message==='PPF_OPENAI_TRIAL_RESPONSE_READBACK_UNCONFIRMED')throw error;
+  return null;
+ }
 }
 
 

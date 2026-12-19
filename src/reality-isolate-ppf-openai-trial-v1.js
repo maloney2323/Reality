@@ -58,13 +58,13 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
   db?.strictSecrets!==true||db?.project!==project||
   db?.url!=='https://'+project+'.supabase.co'||!db?.secretKey)
   throw fail('PPF_OPENAI_TRIAL_SCOPE_NOT_CURRENT');
- const rpc=async fields=>{
+ const rpc=async (fields, routine='reality_isolate_reserve_ppf_openai_trial_v1')=>{
   try{
-   const r=await fetchImpl(db.url+'/rest/v1/rpc/reality_isolate_reserve_ppf_openai_trial_v1',{
+   const r=await fetchImpl(db.url+'/rest/v1/rpc/'+routine,{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4000),
     headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
     body:JSON.stringify({p_capability:trial.attestation,p_trial:trial.trial,p_owner:owner,
-     p_deployment:trial.deployment,p_lane:lane,...fields})});
+     p_deployment:trial.deployment,...(routine==='reality_isolate_reserve_ppf_openai_trial_v1'?{p_lane:lane}:{}),...fields})});
    return r.ok?await r.json():null;
   }catch{return null;}
  };
@@ -96,6 +96,16 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
   const generation=JSON.stringify({...samePrompt,max_output_tokens,store:false,service_tier:'default'});
   const fingerprint=digest(generation);
   const fields={p_request_sha256:fingerprint,p_max_output_tokens:max_output_tokens};
+  const readback=(action,details={})=>rpc({
+   p_phase:action==='read'?'provider_checkpoint_read':'provider_checkpoint_write',
+   p_payload:{request_sha256:fingerprint,...details}
+  },'reality_isolate_github_evidence_intake_v1');
+  if(lane==='universe'){
+   const previous=await readback('read');
+   if(previous?.state==='COMPLETED')return Response.json(previous.response);
+   if(previous?.state==='HELD')return new Response(null,{status:409});
+   if(previous?.state!=='NEW')throw fail('PPF_OPENAI_TRIAL_RESPONSE_READBACK_UNCONFIRMED');
+  }
   const current=await rpc({...fields,p_attempt:null,p_input_tokens:null});
   if(current?.status!=='TOKEN_COUNT_ONLY'||current.trial_id!==trial.trial||current.request_sha256!==fingerprint)
    throw fail('PPF_OPENAI_TRIAL_CAP_OR_AUTHORITY_UNAVAILABLE');
@@ -116,6 +126,29 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
    throw fail('PPF_OPENAI_TRIAL_CAP_OR_AUTHORITY_UNAVAILABLE');
   // No refund, reconstruction, provider retry or dispatch after a lost
   // reservation reply. A possible billed generation consumes this ceiling.
-  return provider(URL,generation,signal);
+  if(lane!=='universe')return provider(URL,generation,signal);
+  let state='PROVIDER_OUTCOME_UNKNOWN', completed=null;
+  try{
+   const response=await provider(URL,generation,signal);
+   if(!response.ok)state='PROVIDER_HTTP_FAILURE';
+   else{
+    const body=await response.json();
+    const value=body.output?.filter(item=>item.type==='message').flatMap(item=>item.content??[])
+     .filter(item=>item.type==='output_text').map(item=>item.text).join('');
+    if(body.status==='completed'&&body.model===PPF_TRIAL_MODEL&&/^resp_[A-Za-z0-9_-]{1,120}$/.test(body.id||'')
+      &&typeof value==='string'&&value.length>0&&Buffer.byteLength(value)<=16000){
+     JSON.parse(value);
+     completed={id:body.id,model:body.model,status:'completed',
+      output:[{type:'message',content:[{type:'output_text',text:value}]}]};
+     state='COMPLETED';
+    }else state='PROVIDER_RESPONSE_NOT_USABLE';
+   }
+  }catch{ /* No provider replay or raw error/body retention. */ }
+  const record={attempt_id:attempt,state,response:completed};
+  let saved=await readback('save',record);
+  // One idempotent Ledger retry is not a provider retry.
+  if(saved?.state!==state)saved=await readback('save',record);
+  if(saved?.state!==state)throw fail('PPF_OPENAI_TRIAL_RESPONSE_READBACK_UNCONFIRMED');
+  return completed?Response.json(completed):new Response(null,{status:409});
  }};
 }
