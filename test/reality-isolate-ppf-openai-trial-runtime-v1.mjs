@@ -355,7 +355,14 @@ test('mixed native lanes atomically share cap; duplicate, owner, deployment and 
  });
  assert.equal(await concurrent(statement('chat',100,1000,'dpl_OtherDeployment')),null);
  assert.equal(await concurrent(statement('universe',101,1000,d,id(5))),null);
- assert.equal(await concurrent(statement('chat',102,75000)),null);
+ assert.equal(await concurrent(statement('chat',102,75001)),null);
+ sql("UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET approved_at=clock_timestamp()-interval '20 minutes',expires_at=clock_timestamp()-interval '10 minutes'");
+ assert.equal(await concurrent(statement('chat',124)),null);
+ sql("UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET approved_at=clock_timestamp(),expires_at=clock_timestamp()+interval '10 minutes'");
+ const prior=Number(sql('select reserved_microusd from reality_internal.isolate_ppf_openai_trial_v1'));
+ sql('UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET reserved_microusd=999990');
+ assert.equal(await concurrent(statement('universe',125)),null);
+ sql('UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET reserved_microusd='+prior);
  const pair=await Promise.all([concurrent(statement('chat',103)),concurrent(statement('universe',103))]);
  assert.equal(pair.filter(Boolean).length,1);
  const other=await Promise.all(Array.from({length:8},(_,i)=>concurrent(statement(i%2?'chat':'universe',110+i))));
