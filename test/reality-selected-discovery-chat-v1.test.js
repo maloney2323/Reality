@@ -46,7 +46,9 @@ test('signed-in exact selected discovery goes through real Chat reasoning with n
     messages.push(item);return Response.json([item]);
    }
    const params=new URL(u).searchParams;
-   return Response.json(messages.filter(x=>x.user_id===params.get('user_id')?.slice(3)).slice().reverse());
+   assert.ok(params.has('request_id'),'selected discovery should only read exact request history');
+   return Response.json(messages.filter(x=>x.user_id===params.get('user_id')?.slice(3)&&
+    x.request_id===params.get('request_id')?.slice(3)));
   }
   if(u===url+'/rest/v1/rpc/reality_publish_conversational_reply_v1'){
    const x=JSON.parse(o.body),reply=id(counter++);

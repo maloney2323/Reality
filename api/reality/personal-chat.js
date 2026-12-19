@@ -404,7 +404,10 @@ export default async function handler(req,res){
     execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
   }
-  const history=await readPrivateChat(session,conversationId);
+  const selectedTurn=req.method==='POST'&&(Object.hasOwn(req.body??{},'discovery_question')||
+    isDiscoveryQuestionRequestId(req.body?.request_id));
+  const history=selectedTurn?await readPrivateChatRequest(session,{conversationId,requestId:req.body?.request_id}):
+   await readPrivateChat(session,conversationId);
   const readDb=req.method==='GET'?resolvePrivateConversationDatabase(session):null;
   if(req.method==='GET'){
    const context=await collectOptionalChatEvidence([
@@ -485,8 +488,8 @@ export default async function handler(req,res){
       selected_discovery_receipt_sha256:selectedDiscovery.decision_receipt_sha256,
       provider_read_performed:false,independently_verified:false,execution_authorized:false}:{}),continuity:{
       history_source:'AUTHENTICATED_SUPABASE_RLS',
-      current_answer_persisted:true,coverage:history.history_status,
-      recovered_messages:history.messages.length,older_messages_may_be_missing:history.older_missing},
+      current_answer_persisted:true,coverage:selectedDiscovery?'EXACT_SAVED_REQUEST':history.history_status,
+      recovered_messages:history.messages.length,older_messages_may_be_missing:selectedDiscovery?null:history.older_missing},
      execution:{status:'NOT_EXECUTED',external_actions_authorized:false}});
    }
    // A user turn durably saved by the fast intake can continue through
