@@ -934,7 +934,6 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   provider_release_proof_sha256:providerProof,independent_isolation_proof_sha256:isolationProof,
   runtime_same_shift_verified:true,independent_qualification_branch_verified:true,independent_gateway_ci_verified:true,
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
-,
   ...(scheduledEvidence?{...schedulePins,scheduled_evidence_read_only:true,independent_scheduled_evidence_delivery_ci_verified:true,
    scheduled_evidence_delivery_ci_run_id:admissionId}:{}),
   ...(recoveryScope?{...recoveryScope,exact_runtime_database_contract_verified:true,
