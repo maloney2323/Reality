@@ -995,19 +995,7 @@ begin
   'original_job_created',false,'execution_authorized',false,
   'installation_authorized',false,'production_changed',false);
 end $fn$;
-create or replace function reality_internal.reconcile_stalled_scheduled_capability_inquiries_v1()
-returns text language plpgsql security invoker set search_path to '' as $fn$
-declare n integer;
-begin
- update reality_internal.owner_capability_employee_schedule_v1
- set phase='INQUIRY_BLOCKED_NEEDS_PROVIDER_PROOF',
-  inquiry_block_reason='SIGNED_WORKER_INQUIRY_TIMED_OUT',
-  inquiry_recorded_at=clock_timestamp()
- where phase='INQUIRY_CLAIMED'
- and inquiry_claimed_at<clock_timestamp()-interval '10 minutes';
- get diagnostics n=row_count;
- return 'SCHEDULED_CAPABILITY_INQUIRY_STALE_CLAIMS_FENCED_'||n;
-end $fn$;
+
 revoke execute on function public.reality_claim_next_scheduled_capability_inquiry_v1()
  from public,anon,authenticated;
 revoke execute on function public.reality_record_scheduled_capability_inquiry_v1(uuid,uuid,uuid,text,text,text,text,text,text,text,text)
@@ -1020,19 +1008,7 @@ grant execute on function public.reality_record_scheduled_capability_inquiry_v1(
  to service_role;
 grant execute on function public.reality_block_scheduled_capability_inquiry_v1(uuid,uuid,uuid,text)
  to service_role;
--- Existing watchdog now also fences abandoned inquiries.
-do $watchdog$
-declare v_id bigint;v_command text;
-begin
- select jobid,command into strict v_id,v_command
- from cron.job where jobname='reality-governed-wake-watchdog-v1'
- and active=true and schedule='* * * * *'
- and command like '%reconcile_incident_existing_original_handoff_v1%';
- if position('reconcile_stalled_scheduled_capability_inquiries_v1' in v_command)>0
- then return;end if;
- perform cron.alter_job(v_id,command=>v_command||
-  E'\nSELECT reality_internal.reconcile_stalled_scheduled_capability_inquiries_v1();');
-end $watchdog$;
+-- This event-driven overlay does not install or modify the legacy watchdog.
 
 -- END supabase/migrations/20261117_capability_scheduled_inquiry_execution_v1.sql
 

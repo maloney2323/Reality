@@ -126,7 +126,7 @@ test('foundation over the deployed passive overlay: existing wake to native dura
  };
  try{
   assert.equal(sql("select has_function_privilege('anon','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE') or has_function_privilege('authenticated','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')"),'f');
-  assert.equal(sql('select count(*) from reality_internal.external_universe_inquiry_v1'),'0');
+  assert.equal(sql('select count(*) from reality_internal.external_universe_inquiry_v1'),'1'); // Preserved pre-install receipt only.
   // No real keys, evidence or changes are needed to prove passive install.
   await assert.rejects(configureIsolatedExternalUniverse(cfg),/NOT_CONFIGURED/);
   const cookie=async tag=>{
