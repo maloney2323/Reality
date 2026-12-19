@@ -20,6 +20,26 @@ CREATE TABLE reality_internal.isolate_github_evidence_capture_intents_v1 (
 ALTER TABLE reality_internal.isolate_github_evidence_capture_intents_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.isolate_github_evidence_capture_intents_v1 FROM PUBLIC,anon,authenticated,service_role;
 
+-- Withdraw the same immutable evidence receipt in the common native
+-- history/Chat scope when its exact capture is revoked. Shared duplicate
+-- intents cannot resurrect it. Receipts and observations are not erased.
+CREATE FUNCTION reality_internal.revoke_isolated_github_capture_source_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $revoke$
+BEGIN
+ UPDATE reality_internal.external_observation_source_scope_v1
+  SET revoked_at=coalesce(revoked_at,NEW.revoked_at)
+  WHERE event_id=OLD.event_id AND owner_id=OLD.owner_id AND source_system='github-work'
+   AND source_ref='provider:github-work:maloney2323/Reality' AND scope_id=OLD.scope_id
+   AND scope_revision=OLD.scope_revision AND grant_activated_at=OLD.delegation_activated_at;
+ RETURN NULL;
+END $revoke$;
+REVOKE ALL ON FUNCTION reality_internal.revoke_isolated_github_capture_source_v1()
+ FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER revoke_isolated_github_capture_source_v1
+ AFTER UPDATE OF revoked_at ON reality_internal.isolate_github_evidence_capture_intents_v1
+ FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL AND OLD.event_id IS NOT NULL)
+ EXECUTE FUNCTION reality_internal.revoke_isolated_github_capture_source_v1();
+
 CREATE FUNCTION public.reality_isolate_github_evidence_intake_v1(
  p_capability text,p_trial uuid,p_owner uuid,p_deployment text,p_phase text,p_payload jsonb
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER VOLATILE SET search_path='' AS $fn$
@@ -77,7 +97,11 @@ BEGIN
  IF s.event_id IS NOT NULL THEN
   SELECT * INTO e FROM reality_internal.external_business_observation_outbox_v1
   WHERE event_id=s.event_id AND owner_id=p_owner AND source_provider='github-work' AND source_ref=source;
-  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM reality_internal.external_observation_source_scope_v1 w
+   WHERE w.event_id=e.event_id AND w.owner_id=e.owner_id AND w.evidence_receipt_sha256=e.evidence_receipt_sha256
+     AND w.source_system='github-work' AND w.source_ref=source AND w.scope_id=s.scope_id
+     AND w.scope_revision=s.scope_revision AND w.grant_activated_at=s.delegation_activated_at
+     AND w.revoked_at IS NULL AND w.expires_at>clock_timestamp()) THEN RETURN NULL; END IF;
   dispatch:=jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION','owner_id',p_owner,
    'event_id',e.event_id,'source_ref',source,'evidence_receipt_sha256',e.evidence_receipt_sha256);
   IF p_phase='ack' AND p_payload->>'receipt' IS NOT DISTINCT FROM e.evidence_receipt_sha256 THEN

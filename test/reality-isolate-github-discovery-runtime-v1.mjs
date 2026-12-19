@@ -29,7 +29,7 @@ const rpc=x=>JSON.parse(sql('SET ROLE service_role; SELECT '+x)||'null');
 const apiResponse=()=>({headers:{},setHeader(k,v){this.headers[k]=v;return this;},status(s){this.code=s;return this;},json(x){this.data=x;return this;}});
 
 test('GitHub public collection reaches objective-free Universe, signed-in Reality Chat and the shared trial meter',async()=>{
- const owner=id(1),other=id(5),captureId=id(38),laterCapture=id(39),revokedCapture=id(40),midReadCapture=id(41);
+ const owner=id(1),other=id(5),captureId=id(38),laterCapture=id(39),revokedCapture=id(40),midReadCapture=id(41),afterWithdrawal=id(42),sameWithdrawnCapture=id(43);
  const source=GITHUB_COLLECTION;
  const repoApi='https://api.github.com/repos/maloney2323/Reality',repoWeb='https://github.com/maloney2323/Reality';
  let version=1,sourceReads=0,loseInitialPublication=true,firstDecisionReceipt='';
@@ -46,7 +46,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
    if(revokeDuringRead)sql('UPDATE reality_internal.isolate_github_evidence_capture_intents_v1 SET revoked_at=clock_timestamp() WHERE capture_id='+quote(midReadCapture));
    return Response.json({id:1388852445,full_name:'maloney2323/Reality',private:false,visibility:'public'});
   }
-  if(u.startsWith(repoApi+'/issues?'))return Response.json([row(81,version===1?'Packing route labels':'Packing route labels revised','issues','open')]);
+  if(u.startsWith(repoApi+'/issues?'))return Response.json([row(81,version===1?'Packing route labels':version===2?'Packing route labels revised':'Packing route labels confirmed in staging','issues','open')]);
   if(u.startsWith(repoApi+'/pulls?'))return Response.json([row(82,'Inbound workflow note','pull','closed')]);
   assert.fail('Unexpected GitHub endpoint');
  };
@@ -107,6 +107,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
     assert.match(JSON.stringify(data),/Inbound workflow note/);
     assert.match(JSON.stringify(data),/partial public window/);
     if(modelCalls===2){assert.match(JSON.stringify(data),/labels revised/);assert.ok(data.evidence.length>1);}
+    if(modelCalls===3){assert.match(JSON.stringify(data),/labels confirmed in staging/);assert.doesNotMatch(JSON.stringify(data),/labels revised/);assert.equal(data.evidence.length,2);}
     if(modelCalls===1) assert.doesNotMatch(JSON.stringify(data),/settlement|verified-receipt|POST_OUTCOME_FIXTURE/);
 
     return Response.json({status:'completed',output_text:JSON.stringify({
@@ -205,7 +206,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
    [capture,trialId,owner,id(59),rev,'1388852445'].map(quote).join(',')+
    ",activated_at,clock_timestamp(),clock_timestamp()+interval '8 minutes',"+(revoked?'clock_timestamp()':'NULL')+
    " FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id="+quote(owner));
-  seed(captureId);seed(laterCapture);seed(revokedCapture,true);seed(midReadCapture);
+  seed(captureId);seed(laterCapture);seed(revokedCapture,true);seed(midReadCapture);seed(afterWithdrawal);seed(sameWithdrawnCapture);
   Object.assign(process.env,trialEnv);
   cfg.env={...env,...trialEnv,REALITY_ISOLATE_GITHUB_DISCOVERY:'1'};
   const host=await configureIsolatedExternalUniverse(cfg);
@@ -261,21 +262,51 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   assert.equal((await host.enqueueGitHubCapture(laterCapture)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
   const later=sends.at(-1).notice;
   assert.equal((await host.callback(later,meta)).status,'GITHUB_CAPTURE_PUBLISHED');
-  const laterDecision=await host.callback(sends.at(-1).notice,meta);
+  const secondDelivery=sends.at(-1).notice;
+  const laterDecision=await host.callback(secondDelivery,meta);
   assert.equal(laterDecision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(laterDecision));
   assert.equal(sourceReads,6);assert.equal(modelCalls,2);
   assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),'3');
   assert.equal(sql("select count(*) from reality_internal.external_universe_verified_readback_v1"),'0');
   assert.equal(sql("select (min(known_at)>max(effective_at)) from reality_internal.external_business_observation_outbox_v1 where source_provider='github-work'"),'t');
+  const cardReceipt=laterDecision.decision_receipt_sha256;
+  assert.ok((await read(token)).data.universe_discovery_readback.items.some(x=>x.decision_receipt_sha256===cardReceipt));
+  sql('UPDATE reality_internal.isolate_github_evidence_capture_intents_v1 SET revoked_at=clock_timestamp() WHERE capture_id='+quote(laterCapture));
+  assert.equal(sql("SELECT (w.revoked_at=i.revoked_at) FROM reality_internal.external_observation_source_scope_v1 w "+
+   "JOIN reality_internal.isolate_github_evidence_capture_intents_v1 i USING(event_id) WHERE i.capture_id="+quote(laterCapture)),'t');
+  assert.equal(sql("SELECT (receipt->>'decision_receipt_sha256'="+quote(cardReceipt)+") FROM reality_internal.external_universe_inquiry_v1 WHERE event_id="+quote(secondDelivery.event_id)),'t');
+  assert.ok(!(await read(token)).data.universe_discovery_readback.items.some(x=>x.decision_receipt_sha256===cardReceipt));
+  const oldSelection={nonce:id(73),receipt_sha256:cardReceipt};
+  const oldRequest=discoveryQuestionRequestId({conversationId:id(12),nonce:oldSelection.nonce,receipt:cardReceipt});
+  const oldReply=apiResponse();
+  await chat({method:'POST',headers:{cookie:token,origin:'https://isolate.test',host:'isolate.test','content-type':'application/json'},
+   query:{},body:{conversation_id:id(12),request_id:oldRequest,discovery_question:oldSelection,message:'Explain that withdrawn finding.'}},oldReply);
+  assert.equal(oldReply.code,409);
+  assert.equal(explanations,1);
+  assert.equal((await host.callback(secondDelivery,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+  assert.equal(modelCalls,2);
+  // An identical reread cannot get a new source simply by using another
+  // capture ID. The canonical old receipt is still withdrawn.
+  assert.equal((await host.enqueueGitHubCapture(sameWithdrawnCapture)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
+  assert.equal((await host.callback(sends.at(-1).notice,meta)).status,'EXACT_GITHUB_CAPTURE_NOT_ADMITTED');
+  assert.equal(sourceReads,9);
+  assert.equal(sql("select count(*) from reality_internal.external_business_observation_outbox_v1 where source_provider='github-work'"),'2');
+  version=3;
+  assert.equal((await host.enqueueGitHubCapture(afterWithdrawal)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
+  assert.equal((await host.callback(sends.at(-1).notice,meta)).status,'GITHUB_CAPTURE_PUBLISHED');
+  const newDecision=await host.callback(sends.at(-1).notice,meta);
+  assert.equal(newDecision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(newDecision));
+  assert.equal(modelCalls,3); assert.equal(sourceReads,12);
+  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),'4');
   assert.equal((await host.enqueueGitHubCapture(midReadCapture)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
   const midway=sends.at(-1).notice;
   revokeDuringRead=true;
   await assert.rejects(host.callback(midway,meta),/BOUNDED_GITHUB_DISCOVERY_SOURCE_UNAVAILABLE/);
-  assert.equal(sourceReads,7);
+  assert.equal(sourceReads,13);
   assert.equal(sql('SELECT (event_id IS NULL) FROM reality_internal.isolate_github_evidence_capture_intents_v1 WHERE capture_id='+quote(midReadCapture)),'t');
   sql("UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET revoked_at=clock_timestamp()");
   assert.equal((await host.callback(later,meta)).status,'EXACT_GITHUB_CAPTURE_NOT_ADMITTED');
-  assert.equal(sourceReads,7);
+  assert.equal(sourceReads,13);
  }finally{
   globalThis.fetch=fetchBefore;
   for(const [k,v]of old){if(v===undefined)delete process.env[k];else process.env[k]=v;}
