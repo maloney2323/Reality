@@ -549,3 +549,74 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "aff8ec162fe39e677a55a9e2bff1f2fefb1ad241"
           node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-calendar-exact-read-v1.test.js
+
+  isolate-foundation-qualification:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: qualification-fixture-only
+          POSTGRES_DB: reality_isolate_discovery_overlay_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: qualification-fixture-only
+      PGDATABASE: reality_isolate_discovery_overlay_fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a088477296bede6326fb00ac9ccfaddd6636a9e2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Qualify exact application scope, first queue submission recovery and primary discovery during downstream outage
+        if: ${{ !cancelled() }}
+        run: |
+          test "$(git rev-parse HEAD)" = "a088477296bede6326fb00ac9ccfaddd6636a9e2"
+          node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js
+      - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
+        if: ${{ !cancelled() }}
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-ppf-foundation-upgrade-v1.pg.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-foundation-rollback-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -c "SELECT 1/(CASE WHEN md5(pg_get_functiondef('reality_internal.external_universe_inquiry_v1(text,jsonb)'::regprocedure))='cf983c3a969f5f1fd2c9db40822e775c' AND (SELECT COUNT(*) FROM reality_internal.external_universe_inquiry_v1 WHERE receipt IS NOT NULL)=1 THEN 1 ELSE 0 END)"
+  isolate-foundation-clean-pg:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: qualification-fixture-only
+          POSTGRES_DB: reality_consolidated_ppf_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: qualification-fixture-only
+      PGDATABASE: reality_consolidated_ppf_fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a088477296bede6326fb00ac9ccfaddd6636a9e2
+          persist-credentials: false
+      - name: Qualify native forecast, applicability, independent outcomes, exact recovery and cleaners together
+        run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
