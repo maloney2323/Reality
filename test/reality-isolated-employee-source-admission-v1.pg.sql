@@ -1,10 +1,10 @@
 \ir ../sql/reality-isolated-employee-source-admission-v1.sql
 CREATE TEMP TABLE employee_test_http_requests(notice jsonb);
-CREATE OR REPLACE FUNCTION reality_internal.ppf_employee_delivery_secret_v1(uuid)
+CREATE OR REPLACE FUNCTION reality_internal.ppf_employee_delivery_secret_v1(p_id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fixture$
  SELECT jsonb_build_object('seed',repeat('b',64),'preview_bypass','fixture-preview');
 $fixture$;
-CREATE OR REPLACE FUNCTION reality_internal.ppf_queue_employee_ingress_v1(text,jsonb,text,text)
+CREATE OR REPLACE FUNCTION reality_internal.ppf_queue_employee_ingress_v1(p_origin text,p_notice jsonb,p_capability text,p_bypass text)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $fixture$
 BEGIN
  IF $3 IS DISTINCT FROM encode(sha256(convert_to(
