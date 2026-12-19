@@ -1,0 +1,46 @@
+--- a/src/reality-isolated-external-universe-host-v1.js
++++ b/src/reality-isolated-external-universe-host-v1.js
+@@ -1,3 +1,4 @@
++import {bindIsolatedEmployeeSaveContinuation} from './reality-isolated-employee-save-continuation-v1.js';
+ import {bindIsolatedExactEmployeeDelivery} from './reality-isolated-exact-employee-delivery-v1.js';
+ import {bindIsolateGitHubDiscoveryIntake,GITHUB_COLLECTION} from './reality-isolate-github-discovery-intake-v1.js';
+ import {bindPpfOpenAiTrial,readPpfOpenAiTrial,githubTrialSourceExclusive} from './reality-isolate-ppf-openai-trial-v1.js';
+@@ -119,7 +120,7 @@
+   if((!githubConfigured&&employeeRaw==null&&bindings.length===0)||bindings.length>16)throw unavailable();
+   const auth=privateChatConfig(env);
+   const queue=await createQueue();
+-  let employee=null;
++  let employee=null,employeeSaveContinuation;
+   if(employeeRaw!=null){
+    let config;
+    try{config=JSON.parse(employeeRaw)}catch{throw unavailable()}
+@@ -127,6 +128,9 @@
+    employee=bindIsolatedExactEmployeeDelivery({config,auth,fetchImpl,now,queue,
+     db:readDatabase({user_id:config.owner,config:auth},env)});
+    if(!employee)throw unavailable();
++   if(config.queue_first_save===true) employeeSaveContinuation=bindIsolatedEmployeeSaveContinuation({
++    queue,invokeIntent:employee.invokeSave,publishExisting:employee.publish
++   });
+   }
+   const byEvent=new Map();
+   const standingByOwner=new Map();
+@@ -257,8 +261,17 @@
+    }}:{}),
+    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
+   });
+-  return {publishStandingInquiry,queueStandingSchedule,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
+-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,publishEmployeeEvidence:employee?.publish??undefined,
++  const enqueueEmployeeSave=employeeSaveContinuation?async (input,cap)=>{
++   const prepared=await employee.invokeSave('prepare',input,cap);
++   if(!['EMPLOYEE_SAVE_PREPARED','EMPLOYEE_SAVE_COMMITTED'].includes(prepared?.status)||
++     prepared.execution_authorized!==false||prepared.kind!==input.kind||
++     ['owner_id','intent_id','source_ref'].some(k=>prepared[k]!==input[k]))
++    return null;
++   const {kind,owner_id,intent_id,source_ref,intent_receipt_sha256}=prepared;
++   return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
++  }:undefined;
++  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
++   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,employeeSaveContinuation,publishEmployeeEvidence:employee?.publish??undefined,
+    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
+     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
+    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),

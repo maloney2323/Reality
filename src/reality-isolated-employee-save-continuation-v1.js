@@ -20,6 +20,8 @@ const sameDelivery = (delivery,notice) => delivery?.kind === 'EXTERNAL_BUSINESS_
   delivery.source_ref === notice.source_ref && sha.test(delivery.evidence_receipt_sha256 ?? '') &&
   Object.keys(delivery).length === 5;
 const result = status => ({status,execution_authorized:false});
+const terminal = new Set(['EMPLOYEE_SAVE_REVOKED','EMPLOYEE_SAVE_EXPIRED',
+ 'EMPLOYEE_SAVE_NO_MATERIAL_CHANGE','EMPLOYEE_SAVE_SUPERSEDED']);
 const assertExact = (receipt,notice) => {
   if(!same(receipt,notice)) throw Error('EXACT_EMPLOYEE_SAVE_READBACK_UNCONFIRMED');
 };
@@ -36,7 +38,7 @@ export function bindIsolatedEmployeeSaveContinuation({queue,invokeIntent,publish
     if(!valid(notice)) return result('EMPLOYEE_SAVE_NOT_ADMITTED');
     const ready = await invokeIntent('ready',notice);
     assertExact(ready,notice);
-    if(ready.status==='EMPLOYEE_SAVE_REVOKED' || ready.status==='EMPLOYEE_SAVE_EXPIRED')
+    if(terminal.has(ready.status))
       return result(ready.status);
     if(ready.status!=='EMPLOYEE_SAVE_PREPARED' && ready.status!=='EMPLOYEE_SAVE_COMMITTED')
       throw Error('EXACT_EMPLOYEE_SAVE_NOT_PREPARED');
@@ -57,13 +59,18 @@ export function bindIsolatedEmployeeSaveContinuation({queue,invokeIntent,publish
       return result('EMPLOYEE_SAVE_NOT_ADMITTED');
     const committed = await invokeIntent('commit',notice);
     assertExact(committed,notice);
-    if(['EMPLOYEE_SAVE_REVOKED','EMPLOYEE_SAVE_EXPIRED','EMPLOYEE_SAVE_NO_MATERIAL_CHANGE'].includes(committed.status))
+    if(terminal.has(committed.status))
       return result(committed.status);
     if(committed.status!=='EMPLOYEE_SAVE_COMMITTED' || !sameDelivery(committed.delivery,notice))
       throw Error('EXACT_EMPLOYEE_SAVE_COMMIT_UNCONFIRMED');
     // The existing private publication broker independently checks current
     // scope and sends/reuses the same exact child. No pg_net wake is required.
     const published = await publishExisting(committed.delivery);
+    if(published==null){
+      const current=await invokeIntent('ready',notice);
+      assertExact(current,notice);
+      if(terminal.has(current.status)) return result(current.status);
+    }
     if(published?.status!=='EXACT_EMPLOYEE_EVENT_PUBLISHED' ||
       published.execution_authorized!==false ||
       !sameDelivery(published.delivery,notice) ||

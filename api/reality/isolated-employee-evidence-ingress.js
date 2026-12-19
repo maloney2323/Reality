@@ -1,3 +1,4 @@
+import {EMPLOYEE_SAVE_KIND} from '../../src/reality-isolated-employee-save-continuation-v1.js';
 import {configureIsolatedExternalUniverse} from '../../src/reality-isolated-external-universe-host-v1.js';
 
 // This exact isolate-only ingress acknowledges a durable queue parent, not
@@ -12,8 +13,10 @@ export default async function isolatedEmployeeEvidenceIngress(req,res){
   return res.status(403).json({status:'EMPLOYEE_EVIDENCE_INGRESS_NOT_ADMITTED'});
  try{
   const host=await configureIsolatedExternalUniverse();
-  const accepted=await host.enqueueEmployeeEvidence?.(notice,authorization.slice(7));
-  if(accepted?.status==='EMPLOYEE_EVIDENCE_PARENT_ACCEPTED')
+  const accepted=notice.kind===EMPLOYEE_SAVE_KIND?
+   await host.enqueueEmployeeSave?.(notice,authorization.slice(7)):
+   await host.enqueueEmployeeEvidence?.(notice,authorization.slice(7));
+  if(['EMPLOYEE_EVIDENCE_PARENT_ACCEPTED','EMPLOYEE_SAVE_QUEUED_NOT_YET_CONFIRMED'].includes(accepted?.status))
    return res.status(202).json(accepted);
   return res.status(403).json({status:'EMPLOYEE_EVIDENCE_INGRESS_NOT_ADMITTED'});
  }catch{

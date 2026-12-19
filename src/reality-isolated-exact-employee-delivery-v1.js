@@ -18,6 +18,21 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
     db.project!=='txqgqqievsttobujcsli'||db.url!==auth?.url||
     auth?.url!=='https://'+db.project+'.supabase.co'||!db.secretKey||typeof fetchImpl!=='function')return null;
  const derive=event=>createHash('sha256').update('reality-employee-work:'+delivery_seed+':'+event).digest('hex');
+ const invokeSave=async(phase,notice,ingressCapability)=>{
+  if(until<=now()||!['prepare','ready','commit'].includes(phase)||
+   notice?.owner_id!==owner||!source.test(notice?.source_ref??'')||!uuid.test(notice?.intent_id??''))
+   return null;
+  const attestation=createHash('sha256').update('reality-employee-save:'+delivery_seed+':'+notice.intent_id).digest('hex');
+  if(phase==='prepare'&&(typeof ingressCapability!=='string'||!(/^[a-f0-9]{64}$/).test(ingressCapability)||
+    !timingSafeEqual(Buffer.from(ingressCapability,'hex'),Buffer.from(attestation,'hex'))))return null;
+  const r=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolated_employee_save_continuation_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_capability:attestation,p_scope_revision:scope_revision,p_phase:phase,p_payload:notice})
+  });
+  if(!r?.ok)throw Error('EXACT_EMPLOYEE_SAVE_LEDGER_UNAVAILABLE');
+  return r.json();
+ };
  const invokeEmployee=(phase,payload)=>{
   if(until<=now()||(!phases.has(phase)&&!['publish','ack'].includes(phase))||payload?.owner_id!==owner||
     !source.test(payload?.source_ref??'')||!sha.test(payload?.evidence_receipt_sha256??''))return null;
@@ -82,5 +97,5 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
   }
   return null;
  };
- return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue});
+ return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue,invokeSave});
 }

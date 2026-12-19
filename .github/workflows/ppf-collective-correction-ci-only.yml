@@ -79,6 +79,8 @@ jobs:
           if node --test test/reality-isolated-employee-save-continuation-v1.test.js > /tmp/employee-save-baseline.log 2>&1; then cat /tmp/employee-save-baseline.log; exit 1; fi
           grep -q 'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED' /tmp/employee-save-baseline.log
           git apply exact-qualification-files/patches/reality-isolated-employee-save-queue-first.patch
+          git apply exact-qualification-files/patches/reality-isolated-employee-save-host.patch
+          node --test test/reality-isolated-employee-save-host-v1.test.js
           node --test test/reality-isolated-employee-save-continuation-v1.test.js test/reality-isolated-exact-employee-delivery-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
           psql -X -v ON_ERROR_STOP=1 -f sql/qualification-baseline-external-inquiry-readback.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-current-correction-chat-v1.sql
