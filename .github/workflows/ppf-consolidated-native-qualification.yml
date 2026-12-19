@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3951e8af7b0196f75d00210d2618137712bfa1a4
+          ref: b092f48ba27b57b945dd3b0f202987e0e972e9de
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "3951e8af7b0196f75d00210d2618137712bfa1a4"
+        run: test "$(git rev-parse HEAD)" = "b092f48ba27b57b945dd3b0f202987e0e972e9de"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -109,6 +109,9 @@ jobs:
       - name: Verify prospective mixed-source Universe through the actual isolated host
         if: ${{ !cancelled() }}
         run: node --test test/reality-universe-prospective-host-routing-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
+      - name: Prove exact selected discovery explanation through existing authenticated Chat
+        if: ${{ !cancelled() }}
+        run: node --test test/reality-selected-discovery-chat-v1.test.js
       - name: Exercise actual historical verifier host and exact Universe admission boundary
         if: ${{ !cancelled() }}
         run: node --test test/reality-ppf-historical-verifier-host-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
@@ -237,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3951e8af7b0196f75d00210d2618137712bfa1a4
+          ref: b092f48ba27b57b945dd3b0f202987e0e972e9de
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
