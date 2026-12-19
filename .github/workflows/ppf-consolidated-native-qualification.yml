@@ -70,15 +70,3 @@ jobs:
             test/reality-universe-context-handoff-v1.0.test.js \
             test/reality-native-universe-persistence-v1.0.test.js \
             test/reality-continuity-seam-repair-v0.1.test.js
-      - name: Compare the same existing contracts on the pre-producer baseline
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ppf-baseline"
-          git archive fbc3ba21f3150cb6e4249f67330da9e6e31a28c7 | tar -x -C "$RUNNER_TEMP/ppf-baseline"
-          cd "$RUNNER_TEMP/ppf-baseline"
-          node --test \
-            test/reality-operation-ledger-v1.0.test.js \
-            test/reality-governed-operation-proof-v1.0.test.js \
-            test/reality-universe-context-handoff-v1.0.test.js \
-            test/reality-native-universe-persistence-v1.0.test.js \
-            test/reality-continuity-seam-repair-v0.1.test.js
