@@ -1336,7 +1336,7 @@ export async function recoverGovernedStandingScheduleParent({delivery,readExact,
  if(delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(delivery).length!==5||
    !standingUUID.test(delivery.owner_id??'')||!standingUUID.test(delivery.event_id??'')||
    !standingHash.test(delivery.evidence_receipt_sha256??'')||
-   typeof delivery.source_ref!=='string'||!/^provider:[a-z][a-z0-9]{1,63}:/.test(delivery.source_ref)||
+   typeof delivery.source_ref!=='string'||!/^provider:[a-z][a-z0-9-]{1,63}:/.test(delivery.source_ref)||
    typeof readExact!=='function'||typeof publish!=='function')return null;
  const bound=await readExact(delivery);
  if(bound==null)return null;

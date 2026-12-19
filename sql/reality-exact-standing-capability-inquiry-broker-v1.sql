@@ -322,9 +322,10 @@ begin
   and g.expires_at>clock_timestamp();
  if not found
   or (t.standing_parent_event_id is not null and
-      reality_internal.lock_exact_standing_parent_source_v1(pg_catalog.jsonb_build_object(
+      reality_internal.check_exact_standing_parent_claim_v1(pg_catalog.jsonb_build_object(
     'owner_id',t.owner_id,'event_id',t.standing_parent_event_id,
-    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256))
+    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256),
+    t.claim_id,t.evidence_fingerprint,t.standing_parent_triage_reserved_at IS NOT NULL)
        is distinct from t.standing_parent_scope_revision) then
   return pg_catalog.jsonb_build_object('status','EXACT_STANDING_INQUIRY_HELD',
    'execution_authorized',false,'installation_authorized',false,'production_changed',false);
@@ -419,9 +420,10 @@ begin
   and exact_authority_receipt_sha256=v_authority;
  if not found then return v_held;end if;
  if t.standing_parent_event_id is not null then
-  v_parent_revision:=reality_internal.lock_exact_standing_parent_source_v1(pg_catalog.jsonb_build_object(
+  v_parent_revision:=reality_internal.check_exact_standing_parent_claim_v1(pg_catalog.jsonb_build_object(
     'owner_id',v_owner,'event_id',t.standing_parent_event_id,
-    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256));
+    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256),
+    t.claim_id,t.evidence_fingerprint,t.standing_parent_triage_reserved_at IS NOT NULL);
   if v_parent_revision is distinct from t.standing_parent_scope_revision then return v_held;end if;
  end if;
  -- Reserve and inspect exactly one owner/row. Hold the current grant lock
@@ -561,7 +563,7 @@ declare
  g reality_internal.owner_routine_delegations_v1%rowtype;
  v_owner uuid; v_claim uuid; v_intent uuid; v_fp text; v_record jsonb; v_result jsonb;
  v_uuid text:='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
- v_status text; v_parent_scope jsonb; v_evidence jsonb;
+ v_status text; v_parent_scope jsonb; v_evidence jsonb; v_bound_parent jsonb;
  v_held jsonb:=pg_catalog.jsonb_build_object('status','EXACT_STANDING_SCHEDULE_INTENT_HELD',
   'verified_current_gap',false,'original_job_created',false,'execution_authorized',false,
   'installation_authorized',false,'production_changed',false);
@@ -647,7 +649,8 @@ begin
   BEGIN
    v_result:=public.reality_exact_standing_schedule_intent_v1('stage',jsonb_build_object(
     'owner_id',p_request->>'owner_id','claim_id',v_record->>'p_claim_id',
-    'evidence_fingerprint',v_record->>'p_evidence_fingerprint','proposal',v_record));
+    'evidence_fingerprint',v_record->>'p_evidence_fingerprint','proposal',v_record,
+    'bound_parent',p_request-'proposal'));
    IF v_result->>'status' IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_INTENT_STAGED' THEN RETURN v_held;END IF;
    UPDATE reality_internal.owner_capability_employee_schedule_v1
    SET standing_parent_event_id=(p_request->>'event_id')::uuid,
@@ -679,14 +682,26 @@ begin
  v_owner:=(p_request->>'owner_id')::uuid;
  v_claim:=(p_request->>'claim_id')::uuid;
  v_fp:=p_request->>'evidence_fingerprint';
+ IF p_operation='stage' AND p_request?'bound_parent' THEN
+  v_bound_parent:=p_request->'bound_parent';
+  IF jsonb_typeof(v_bound_parent) IS DISTINCT FROM 'object'
+   OR v_bound_parent->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
+   OR v_bound_parent->>'owner_id' IS DISTINCT FROM v_owner::text
+   OR coalesce(v_bound_parent->>'event_id','') !~ v_uuid
+   OR (v_bound_parent-ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256'])<>'{}'::jsonb
+  THEN RETURN v_held; END IF;
+  v_parent_scope:=reality_internal.exact_standing_parent_claim_pin_v1(v_bound_parent);
+  IF v_parent_scope->>'scope_revision' IS NULL THEN RETURN v_held; END IF;
+ END IF;
  IF p_operation='commit' THEN
   -- Locate the associated source without locking the schedule first.
   SELECT * INTO t FROM reality_internal.owner_capability_employee_schedule_v1
   WHERE owner_id=v_owner AND claim_id=v_claim AND evidence_fingerprint=v_fp;
   IF FOUND AND t.standing_parent_event_id IS NOT NULL THEN
-   v_status:=reality_internal.lock_exact_standing_parent_source_v1(jsonb_build_object(
+   v_status:=reality_internal.check_exact_standing_parent_claim_v1(pg_catalog.jsonb_build_object(
     'owner_id',v_owner,'event_id',t.standing_parent_event_id,
-    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256));
+    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256),
+    t.claim_id,t.evidence_fingerprint,t.standing_parent_triage_reserved_at IS NOT NULL);
    IF v_status IS DISTINCT FROM t.standing_parent_scope_revision THEN RETURN v_held;END IF;
   END IF;
  END IF;
@@ -705,6 +720,14 @@ begin
    t.exact_schedule_intent_expires_at is distinct from g.expires_at)
  then return v_held;end if;
  if p_operation='stage' then
+  IF t.standing_parent_triage_reserved_at IS NOT NULL AND (
+   v_parent_scope->>'scope_revision' IS DISTINCT FROM t.standing_parent_scope_revision
+   OR v_parent_scope->>'claim_id' IS DISTINCT FROM t.claim_id::text
+   OR v_parent_scope->>'evidence_fingerprint' IS DISTINCT FROM t.evidence_fingerprint
+   OR v_bound_parent->>'event_id' IS DISTINCT FROM t.standing_parent_event_id::text
+   OR v_bound_parent->>'evidence_receipt_sha256' IS DISTINCT FROM t.standing_parent_receipt_sha256
+   OR v_bound_parent->>'source_ref' IS DISTINCT FROM t.standing_parent_source_ref)
+  THEN RETURN v_held; END IF;
   v_record:=p_request->'proposal';
   if pg_catalog.jsonb_typeof(v_record) is distinct from 'object'
    or v_record->>'p_owner_id' is distinct from v_owner::text
@@ -770,9 +793,12 @@ CREATE OR REPLACE FUNCTION reality_internal.exact_standing_business_parent_v1(
 DECLARE
  g reality_internal.owner_routine_delegations_v1%rowtype;
  t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+ v_pin jsonb;
 BEGIN
  IF p_phase IS DISTINCT FROM 'standing_recover' THEN RETURN NULL;END IF;
  -- The capability gateway has already locked the admitted business source.
+ v_pin:=reality_internal.exact_standing_parent_claim_pin_v1(p_payload);
+ IF v_pin->>'scope_revision' IS DISTINCT FROM p_revision THEN RETURN NULL;END IF;
  SELECT * INTO g FROM reality_internal.owner_routine_delegations_v1
  WHERE owner_id=p_owner AND enabled AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
   AND expires_at>clock_timestamp() FOR UPDATE;
@@ -786,6 +812,9 @@ BEGIN
  IF t.standing_parent_event_id IS DISTINCT FROM p_event
   OR t.standing_parent_receipt_sha256 IS DISTINCT FROM p_receipt
   OR t.standing_parent_scope_revision IS DISTINCT FROM p_revision
+  OR ((t.standing_parent_triage_reserved_at IS NOT NULL OR v_pin->>'claim_id' IS NOT NULL)
+   AND (v_pin->>'claim_id' IS DISTINCT FROM t.claim_id::text OR
+    v_pin->>'evidence_fingerprint' IS DISTINCT FROM t.evidence_fingerprint))
   OR g.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
  RETURN jsonb_build_object('status','EXACT_STANDING_SCHEDULE_PARENT_BOUND',
   'owner_id',p_owner,'parent_event_id',p_event,'parent_evidence_receipt_sha256',p_receipt,
@@ -814,3 +843,21 @@ BEGIN
 END $claimpin$;
 REVOKE ALL ON FUNCTION reality_internal.exact_standing_parent_claim_pin_v1(jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.exact_standing_parent_claim_pin_v1(jsonb) TO service_role;
+
+-- Source revisions and exact standing pins must agree for new work.
+CREATE OR REPLACE FUNCTION reality_internal.check_exact_standing_parent_claim_v1(
+ p_parent jsonb,p_claim uuid,p_fingerprint text,p_requires_pin boolean)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $current$
+DECLARE v_pin jsonb;
+BEGIN
+ v_pin:=reality_internal.exact_standing_parent_claim_pin_v1(p_parent);
+ IF v_pin->>'scope_revision' IS NULL THEN RETURN NULL; END IF;
+ IF (p_requires_pin OR v_pin->>'claim_id' IS NOT NULL)
+  AND (v_pin->>'claim_id' IS DISTINCT FROM p_claim::text OR
+       v_pin->>'evidence_fingerprint' IS DISTINCT FROM p_fingerprint)
+ THEN RETURN NULL; END IF;
+ RETURN v_pin->>'scope_revision';
+END $current$;
+REVOKE ALL ON FUNCTION reality_internal.check_exact_standing_parent_claim_v1(jsonb,uuid,text,boolean)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.check_exact_standing_parent_claim_v1(jsonb,uuid,text,boolean) TO service_role;
