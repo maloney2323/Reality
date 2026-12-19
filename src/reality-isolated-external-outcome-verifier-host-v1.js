@@ -1,3 +1,4 @@
+import {fenceHistoricalPpfAcceptance,isDeclaredHistoricalPpfAcceptance,bindHistoricalPpfAcceptanceLedger} from './reality-isolated-ppf-historical-source-v1.js';
 import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {dispatchGovernedVerifierFollowup} from './reality-governed-auto-trigger-v1.0.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
@@ -150,7 +151,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return {rows:[{value:await invoke(phase,payload)}]};
  }});
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
-  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json}):null;
+  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json,historicalExact:cfg.historical_ppf_acceptance===true}):null;
  if(github&&!githubReader)throw unavailable();
  const readers=new Map([[source_system,async scope=>{
   if(scope.owner_id!==owner||scope.target_observation_id!==target||scope.target_receipt_sha256!==receipt||

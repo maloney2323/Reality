@@ -142,18 +142,11 @@ export function readIsolatedPpfHistoricalSourceReview({session,env=process.env,n
  });
  const scope_fingerprint='sha256:'+createHash('sha256').update(JSON.stringify([
   'reality-ppf-historical-source-review-v1',historicalReviewId,session.user_id,
-  m.preview_revision,m.preview_deployment_id,m.staged_at,m.review_expires_at,ledgerScope,outcomeScope
+  m.preview_revision,m.preview_deployment_id,m.staged_at,m.review_expires_at,m.outcome.earliest_outcome_at,ledgerScope,outcomeScope
  ])).digest('hex');
+ const key=(kind,scope)=>'sha256:'+createHash('sha256').update(JSON.stringify([scope_fingerprint,kind,scope])).digest('hex');
  return Object.freeze({...historicalHold,review_id:historicalReviewId,scope_fingerprint,
-  ledger_scope:ledgerScope,outcome_scope:outcomeScope,review_expires_at:m.review_expires_at});
-}
-
-export function holdIsolatedPpfHistoricalSourceConsent({session,body,env=process.env,now=Date.now}={}){
- if(!body||Object.keys(body).sort().join(',')!=='action,scope_fingerprint'||
-  !['inspect','approve','read','revoke'].includes(body.action))return null;
- const scope=readIsolatedPpfHistoricalSourceReview({session,env,now});
- if(!scope||body.scope_fingerprint!==scope.scope_fingerprint)return null;
- // Do not write a grant, dispatch either reader, or convert an attempted
- // approval to a recorded authorization with incomplete source transport.
- return Object.freeze({...historicalHold,review_id:scope.review_id,scope_fingerprint:scope.scope_fingerprint});
+  ledger_scope:Object.freeze({...ledgerScope,scope_fingerprint:key('ledger',ledgerScope)}),
+  outcome_scope:Object.freeze({...outcomeScope,scope_fingerprint:key('acceptance',outcomeScope)}),
+  review_expires_at:m.review_expires_at});
 }

@@ -1,7 +1,8 @@
+import {historicalPpfChatScopeDecision,historicalPpfBrokerGrantCheck} from '../../src/reality-isolated-ppf-historical-source-v1.js';
 import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-release-handoff-v1.js';
 import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
-import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope,readIsolatedPpfHistoricalSourceReview,holdIsolatedPpfHistoricalSourceConsent} from '../../src/reality-isolated-rehearsal-review-v1.js';
+import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope,readIsolatedPpfHistoricalSourceReview} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
 import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {reviewSavedWorkInquiry} from '../../src/reality-model-gateway-v0.1.js';
@@ -151,6 +152,14 @@ export default async function handler(req,res){
    }
    return res.status(check?200:404).json(check?{...check,preview_binding_ready}:{read_ok:false,receipt_written:false,approval_activated:false});
   }
+  if(req.query?.ppf_historical_grant_check==='1'){
+   if(req.method!=='POST'||Object.keys(req.query).length!==1||
+      !/^application\/json(?:;|$)/i.test(req.headers?.['content-type']??''))
+    fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
+   const verified=await historicalPpfBrokerGrantCheck({authorization:req.headers?.authorization,body:req.body});
+   if(!verified)fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
+   return res.status(200).json(verified);
+  }
   privateChatConfig();
   if(!['GET','POST'].includes(req.method))
    return res.status(405).setHeader('Allow','GET, POST').json({error:'METHOD_NOT_ALLOWED'});
@@ -167,9 +176,9 @@ export default async function handler(req,res){
    if(req.method!=='POST'||Object.keys(req.query).length!==1||!req.headers?.origin||
       !/^application\/json(?:;|$)/i.test(req.headers['content-type']??''))
     fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
-   const handoff=holdIsolatedPpfHistoricalSourceConsent({session,body:req.body});
+   const handoff=await historicalPpfChatScopeDecision({session,body:req.body});
    if(!handoff)fail('CHAT_SCOPE_CONSENT_UNAVAILABLE',404);
-   const inspect=req.body.action==='inspect'||req.body.action==='read';
+   const inspect=['inspect','read'].includes(req.body.action)||['CURRENT','REVOKED','EXPIRED'].includes(handoff.status);
    return res.status(inspect?200:409).json({ok:inspect,handoff});
   }
   if(req.query?.scope_review==='PPF-RELEASE-01'){

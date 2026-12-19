@@ -361,7 +361,37 @@ async function showPpfEvidenceReview(){
      ' and source review '+ledger.source_review_attempt_id+'. No settlement read or replay.'),
     textNode('p','GitHub Actions: '+job.repository+' run '+job.run_id+', attempt '+job.run_attempt+
      ', job '+job.job_id+', revision '+job.revision+'. Read CI acceptance only, not installation or settlement.'),
-    textNode('p','No approval is available. This isolate has no authorized connection to the historical Ledger record. No reads, grants, or work were started.'));
+    textNode('p','Approval only records read permission for the selected scope. It never starts a read or reopens work.'));
+   const endpoint=API+'?scope_consent=PPF-SOURCES';
+   for(const [source_kind,facet] of [['ledger',ledger],['acceptance',job]]){
+    const block=textNode('div','');
+    const label=source_kind==='ledger'?'Ledger evidence':'GitHub CI acceptance';
+    const state=textNode('p',label+' permission: checking…');
+    state.setAttribute('role','status');
+    const approve=textNode('button','Approve '+label+' read');
+    const revoke=textNode('button','Revoke '+label+' read');
+    for(const button of [approve,revoke]){button.type='button';button.hidden=true;}
+    block.replaceChildren(state,approve,revoke);
+    box.append(block);
+    const inspect=async action=>{
+     approve.disabled=true;revoke.disabled=true;
+     try{
+      const {handoff}=await json(endpoint,{method:'POST',headers:{'content-type':'application/json'},
+       body:JSON.stringify({action,source_kind,scope_fingerprint:facet.scope_fingerprint})});
+      const current=handoff?.status==='CURRENT';
+      approve.hidden=handoff?.owner_approval_ready!==true;
+      revoke.hidden=!current;
+      state.textContent=label+' permission: '+(current?'active until '+handoff.expires_at+'. No read has started.':
+       handoff?.status==='REVOKED'?'revoked.':handoff?.status==='EXPIRED'?'expired.':
+       !approve.hidden?'exact, read-only, up to 30 minutes.':'unavailable.');
+     }catch{
+      approve.hidden=true;revoke.hidden=true;state.textContent=label+' permission unavailable or unconfirmed.';
+     }finally{approve.disabled=false;revoke.disabled=false;}
+    };
+    approve.addEventListener('click',()=>void inspect('approve'));
+    revoke.addEventListener('click',()=>void inspect('revoke'));
+    void inspect('inspect');
+   }
    $('rileyConversationDisclosure').open=true;
    box.hidden=false;
   }catch{ /* An unavailable or unauthenticated review stays hidden. */ }

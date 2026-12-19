@@ -1,3 +1,4 @@
+import {readPpfHistoricalLedgerViaBroker} from '../_shared/reality-ppf-historical-ledger-broker-v1.mjs';
 import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,exactMaintenanceArtifactCiScope}
  from '../_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {selectExactCaseCiScope} from "./exact-case-scope.js";
@@ -1016,6 +1017,49 @@ async function verifySavedBuilderSource(c:ReturnType<typeof config>,b:any){
 Deno.serve(async req=>{
  try{
   if(req.method!=='POST')return response(405,'SIGNED_SOURCE_BROKER_POST_ONLY');
+
+  // Platform admission must permit the separately scoped private mode.
+  // The legacy maintenance branch continues to require service credentials.
+  if(req.headers.get('x-reality-source-mode')==='historical_ppf_ledger'){
+   if(req.headers.get('content-type')!=='application/json')
+    return response(415,'HISTORICAL_LEDGER_JSON_REQUIRED');
+   let pin,body;
+   try{
+    pin=JSON.parse(Deno.env.get('REALITY_BENCHMARK_PPF_HISTORICAL_SOURCE_SCOPE')||'null');
+    if(!/^[a-f0-9]{64}$/.test(pin?.transport_key||'')||
+       !same(req.headers.get('x-reality-historical-capability')||'','Bearer '+pin.transport_key))
+     return response(403,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
+    const length=Number(req.headers.get('content-length')||'0');
+    if(!Number.isSafeInteger(length)||length<1||length>512)
+     return response(400,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
+    const raw=await req.text();
+    if(raw.length!==length)return response(400,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
+    body=JSON.parse(raw);
+   }catch{return response(403,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');}
+   const url=Deno.env.get('SUPABASE_URL')||'';
+   const key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||'';
+   if(url!=='https://'+PROJECT+'.supabase.co'||key.length<25)
+    return response(503,'HISTORICAL_LEDGER_SOURCE_ENVIRONMENT_UNAVAILABLE');
+   const result=await readPpfHistoricalLedgerViaBroker({
+    body,authorization:req.headers.get('x-reality-historical-capability'),pin,
+    checkGrant:async wanted=>{
+     const r=await fetch('https://'+pin.isolate_host+'/api/reality/personal-chat?ppf_historical_grant_check=1',{
+      method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000),
+      headers:{authorization:'Bearer '+pin.callback_key,'content-type':'application/json'},
+      body:JSON.stringify({grant_id:wanted.grant_id,scope_fingerprint:wanted.scope_fingerprint})});
+     return r.ok?await r.json():null;
+    },
+    readExact:async wanted=>{
+     const r=await fetch(url+'/rest/v1/rpc/reality_read_exact_ppf_historical_ledger_v1',{
+      method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000),
+      headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},
+      body:JSON.stringify({p_owner:wanted.owner_id,p_scope:wanted.scope_fingerprint,
+       p_deployment:wanted.qualification_deployment_id,p_revision:wanted.qualification_revision})});
+     return r.ok?await r.json():null;
+    }
+   });
+   return response(result.status==='EXACT_HISTORICAL_PPF_LEDGER_READ'?200:403,result.status,result);
+  }
   const c=config();
   if(!same(req.headers.get('apikey')||'',c.key)||
      !same(req.headers.get('authorization')||'','Bearer '+c.key))
