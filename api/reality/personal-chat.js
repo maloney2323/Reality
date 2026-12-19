@@ -183,6 +183,11 @@ export default async function handler(req,res){
    return res.status(200).json({ok:true,github_trial_review:review});
   }
   const ppfTrial=readPpfOpenAiTrial();
+  const githubTrialOnly=process.env.REALITY_ISOLATE_GITHUB_DISCOVERY==='1';
+  if(githubTrialOnly&&req.method==='POST'&&(!ppfTrial||
+    ['saved_work_advisory','approved_fresh_read_id','universe_fresh_evidence_approval']
+     .some(k=>Object.hasOwn(req.body??{},k))))
+   fail('PPF_GITHUB_TRIAL_NO_OTHER_EVIDENCE',409);
   const trialFields=['conversation_id','request_id','discovery_question','message','saved_work_advisory',
    'approved_fresh_read_id','universe_fresh_evidence_approval'];
   if(ppfTrial&&req.method==='POST'&&(session.user_id!==ppfTrial.owner||!req.body?.discovery_question||!isDiscoveryQuestionRequestId(req.body?.request_id)||
@@ -521,7 +526,8 @@ export default async function handler(req,res){
     fail('EXACT_DISCOVERY_QUESTION_SCOPE_INVALID',409);
    selectedDiscovery=await readExactSelectedDiscovery({session,db:resolvePrivateConversationDatabase(session),
     receipt:discoveryQuestion.receipt_sha256});
-   if(!selectedDiscovery)fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
+   if(!selectedDiscovery||(githubTrialOnly&&selectedDiscovery.source_ref!=='provider:github-work:maloney2323/Reality'))
+    fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
   }
   const goalCommand=req.body?.goal_command;
   if(goalCommand!==undefined&&goalCommand!==null&&

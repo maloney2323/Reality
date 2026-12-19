@@ -59,7 +59,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
  const trialId=id(91),trialAttestation='7'.repeat(64);
  const trialEnv={REALITY_ISOLATE_PPF_OPENAI_TRIAL:JSON.stringify({trial:trialId,owner,attestation:trialAttestation,count_is_free:true}),
   REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:'sk-fixture_not_a_provider_key'};
- const old=new Map([...Object.keys(env),...Object.keys(trialEnv)].map(k=>[k,process.env[k]])),fetchBefore=globalThis.fetch;
+ const old=new Map([...Object.keys(env),...Object.keys(trialEnv),'REALITY_ISOLATE_GITHUB_DISCOVERY'].map(k=>[k,process.env[k]])),fetchBefore=globalThis.fetch;
  Object.assign(process.env,env);
  let modelCalls=0,receiptReads=0,explanations=0;
  const providerUrl='https://api.openai.com/v1/responses',supabaseMeter=url+'/rest/v1/rpc/reality_isolate_reserve_ppf_openai_trial_v1';
@@ -228,7 +228,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
    ",activated_at,clock_timestamp(),clock_timestamp()+interval '8 minutes',"+(revoked?'clock_timestamp()':'NULL')+
    " FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id="+quote(owner));
   seed(captureId);seed(laterCapture);seed(revokedCapture,true);seed(midReadCapture);seed(afterWithdrawal);seed(sameWithdrawnCapture);
-  Object.assign(process.env,trialEnv);
+  Object.assign(process.env,trialEnv,{REALITY_ISOLATE_GITHUB_DISCOVERY:'1'});
   cfg.env={...env,...trialEnv,REALITY_ISOLATE_GITHUB_DISCOVERY:'1'};
   const host=await configureIsolatedExternalUniverse(cfg);
   const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};

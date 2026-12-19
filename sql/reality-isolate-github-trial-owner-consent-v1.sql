@@ -21,6 +21,24 @@ CREATE TABLE reality_internal.isolate_github_trial_owner_reviews_v1 (
        (approved_at IS NULL)=(approval_receipt_sha256 IS NULL)),
  CHECK((revoked_at IS NULL)=(revoked_session_sha256 IS NULL))
 );
+CREATE FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $protect$
+BEGIN
+ IF (OLD.trial_id,OLD.owner_id,OLD.deployment_id,OLD.review_from,OLD.expires_at)
+   IS DISTINCT FROM (NEW.trial_id,NEW.owner_id,NEW.deployment_id,NEW.review_from,NEW.expires_at)
+  OR (OLD.approved_at IS NOT NULL AND
+      (OLD.approved_at,OLD.approved_session_sha256,OLD.approval_receipt_sha256)
+      IS DISTINCT FROM (NEW.approved_at,NEW.approved_session_sha256,NEW.approval_receipt_sha256))
+  OR (OLD.revoked_at IS NOT NULL AND
+      (OLD.revoked_at,OLD.revoked_session_sha256) IS DISTINCT FROM (NEW.revoked_at,NEW.revoked_session_sha256)) THEN
+  RAISE EXCEPTION 'Exact staged review and recorded owner decision are immutable';
+ END IF;
+ RETURN NEW;
+END $protect$;
+REVOKE ALL ON FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER protect_isolate_github_trial_owner_review_v1
+BEFORE UPDATE ON reality_internal.isolate_github_trial_owner_reviews_v1 FOR EACH ROW
+EXECUTE FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1();
 ALTER TABLE reality_internal.isolate_github_trial_owner_reviews_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.isolate_github_trial_owner_reviews_v1 FROM PUBLIC,anon,authenticated,service_role;
 

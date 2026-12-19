@@ -34,7 +34,7 @@ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-g
  REALITY_CHAT_RECEIPT_HMAC_KEY:'fixture-secret-used-only-for-tests',REALITY_UNIVERSE_PERSISTENCE_KEY:'fixture-only',
  REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,
  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url};
-const configured={REALITY_ISOLATE_PPF_OPENAI_TRIAL:JSON.stringify({
+const configured={REALITY_ISOLATE_GITHUB_DISCOVERY:'1',REALITY_ISOLATE_PPF_OPENAI_TRIAL:JSON.stringify({
  trial,owner,attestation:att,count_is_free:true
 }),REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:'sk-fixture_not_a_provider_key'};
 const origin='https://consent-fixture.example';
@@ -108,6 +108,7 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
   assert.equal((await req(own,{action:'approve',scope:reviewed.scope_fingerprint})).body.github_trial_review.approval_receipt,receipt);
   assert.equal(sql('SELECT count(*) FROM '+intents),'0');
   assert.equal(sql('SELECT count(*) FROM '+meter),'0');
+  assert.match(psql('-c','UPDATE '+table+" SET expires_at=expires_at+interval '2 minutes'").stderr,/Exact staged review/);
   sql(bind);
   Object.assign(process.env,configured);
   sql('INSERT INTO '+intents+'(capture_id,trial_id,owner_id,scope_id,scope_revision,repository_id,delegation_activated_at,allowed_from,expires_at) VALUES('+
