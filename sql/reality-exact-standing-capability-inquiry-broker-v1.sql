@@ -273,7 +273,8 @@ ALTER TABLE reality_internal.owner_capability_employee_schedule_v1
  ADD COLUMN IF NOT EXISTS standing_parent_event_id uuid,
  ADD COLUMN IF NOT EXISTS standing_parent_receipt_sha256 text,
  ADD COLUMN IF NOT EXISTS standing_parent_scope_revision text,
- ADD COLUMN IF NOT EXISTS standing_parent_source_ref text;
+ ADD COLUMN IF NOT EXISTS standing_parent_source_ref text,
+ ADD COLUMN IF NOT EXISTS standing_parent_triage_reserved_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS standing_schedule_one_per_parent_v1
  ON reality_internal.owner_capability_employee_schedule_v1(standing_parent_event_id)
  WHERE standing_parent_event_id IS NOT NULL;
@@ -560,12 +561,70 @@ declare
  g reality_internal.owner_routine_delegations_v1%rowtype;
  v_owner uuid; v_claim uuid; v_intent uuid; v_fp text; v_record jsonb; v_result jsonb;
  v_uuid text:='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
- v_status text;
+ v_status text; v_parent_scope jsonb; v_evidence jsonb;
  v_held jsonb:=pg_catalog.jsonb_build_object('status','EXACT_STANDING_SCHEDULE_INTENT_HELD',
   'verified_current_gap',false,'original_job_created',false,'execution_authorized',false,
   'installation_authorized',false,'production_changed',false);
 begin
  if current_user<>'service_role' then raise exception 'EXACT_STANDING_INQUIRY_SERVICE_REQUIRED';end if;
+ IF p_operation='reserve_parent' THEN
+  v_result:=jsonb_build_object('status','NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE',
+    'model_triage_authorized',false,'new_original_jobs_created',0,'execution_authorized',false,
+    'installation_authorized',false,'production_changed',false);
+  IF jsonb_typeof(p_request) IS DISTINCT FROM 'object'
+   OR octet_length(p_request::text)>4096
+   OR p_request->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
+   OR (p_request - ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256','scope_revision'])<>'{}'::jsonb
+   OR coalesce(p_request->>'owner_id','') !~ v_uuid OR coalesce(p_request->>'event_id','') !~ v_uuid
+   OR coalesce(p_request->>'scope_revision','') !~ '^sha256:[a-f0-9]{64}$'
+  THEN RETURN v_result;END IF;
+  v_parent_scope:=reality_internal.exact_standing_parent_claim_pin_v1(p_request);
+  IF v_parent_scope->>'scope_revision' IS DISTINCT FROM p_request->>'scope_revision'
+   OR v_parent_scope->>'claim_id' IS NULL OR v_parent_scope->>'evidence_fingerprint' IS NULL
+  THEN RETURN v_result;END IF;
+  v_owner:=(p_request->>'owner_id')::uuid;
+  v_claim:=(v_parent_scope->>'claim_id')::uuid;
+  v_fp:=v_parent_scope->>'evidence_fingerprint';
+  SELECT * INTO g FROM reality_internal.owner_routine_delegations_v1
+   WHERE owner_id=v_owner AND enabled AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND expires_at>clock_timestamp() FOR UPDATE;
+  IF NOT FOUND THEN RETURN v_result;END IF;
+  SELECT * INTO t FROM reality_internal.owner_capability_employee_schedule_v1
+   WHERE owner_id=v_owner AND claim_id=v_claim AND evidence_fingerprint=v_fp
+    AND phase='CLAIMED_FOR_ROLE_TRIAGE' AND exact_schedule_intent_id IS NULL
+    AND standing_parent_event_id IS NULL AND standing_parent_triage_reserved_at IS NULL
+    AND claimed_at>=g.activated_at FOR UPDATE;
+  IF NOT FOUND THEN RETURN v_result;END IF;
+  v_record:=public.reality_read_owner_capability_gap_feed_v1(v_owner);
+  IF v_record->>'status' IS DISTINCT FROM 'OWNER_GAP_INTAKE_RECONCILED'
+   OR v_record->>'ok' IS DISTINCT FROM 'true' OR v_record->>'read_only' IS DISTINCT FROM 'true'
+   OR v_record->>'owner_id' IS DISTINCT FROM v_owner::text
+   OR v_record->>'production_changed' IS DISTINCT FROM 'false'
+   OR jsonb_typeof(v_record->'items') IS DISTINCT FROM 'array'
+  THEN RETURN v_result; END IF;
+  SELECT item INTO v_evidence FROM jsonb_array_elements(v_record->'items') item
+   WHERE item->>'key'=t.capability_key AND item->>'title'=t.source_title
+    AND item->>'source_url'=t.source_url
+    AND item->>'verified_missing_capability'='false' AND item->>'executable_job'='false'
+    AND item->>'installation_authorized'='false'
+    AND encode(sha256(convert_to(item::text,'UTF8')),'hex')=v_fp LIMIT 1;
+  IF NOT FOUND OR g.expires_at<=clock_timestamp() THEN RETURN v_result;END IF;
+  BEGIN
+   UPDATE reality_internal.owner_capability_employee_schedule_v1
+    SET standing_parent_event_id=(p_request->>'event_id')::uuid,
+     standing_parent_receipt_sha256=p_request->>'evidence_receipt_sha256',
+     standing_parent_source_ref=p_request->>'source_ref',
+     standing_parent_scope_revision=v_parent_scope->>'scope_revision',
+     standing_parent_triage_reserved_at=clock_timestamp()
+    WHERE owner_id=v_owner AND claim_id=v_claim;
+  EXCEPTION WHEN unique_violation THEN RETURN v_result; END;
+  RETURN v_result||jsonb_build_object('status','STANDING_CAPABILITY_ROLE_TRIAGE_CLAIMED',
+   'owner_id',v_owner,'claim_id',v_claim,'evidence_fingerprint',v_fp,'capability_key',t.capability_key,
+   'source_title',t.source_title,'source_url',t.source_url,'source_last_seen_at',t.source_last_seen_at,
+   'capability_kind',t.capability_kind,'priority',t.priority,'source_observation',v_evidence,
+   'scope',g.scope,'model_triage_authorized',true);
+ END IF;
+
  IF p_operation='stage_bound' THEN
   IF jsonb_typeof(p_request) IS DISTINCT FROM 'object'
    OR pg_catalog.octet_length(p_request::text)>12000
@@ -573,9 +632,18 @@ begin
    OR (p_request - ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256','proposal'])<>'{}'::jsonb
    OR coalesce(p_request->>'owner_id','') !~ v_uuid OR coalesce(p_request->>'event_id','') !~ v_uuid
   THEN RETURN v_held;END IF;
-  v_status:=reality_internal.lock_exact_standing_parent_source_v1(p_request);
+  v_parent_scope:=reality_internal.exact_standing_parent_claim_pin_v1(p_request);
+  v_status:=v_parent_scope->>'scope_revision';
   IF v_status IS NULL THEN RETURN v_held;END IF;
   v_record:=p_request->'proposal';
+  IF v_parent_scope->>'claim_id' IS NOT NULL AND (
+   v_record->>'p_claim_id' IS DISTINCT FROM v_parent_scope->>'claim_id'
+   OR v_record->>'p_evidence_fingerprint' IS DISTINCT FROM v_parent_scope->>'evidence_fingerprint'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_capability_employee_schedule_v1
+      WHERE owner_id=(p_request->>'owner_id')::uuid AND claim_id=(v_parent_scope->>'claim_id')::uuid
+       AND standing_parent_event_id=(p_request->>'event_id')::uuid
+       AND standing_parent_triage_reserved_at IS NOT NULL))
+  THEN RETURN v_held;END IF;
   BEGIN
    v_result:=public.reality_exact_standing_schedule_intent_v1('stage',jsonb_build_object(
     'owner_id',p_request->>'owner_id','claim_id',v_record->>'p_claim_id',
@@ -730,3 +798,19 @@ REVOKE ALL ON FUNCTION reality_internal.exact_standing_business_parent_v1(text,u
  FROM PUBLIC,anon,authenticated,service_role;
 
 
+
+CREATE OR REPLACE FUNCTION reality_internal.exact_standing_parent_claim_pin_v1(p_parent jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $claimpin$
+DECLARE v_revision text; v_result jsonb;
+BEGIN
+ v_revision:=reality_internal.lock_exact_standing_parent_source_v1(p_parent);
+ IF v_revision IS NULL THEN RETURN NULL; END IF;
+ SELECT jsonb_build_object('scope_revision',s.scope_revision,'claim_id',s.standing_capability_claim_id,
+  'evidence_fingerprint',s.standing_capability_evidence_fingerprint) INTO v_result
+ FROM reality_internal.external_observation_source_scope_v1 s
+ WHERE s.event_id=(p_parent->>'event_id')::uuid AND s.owner_id=(p_parent->>'owner_id')::uuid
+  AND s.scope_revision=v_revision AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp();
+ RETURN v_result;
+END $claimpin$;
+REVOKE ALL ON FUNCTION reality_internal.exact_standing_parent_claim_pin_v1(jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_standing_parent_claim_pin_v1(jsonb) TO service_role;

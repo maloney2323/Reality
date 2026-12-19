@@ -1,3 +1,4 @@
+import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {dispatchGovernedStandingCapabilityInquiry,queueGovernedStandingScheduleCommit} from './reality-governed-auto-trigger-v1.0.js';
@@ -61,7 +62,7 @@ export async function configureIsolatedExternalUniverse({
    byEvent.set(key,bound);
    if(typeof exact.source_system==='string'&&exact.source_system!=='reality-release'&&exact.standing_capability_inquiry===true){
     const expires=Date.parse(exact.expires_at);
-    standingByEvent.set(key,{db,expires,source_ref:exact.source_ref,receipt:exact.receipt});
+    standingByEvent.set(key,{db,expires,source_ref:exact.source_ref,receipt:exact.receipt,revision:exact.scope_revision});
     if(!standingByOwner.has(exact.owner)||standingByOwner.get(exact.owner).expires<expires)
      standingByOwner.set(exact.owner,{db,expires});
    }
@@ -84,10 +85,34 @@ export async function configureIsolatedExternalUniverse({
     verified_current_gap:false,execution_authorized:false,installation_authorized:false,production_changed:false};
    return shiftRpc(db,'reality_exact_standing_schedule_intent_v1',{p_operation:phase,p_request:fields},{fetchImpl});
   };
+  const lookupStandingParent=parent=>{
+   if(parent?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(parent).length!==5)return undefined;
+   const binding=standingByEvent.get(parent.owner_id+':'+parent.event_id);
+   if(!binding||binding.expires<=now()||binding.source_ref!==parent.source_ref||
+      binding.receipt!==parent.evidence_receipt_sha256)return undefined;
+   return binding;
+  };
   const standingInquiry=standingByOwner.size?{
    admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
    invokeIntent,
    readOriginalParent:delivery=>invokeLedger('standing_recover',delivery),
+   async produceForOriginalParent(parent){
+    const binding=lookupStandingParent(parent);
+    if(!binding)return null;
+    const result=await scheduleOneStandingCapability({db:binding.db,env,fetchImpl,
+     claimRpc:'reality_exact_standing_schedule_intent_v1',
+     call:async (db,rpc,args,options)=>{
+      if(rpc!=='reality_exact_standing_schedule_intent_v1')return shiftRpc(db,rpc,args,options);
+      if(Object.keys(args).length!==0)throw Error('EXACT_STANDING_PARENT_ARGUMENTS_REQUIRED');
+      return shiftRpc(db,rpc,{p_operation:'reserve_parent',p_request:{
+       ...parent,scope_revision:binding.revision
+      }},options);
+     },
+     queueStandingSchedule:proposal=>queueStandingSchedule(proposal,{originalParent:parent})});
+    if(result?.status==='STANDING_SCHEDULE_COMMIT_UNCONFIRMED')
+     throw Error('STANDING_SCHEDULE_INTENT_PUBLICATION_UNCONFIRMED');
+    return result;
+   },
    publishInquiry:schedule=>publishStandingInquiry(schedule),
    async invokeLedger(phase,fields){
     const db=lookupStandingDb(fields.owner_id);
@@ -111,11 +136,9 @@ export async function configureIsolatedExternalUniverse({
   };
   const queueStandingSchedule=(proposal,{originalParent}={})=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
    ...(originalParent?{stageOriginalParent:async exactProposal=>{
-    if(Object.keys(originalParent).length!==5||originalParent.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||
-     originalParent.owner_id!==exactProposal.p_owner_id)return null;
-    const binding=standingByEvent.get(originalParent.owner_id+':'+originalParent.event_id);
-    if(!binding||binding.expires<=now()||binding.source_ref!==originalParent.source_ref||
-     binding.receipt!==originalParent.evidence_receipt_sha256)return null;
+    if(originalParent.owner_id!==exactProposal.p_owner_id)return null;
+    const binding=lookupStandingParent(originalParent);
+    if(!binding)return null;
     const bound=await shiftRpc(binding.db,'reality_exact_standing_schedule_intent_v1',{
      p_operation:'stage_bound',p_request:{...originalParent,proposal:exactProposal}
     },{fetchImpl});
