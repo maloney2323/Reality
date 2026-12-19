@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e6835eef2543edfc144f052369eac6735aae5cd9
+          ref: a031912033661377514e983cbdfc8ff209960fd0
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "e6835eef2543edfc144f052369eac6735aae5cd9"
+        run: test "$(git rev-parse HEAD)" = "a031912033661377514e983cbdfc8ff209960fd0"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -117,7 +117,8 @@ jobs:
             sql/reality-exact-maintenance-install-target-review-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
           awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_saved_chat_ci_release_v1\(/{active=1} active{print} active && /^END \$qualified\$;/{exit}' \
             sql/reality-exact-saved-chat-ci-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
-          node --test test/reality-exact-qualified-evidence-delivery-v1.test.js
+          js_result=0
+          node --test test/reality-exact-qualified-evidence-delivery-v1.test.js || js_result=$?
           awk 'index($0,"create or replace function public.reality_record_qualified_employee_evidence_job_v1(")==1{active=1} active{print} active && index($0,"end $fn$;")==1{exit}' \
             supabase/migrations/20261117_automatic_qualified_employee_evidence_work_v1.sql >/tmp/reality-scheduled-canonical-record.sql
           test -s /tmp/reality-scheduled-canonical-record.sql
@@ -134,6 +135,7 @@ jobs:
             -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
             -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
             -f test/reality-exact-scheduled-evidence-signed-transport-v1.sql
+          exit "$js_result"
       - name: Run the unchanged employee inquiry worker tests
         if: ${{ !cancelled() }}
         run: node --test test/reality-dynamic-employee-inquiry-worker-v1.test.js
@@ -214,7 +216,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e6835eef2543edfc144f052369eac6735aae5cd9
+          ref: a031912033661377514e983cbdfc8ff209960fd0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
