@@ -5334,6 +5334,7 @@ CREATE OR REPLACE FUNCTION reality_internal.canonical_worker_release_scope_curre
 AS $function$
 DECLARE g jsonb; p jsonb; s jsonb; n int; business_review boolean:=false; accepted jsonb; diagnostic jsonb;
  admission boolean:=coalesce(p_scope->>'capability_key'='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',false);
+ scheduled_evidence boolean:=coalesce(p_scope->>'capability_key'='EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY',false);
 BEGIN
  IF current_user<>'service_role' OR p_owner_id IS NULL OR p_shift_id IS NULL
   OR pg_catalog.jsonb_typeof(p_scope) IS DISTINCT FROM 'object'
@@ -5365,7 +5366,7 @@ BEGIN
   OR p_scope->>'parent_delivery_enabled' IS DISTINCT FROM 'false'
   OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
   OR coalesce(p_scope->>'capability_key','') NOT IN
-   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL')
+   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY')
   OR (p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND (
    coalesce(p_scope->>'isolated_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
    OR p_scope->>'isolated_deployment_id'=p_scope->>'target_deployment_id'
@@ -5384,12 +5385,12 @@ BEGIN
    AND w.state='ACTIVE' AND (CASE WHEN admission THEN (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR
     (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' AND (p_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND p_scope->>'additional_source_authority_minutes'='480')))
     ELSE w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
-     OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM') END)
+     OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND (scheduled_evidence OR p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM')) END)
    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=p_scope->>'source_ref'))
  THEN RETURN false; END IF;
  SELECT EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
   WHERE w.owner_id=p_owner_id AND w.shift_id=p_shift_id AND w.plan_fingerprint=p_scope->>'plan_fingerprint'
-   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS') AND NOT admission INTO business_review;
+   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS') AND NOT admission AND NOT scheduled_evidence INTO business_review;
  IF business_review THEN
   accepted:=reality_internal.read_final_loop_child_approval_preflight_v1(p_shift_id);
   IF accepted->>'status' IS DISTINCT FROM 'FINAL_LOOP_CHILD_GOAL_ACCEPTANCE_PREFLIGHT_READ_ONLY'
@@ -5404,6 +5405,12 @@ BEGIN
     AND a->'canonical_review_handoff'->>'effect_type'='READ_ONLY_INTERNAL_PR_REVIEW'
     AND a->'canonical_review_handoff'->>'execution_authorized'='false';
   IF n<>1 THEN RETURN false;END IF;
+ END IF;
+ IF scheduled_evidence THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_scheduled_evidence_release_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN false; END IF;
+  IF NOT coalesce(reality_internal.exact_scheduled_evidence_release_scope_current_v1(p_owner_id,p_shift_id,p_scope),false)
+  THEN RETURN false; END IF;
  END IF;
  -- A diagnostic release is scoped to the exact independently reobserved
  -- maintenance incident, not an execution-qualified handoff. Preserve all
