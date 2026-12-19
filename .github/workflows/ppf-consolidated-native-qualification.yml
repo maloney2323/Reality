@@ -499,7 +499,7 @@ jobs:
         with:
           ref: 9debf5f4205ef6f33bca1d88755a82d3e1bf41ad
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
