@@ -25,6 +25,11 @@ DO $pinned_install$ BEGIN
     OR has_function_privilege('anon',to_regprocedure(signature)::oid,'EXECUTE')
     OR has_function_privilege('authenticated',to_regprocedure(signature)::oid,'EXECUTE'))
  THEN RAISE EXCEPTION 'PPF_FOUNDATION_EXPECTED_ISOLATE_BASELINE_MISMATCH'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+  WHERE conrelid=to_regclass('reality_internal.owner_capability_employee_schedule_v1')
+    AND conname='owner_capability_inquiry_receipt_scope_v1' AND convalidated
+    AND md5(pg_get_constraintdef(oid))='43d34b27d791911826384247d9d0d19c')
+ THEN RAISE EXCEPTION 'PPF_FOUNDATION_INSTALLED_SCHEDULE_RECEIPT_SCOPE_MISMATCH'; END IF;
  IF EXISTS(SELECT FROM reality_internal.isolate_ppf_release_consent_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
  OR EXISTS(SELECT FROM reality_internal.owner_routine_delegations_v1 WHERE enabled AND expires_at>clock_timestamp())
  OR EXISTS(SELECT FROM reality_internal.calendar_evidence_watch_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
@@ -794,23 +799,8 @@ alter table reality_internal.owner_capability_employee_schedule_v1
  add column if not exists inquiry_findings text,
  add column if not exists inquiry_next_evidence_action text,
  add column if not exists inquiry_block_reason text;
-alter table reality_internal.owner_capability_employee_schedule_v1
- add constraint owner_capability_inquiry_receipt_scope_v1
- check(
-  (inquiry_receipt_sha256 is null or inquiry_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$')
-  and (inquiry_source_proof_sha256 is null or
-    inquiry_source_proof_sha256 ~ '^sha256:[a-f0-9]{64}$')
-  and (inquiry_model_response_id is null or
-    inquiry_model_response_id ~ '^resp_[A-Za-z0-9_-]{4,160}$')
-  and (phase<>'INQUIRY_RECORDED_NEEDS_INDEPENDENT_GAP_PROOF' or
-   (inquiry_lease_id is not null and inquiry_recorded_at is not null
-    and inquiry_model_response_id is not null
-    and inquiry_receipt_sha256 is not null
-    and inquiry_source_kind is not null
-    and inquiry_question is not null
-    and inquiry_findings is not null
-    and inquiry_next_evidence_action is not null))
- );
+-- The exact installed worker receipt CHECK is already present; keep it.
+
 
 create or replace function public.reality_claim_next_scheduled_capability_inquiry_v1()
 returns jsonb language plpgsql security invoker set search_path to '' as $fn$
