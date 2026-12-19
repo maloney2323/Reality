@@ -6,6 +6,16 @@ import {
   retrievePersistedUniverse,
 } from '../src/reality-native-universe-persistence-v1.0.js';
 
+// Tests inject transport; no live database credential or connection is needed.
+const originalKey = process.env.REALITY_UNIVERSE_PERSISTENCE_KEY;
+test.before(() => {
+  process.env.REALITY_UNIVERSE_PERSISTENCE_KEY = 'fixture-key-for-mocked-fetch-only';
+});
+test.after(() => {
+  if (originalKey === undefined) delete process.env.REALITY_UNIVERSE_PERSISTENCE_KEY;
+  else process.env.REALITY_UNIVERSE_PERSISTENCE_KEY = originalKey;
+});
+
 const base = createUniverseEntry({
   entry_id: 'entry:persistence:test:1',
   continuity_root_id: 'root:test',
