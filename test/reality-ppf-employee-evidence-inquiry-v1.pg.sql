@@ -105,8 +105,13 @@ BEGIN
   OR ((packet#>>'{selected_observation,observation}')::jsonb)->>'title'
       IS DISTINCT FROM 'An established outcome has no measured savings'
  THEN RAISE EXCEPTION 'the exact stored employee projection was not delivered'; END IF;
- IF has_function_privilege('authenticated','reality_internal.read_ppf_exact_employee_evidence_v1(uuid,text,text,timestamptz)','EXECUTE')
+ IF has_function_privilege('authenticated','reality_internal.read_ppf_exact_employee_evidence_v1(uuid,uuid,text,text,timestamptz)','EXECUTE')
  THEN RAISE EXCEPTION 'the employee projection bypassed the exact inquiry boundary'; END IF;
+ IF reality_internal.read_ppf_exact_employee_evidence_v1(gen_random_uuid(),own,employee_source,
+       companion_hash,stamp-interval '8 minutes') IS NOT NULL
+ OR reality_internal.read_ppf_exact_employee_evidence_v1(companion,foreign_owner,employee_source,
+       companion_hash,stamp-interval '8 minutes') IS NOT NULL
+ THEN RAISE EXCEPTION 'a model-selected row identifier or foreign record cannot substitute for native authorization'; END IF;
  notice:=notice||jsonb_build_object('decision_text',raw,'decision_sha256',
     'sha256:'||encode(sha256(convert_to(raw,'UTF8')),'hex'),'basis_sha256',rev);
  BEGIN

@@ -13,15 +13,24 @@ $guard$;
 -- unattended cross-source inquiry without reading a different environment,
 -- widening an existing scope, or treating a lead as a verified outcome.
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(
- p_owner uuid,p_ref text,p_revision text,p_known timestamptz)
-RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' AS $employee$
+ p_event uuid,p_owner uuid,p_ref text,p_revision text,p_known timestamptz)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $employee$
+DECLARE input_receipt text; result text;
+BEGIN
+ SELECT a.evidence_receipt_sha256 INTO input_receipt
+ FROM reality_internal.external_business_observation_outbox_v1 a
+ WHERE a.event_id=p_event AND a.owner_id=p_owner AND a.source_provider='reality-employee-work'
+   AND a.source_ref=p_ref AND a.provider_revision_sha256=p_revision AND a.known_at=p_known;
+ IF input_receipt IS NULL OR NOT EXISTS(
+  SELECT 1 FROM reality_internal.read_external_observation_source_scope_v1(p_event,p_owner,input_receipt))
+ THEN RETURN NULL; END IF;
  SELECT jsonb_build_object(
   'classification','EMPLOYEE_EVIDENCE_LEAD_NOT_INDEPENDENTLY_VERIFIED',
   'existing_source_ref',o.source_ref,
   'source_family',o.source_family,'employee',o.employee,'title',o.title,
   'source_observed_at',o.source_observed_at,'first_discovered_at',o.first_discovered_at,
   'disposition',o.disposition,'requires_current_validation',true,
-  'execution_authorized',false)::text
+  'execution_authorized',false)::text INTO result
  FROM reality_internal.employee_discovery_observations_v1 o
  WHERE o.owner_id=p_owner
   AND p_ref='provider:reality-employee-work:'||encode(sha256(convert_to(o.source_identity,'UTF8')),'hex')
@@ -29,9 +38,10 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' AS $emplo
   AND o.source_observed_at<=p_known AND o.first_discovered_at<=p_known
   AND o.disposition IN ('NEEDS_CURRENT_VALIDATION','HISTORICAL_REVALIDATION_REQUIRED')
   AND NOT(o.qualified_job_created OR o.shift_authorized OR o.installation_authorized OR o.production_changed)
- FOR SHARE OF o NOWAIT
-$employee$;
-REVOKE ALL ON FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(uuid,text,text,timestamptz)
+ FOR SHARE OF o NOWAIT;
+ RETURN result;
+END $employee$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(uuid,uuid,text,text,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text, p jsonb)
@@ -69,7 +79,7 @@ BEGIN
  -- observation instead of changing what a signed forecast could cite.
  IF anchor.source_provider='reality-employee-work' AND anchor.observation IS DISTINCT FROM
   reality_internal.read_ppf_exact_employee_evidence_v1(
-    anchor.owner_id,anchor.source_ref,anchor.provider_revision_sha256,anchor.known_at)
+    anchor.event_id,anchor.owner_id,anchor.source_ref,anchor.provider_revision_sha256,anchor.known_at)
  THEN RETURN NULL; END IF;
 
  SELECT g.max_daily_inquiries-(CASE WHEN g.daily_date=current_date THEN g.daily_reserved ELSE 0 END)
@@ -120,7 +130,7 @@ BEGIN
     FROM reality_internal.external_business_observation_outbox_v1 e
     WHERE e.owner_id=anchor.owner_id AND e.known_at<anchor.known_at
      AND (e.source_provider<>'reality-employee-work' OR
-         reality_internal.read_ppf_exact_employee_evidence_v1(e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at) IS NOT NULL)
+         reality_internal.read_ppf_exact_employee_evidence_v1(e.event_id,e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at) IS NOT NULL)
      AND reality_internal.read_local_collective_observation_v1(anchor.owner_id,id,anchor.evidence_receipt_sha256,
               e.event_id,e.evidence_receipt_sha256)=e.event_id
     ORDER BY e.known_at DESC,e.event_id OFFSET 1 LIMIT 1;
@@ -162,7 +172,7 @@ BEGIN
   ORDER BY o.known_at DESC,o.event_id) INTO snapshot
  FROM (SELECT e.*,v.exact_observation FROM reality_internal.external_business_observation_outbox_v1 e
   CROSS JOIN LATERAL (SELECT CASE WHEN e.event_id<>id AND e.source_provider='reality-employee-work'
-   THEN reality_internal.read_ppf_exact_employee_evidence_v1(e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at)
+   THEN reality_internal.read_ppf_exact_employee_evidence_v1(e.event_id,e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at)
    ELSE e.observation END AS exact_observation) v
   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) e_wake ON true
   WHERE e.owner_id=anchor.owner_id AND v.exact_observation IS NOT NULL AND
@@ -187,7 +197,7 @@ BEGIN
   SELECT jsonb_build_object('owner_id',e.owner_id,'source_ref',e.source_ref,'source_read_authorized',true,
    'observation_receipt_sha256',e.evidence_receipt_sha256,'evidence_basis_sha256',e.provider_revision_sha256,
    'observation',CASE WHEN e.source_provider='reality-employee-work'
-      THEN reality_internal.read_ppf_exact_employee_evidence_v1(e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at)
+      THEN reality_internal.read_ppf_exact_employee_evidence_v1(e.event_id,e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at)
       ELSE e.observation END,'known_at',to_char(e.known_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
    'effective_at',to_char(e.effective_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
   INTO follow_up
