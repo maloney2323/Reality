@@ -57,6 +57,8 @@ export function isShiftDatabaseTransportUnreachable(error){
 // business hold. Never convert an HTTP/transport failure into a clean refusal.
 const PREPARED_CI_NULLABLE_RPC=new Set([
  'reality_isolate_ppf_release_handoff_v1',
+ 'reality_isolate_ppf_historical_source_grant_v1',
+ 'reality_isolate_ppf_historical_outcome_v1',
  'reality_resolve_prepared_ci_approval_for_release_v1',
  'reality_claim_exact_prepared_maintenance_ci_admission_v1',
  'reality_pin_exact_prepared_ci_provider_run_v1',
