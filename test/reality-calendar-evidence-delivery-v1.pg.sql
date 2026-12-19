@@ -1760,5 +1760,6 @@ END $$;
 \if :{?ppf_shared_transaction}
 \ir reality-exact-standing-capability-inquiry-broker-v1.sql
 \ir reality-ppf-isolate-host-style-feed-v1.pg.sql
+\ir reality-ppf-exact-standing-first-send-v1.pg.sql
 \endif
 ROLLBACK;
