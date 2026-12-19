@@ -633,3 +633,36 @@ test('a contradictory no-read response cannot become a standalone finding receip
  assert.equal(Object.hasOwn(r,'mode'),false);
  assert.ok(Object.hasOwn(r,'check_basis'));
 });
+
+test('an exact current offer can record an advisory forecast without adding execution authority',async()=>{
+ const {args}=fixture(), read=args.readExact, reason=args.review;
+ const forecast={success_probability:.36,expected_from:'2026-12-16T14:00:00Z',
+  expected_by:'2026-12-16T16:00:00Z',decision_before:'2026-12-16T13:30:00Z',
+  decision_value:'Decide whether to check a shortage before the shift closes.',
+  rationale:'The observed count trails the manifest by two.',
+  causal_assumptions:['A late pallet is still possible.'],reconsider_when:['The next count arrives.']};
+ const offer={offer_ref:sha('e'),evidence_id:'evidence_1',outcome_claim:'Count received: 8.',
+  available_until:'2026-12-16T17:00:00Z',execution_authorized:false};
+ let writes=0;
+ const result=await stimulateStandaloneUniverse({...args,
+  readExact:async s=>({...await read(s),forecast_offer:offer}),
+  review:async context=>{assert.deepEqual(context.forecastOffer,offer);return {...await reason(context),forecast}},
+  recordExact:async packet=>{writes++;assert.deepEqual(packet.forecast_proposal,{...forecast,offer_ref:offer.offer_ref});
+   assert.equal(Object.hasOwn(packet.decision,'forecast'),false);return {...await args.recordExact(packet),forecast_id:claim};}
+ });
+ assert.equal(writes,1);assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(result.execution_authorized,false);
+});
+test('an unoffered or malformed model forecast cannot reach the decision writer',async()=>{
+ for(const projection of ['none','invalid']){
+  const {args}=fixture(), read=args.readExact, reason=args.review;
+  const offer={offer_ref:sha('e'),evidence_id:'evidence_1',outcome_claim:'Count received: 8.',
+   available_until:'2026-12-16T17:00:00Z',execution_authorized:false};
+  const result=await stimulateStandaloneUniverse({...args,
+   readExact:async s=>({...await read(s),...(projection==='invalid'?{forecast_offer:offer}:{})}),
+   review:async context=>({...await reason(context),forecast:projection==='invalid'?'not a forecast':{success_probability:.5}}),
+   recordExact:async()=>assert.fail('unsupported forecast reached Ledger')
+  });
+  assert.equal(result.status,'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ }
+});
