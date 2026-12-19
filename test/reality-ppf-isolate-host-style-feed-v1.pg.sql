@@ -1,4 +1,8 @@
 -- Include after the existing shared standing/cognition suite, before rollback.
+-- Minimal pre-existing Ledger row types for the migration definitions below.
+-- This fixture does not exercise original-job admission or installation.
+CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY, payload jsonb);
+CREATE TABLE reality_internal.goal_publication_epochs(user_id uuid, conversation_id uuid);
 \ir ../supabase/migrations/20261101_genuine_capability_queue_v1.sql
 \ir ../supabase/migrations/20261101_genuine_exact_owner_preview_approval_v1.sql
 \ir ../supabase/migrations/20261101_genuine_approval_service_privileges_v1.sql
