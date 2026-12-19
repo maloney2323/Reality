@@ -37,11 +37,13 @@ BEGIN
   OR public.reality_read_exact_ppf_historical_ledger_v1(fixture_owner(2),fixture_hash('b'),'dpl_FixtureSibling111',repeat('c',40)) IS NOT NULL
   OR public.reality_read_exact_ppf_historical_ledger_v1(fixture_owner(2),fixture_hash('b'),'dpl_FixturePinned111',repeat('d',40)) IS NOT NULL
  THEN RAISE EXCEPTION 'scope widened';END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
  IF has_function_privilege('authenticated','public.reality_read_exact_ppf_historical_ledger_v1(uuid,text,text,text)','EXECUTE')
   OR has_table_privilege('authenticated','reality_internal.ppf_historical_ledger_pin_v1','SELECT')
  THEN RAISE EXCEPTION 'source not private';END IF;
 END $$;
-RESET ROLE;
 DO $$BEGIN
  BEGIN
   UPDATE reality_internal.ppf_historical_ledger_pin_v1 SET original_work_id='work:'||repeat('4',32);

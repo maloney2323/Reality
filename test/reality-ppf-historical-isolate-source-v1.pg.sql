@@ -43,10 +43,12 @@ BEGIN
   OR public.reality_isolate_ppf_historical_outcome_v1(fixture_owner(2),fixture_hash('b'),fixture_hash('d'),
   'dpl_FixturePinned111',repeat('c',40),(v->>'grant_id')::uuid,'fixture',
   fixture_owner(4),fixture_hash('e'),'target','{}') IS NOT NULL THEN RAISE EXCEPTION 'revocation unsafe';END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
  IF has_table_privilege('service_role','reality_internal.isolate_ppf_historical_source_choice_v1','UPDATE') THEN
  RAISE EXCEPTION 'grant may not be modified directly';END IF;
 END $$;
-RESET ROLE;
 DO $$BEGIN
  BEGIN
   UPDATE reality_internal.isolate_ppf_historical_source_scope_v1 SET qualification_revision=repeat('f',40);
