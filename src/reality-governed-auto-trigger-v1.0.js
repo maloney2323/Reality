@@ -783,7 +783,7 @@ export async function stimulateStandaloneUniverse({
  if(!delivery||Object.keys(delivery).length!==keys.length||
     !keys.every(k=>Object.hasOwn(delivery,k))||
     !signedShiftUUID.test(delivery.event_id||'')||!signedShiftUUID.test(delivery.owner_id||'')||
-    !['EXTERNAL_BUSINESS_OBSERVATION','TEMPORAL_OBSERVATION'].includes(delivery.kind)||
+    !['EXTERNAL_BUSINESS_OBSERVATION','TEMPORAL_OBSERVATION','VERIFIED_VERDICT_CORRECTION'].includes(delivery.kind)||
     !sourceRef(delivery.source_ref)||!signedShiftSHA.test(delivery.evidence_receipt_sha256||'')||
     [claimExact,readExact,recordExact,now].some(fn=>typeof fn!=='function')||
     (claimReconsideration!==undefined&&typeof claimReconsideration!=='function')||
@@ -792,6 +792,7 @@ export async function stimulateStandaloneUniverse({
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   return hold('UNIVERSE_WAKE_SCOPE_UNVERIFIED');
  const scope=Object.freeze(Object.fromEntries(keys.map(k=>[k,delivery[k]])));
+ const correction=scope.kind==='VERIFIED_VERDICT_CORRECTION';
  const matches=r=>keys.every(k=>r?.[k]===scope[k]);
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
@@ -827,6 +828,9 @@ export async function stimulateStandaloneUniverse({
      snapshot.model_inquiry_authorized!==true||snapshot.claim_id!==lease.claim_id||
      !Array.isArray(snapshot.observations)||!snapshot.observations.length||snapshot.observations.length>8)return null;
   const options=[];
+  if(correction&&(lease.follow_up_model_reserved!==false||snapshot.observations.length!==1||
+     (snapshot.authorized_read_options?.length??0)!==0||!snapshot.prior_findings||
+     (snapshot.external_experiences?.length??0)!==0))return null;
   if(lease.follow_up_model_reserved===true){
    const candidates=snapshot.authorized_read_options??[];
    if(!Array.isArray(candidates)||candidates.length>4||
@@ -872,13 +876,24 @@ export async function stimulateStandaloneUniverse({
        typeof expected.known_at!=='string'||!Number.isFinite(Date.parse(expected.known_at))||
        Date.parse(expected.known_at)>known))return null;
     observation=JSON.stringify({...time,...(expected?{saved_expectation:expected}:{})});
+   }else if(i===0&&correction){
+    const v=r.verdict_correction;
+    if(v?.kind!=='INDEPENDENT_VERDICT_CORRECTION'||v.correction_receipt_sha256!==scope.evidence_receipt_sha256||
+      !signedShiftSHA.test(v.superseded_receipt_sha256||'')||v.superseded_receipt_sha256===scope.evidence_receipt_sha256||
+      !signedShiftSHA.test(v.affected_decision_receipt_sha256||'')||
+      !['CONFIRMED','DISPROVEN'].includes(v.disposition)||v.known_at!==r.known_at||
+      !Number.isFinite(Date.parse(v.verified_at))||Date.parse(v.verified_at)>known||
+      typeof v.exact_claim!=='string'||!v.exact_claim.trim()||v.exact_claim.length>500)return null;
+    observation=JSON.stringify({kind:v.kind,disposition:v.disposition,exact_claim:v.exact_claim,
+     verified_at:v.verified_at,superseded_receipt_sha256:v.superseded_receipt_sha256,
+     affected_decision_receipt_sha256:v.affected_decision_receipt_sha256,execution_authorized:false});
    }else{
     if(typeof r.observation!=='string'||!r.observation.trim()||r.observation.length>1600)return null;
     observation=r.observation;
    }
    // The Cleaner proves transformation integrity only. Its semantic hints do
    // not govern admission or get promoted to externally established facts.
-   const clean=inspectSignalIntegrity({message:observation,source:i===0&&scope.kind==='TEMPORAL_OBSERVATION'?
+   const clean=inspectSignalIntegrity({message:observation,source:i===0&&(scope.kind==='TEMPORAL_OBSERVATION'||correction)?
     'OPERATIONAL_CONTINUITY_READBACK':'PROVIDER_OBSERVATION',sourceRef:r.source_ref,observedAt:r.known_at});
    if(!clean||clean.execution_authorized!==false)return null;
    let effective=null;
@@ -912,7 +927,7 @@ export async function stimulateStandaloneUniverse({
       prior.anchor_receipt_sha256===scope.evidence_receipt_sha256||known>=previousAnchor||rows.length>=8)return null;
    const historical=projectStandalonePriorAdvisory({findings:prior.findings,sourceRef:scope.source_ref,
     receipt:prior.decision_receipt_sha256,knownAt:prior.known_at});
-   if(!historical)return null;
+   if(!historical||(correction&&snapshot.observations[0].verdict_correction.affected_decision_receipt_sha256!==prior.decision_receipt_sha256))return null;
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify({
     ...historical,...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{})
    })});
@@ -978,12 +993,16 @@ export async function stimulateStandaloneUniverse({
  const reasoner=review??reviewExactEmployeeInquiry;
  const evidenceHorizons=projectStandaloneInquiryHorizons(rows);
  const currentCaseEvidenceIds=[rows[0].id,...(selected?[rows[result.anchorCount].id]:[])];
+ if(correction)evidenceHorizons.independent_verdict_correction={
+  correction_evidence_id:'evidence_1',superseded_advisory_evidence_id:'evidence_2',
+  amend_the_decision_not_history:true,execution_authorized:false
+ };
  const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true};
  const validId=id=>rows.some(row=>row.id===id);
  const check=output=>{
   const decision=validateStandaloneUniverseDecision(output,validId);
   if(decision&&!hasCurrentCausalDecisionBasis(decision,evidenceHorizons,currentCaseEvidenceIds))return null;
-  if(scope.kind==='TEMPORAL_OBSERVATION'&&decision&&
+  if((scope.kind==='TEMPORAL_OBSERVATION'||correction)&&decision&&
      (!decision.evidence_ids.includes('evidence_1')||
       decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;
   return decision;

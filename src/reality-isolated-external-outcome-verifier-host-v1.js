@@ -1,3 +1,4 @@
+import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
 import {bindGitHubActionsTestOutcome,preflightPublicPpfGitHubJob,PUBLIC_PPF_RELEASE_JOB_REF} from './reality-github-actions-test-outcome-v1.js';
 import {returnVerifiedReleaseExperience} from './reality-governed-auto-trigger-v1.0.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
@@ -76,7 +77,7 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
   if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
    return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  return binding.run(notice);
+  return binding.run(notice,queue);
  },{retry:()=>({afterSeconds:35})})};
 }
 
@@ -145,9 +146,33 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return json(r,8192);
  }]]);
  const verify=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
- const run=publicPpf?async notice=>{
+ const publish=cfg.publish_correction_wakes===true?async(queue,receipt_sha256)=>{
+  for(let page=0;page<8;page++){
+   if(until<=now())return;
+   const batch=await readLedger('dispatch',{receipt_sha256});
+   if(batch===null)return;
+   if(batch.status!=='CORRECTION_WAKES_READY'||batch.receipt_sha256!==receipt_sha256||
+     batch.execution_authorized!==false||!Array.isArray(batch.wakes)||batch.wakes.length>16)throw unavailable();
+   if(batch.wakes.length===0)return;
+   for(const wake of batch.wakes){
+    if(wake?.kind!=='VERIFIED_VERDICT_CORRECTION'||wake.owner_id!==owner||wake.evidence_receipt_sha256!==receipt_sha256||
+     !uuid.test(wake.event_id??'')||!uuid.test(wake.affected_event_id??'')||Object.keys(wake).length!==6||typeof wake.source_ref!=='string'||
+     !wake.source_ref.length||wake.source_ref.length>1024)throw unavailable();
+    const sent=await queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,wake,{
+      idempotencyKey:'verified-correction:'+wake.event_id,retentionSeconds:86400
+    });
+    if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('CORRECTION_QUEUE_RECEIPT_UNCONFIRMED');
+    const ack=await readLedger('ack',{receipt_sha256,wake_id:wake.event_id});
+    if(ack?.status!=='CORRECTION_WAKE_PUBLISHED')throw Error('CORRECTION_WAKE_ACK_UNCONFIRMED');
+   }
+  }
+  throw Error('CORRECTION_WAKE_BATCH_REMAINING');
+ }:null;
+ const run=async (notice,queue)=>{
   const result=await verify(notice);
   if(result.status!=='EXTERNAL_OUTCOME_VERIFICATION_RECORDED')return result;
+  if(publish)await publish(queue,result.receipt_sha256);
+  if(!publicPpf)return result;
   const reference={verification_id:result.verification_id,receipt_sha256:result.receipt_sha256};
   const experience=await returnVerifiedReleaseExperience({result,owner,target,receipt,sourceRef:source_ref,now,
    readExact:()=>until>now()?readLedger('ppf_experience',reference):null});
@@ -160,6 +185,6 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
      hold.original_job_completed!==false||hold.production_changed!==false)return experience;
   return Object.freeze({...experience,ppf_reconsideration:hold.status,
    ppf_decision_receipt_sha256:hold.decision_receipt_sha256});
- }:verify;
+ };
  return {key:targetKey(owner,target),receipt,until,run};
 }

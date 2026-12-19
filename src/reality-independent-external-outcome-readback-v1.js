@@ -67,11 +67,14 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
      !['MATCH','CONTRADICTS'].includes(proof.outcome_check)||
      !sha.test(proof.source_receipt_sha256??'')||proof.source_receipt_sha256===scope.target_receipt_sha256||
      !Number.isFinite(time(proof.verified_at))||time(proof.verified_at)<time(target.target_known_at)||
-     time(proof.verified_at)>now())return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+     time(proof.verified_at)>now()||
+     (proof.actual_event_at!==undefined&&(!Number.isFinite(time(proof.actual_event_at))||
+      time(proof.actual_event_at)>time(proof.verified_at))))return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
   const proposed=Object.freeze({
    schema:proof.schema,...scope,target_claim_sha256:exact.target_claim_sha256,
    source_system:exact.source_system,source_ref:exact.source_ref,
-   source_receipt_sha256:proof.source_receipt_sha256,verified_at:proof.verified_at,outcome_check:proof.outcome_check,
+   source_receipt_sha256:proof.source_receipt_sha256,
+   ...(proof.actual_event_at===undefined?{}:{actual_event_at:proof.actual_event_at}),verified_at:proof.verified_at,outcome_check:proof.outcome_check,
    read_only:true,source_read_authorized:true,execution_authorized:false
   });
   const inputs=[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:proposed},

@@ -22,15 +22,21 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
     return {status:'STANDING_INQUIRY_DELIVERY_REJECTED',execution_authorized:false};
    return routeGovernedStandingCapabilityInquiry({delivery,...standingInquiry,workerLeaseId:randomUUID()});
   }
-  if(metadata?.topicName!==EXTERNAL_UNIVERSE_EVIDENCE_TOPIC||delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION')
+  const correction=delivery?.kind==='VERIFIED_VERDICT_CORRECTION';
+  const {affected_event_id,...wake}=delivery??{};
+  if(metadata?.topicName!==EXTERNAL_UNIVERSE_EVIDENCE_TOPIC||
+     (!correction&&delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION')||
+     (correction&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(affected_event_id??''))||
+     (!correction&&Object.hasOwn(delivery,'affected_event_id')))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
-  return stimulateStandaloneUniverse({delivery,now,review,selectEvidence,readFreshEvidence,
+  const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
+  return stimulateStandaloneUniverse({delivery:wake,now,review,selectEvidence,readFreshEvidence,
    claimExact:async scope=>{
-    const receipt=await invokeLedger('claim',scope);
+    const receipt=await invoke('claim',scope);
     if(receipt?.status==='UNIVERSE_EXTERNAL_INQUIRY_BUSY')throw Error(receipt.status);
     return receipt;
    },
-   readExact:request=>invokeLedger('read',request),
-   recordExact:({decision,...request})=>invokeLedger('record',{...request,decision_text:JSON.stringify(decision)})});
+   readExact:request=>invoke('read',request),
+   recordExact:({decision,...request})=>invoke('record',{...request,decision_text:JSON.stringify(decision)})});
  },{retry:()=>({afterSeconds:35})});
 }
