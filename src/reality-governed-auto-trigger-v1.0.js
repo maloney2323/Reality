@@ -538,7 +538,7 @@ export function parseFinalLoopGovernedWake(headers={}){
   kind=headers['x-reality-governed-wake-kind'],release_sha=headers['x-reality-governed-release-sha'];
  if([event_id,nonce,kind,release_sha].every(v=>v===undefined))return Object.freeze({owner_id,shift_id,plan_fingerprint});
  if(typeof event_id!=='string'||!signedShiftUUID.test(event_id)||typeof nonce!=='string'||!signedShiftUUID.test(nonce)||
-  !['START','RESUME','SOURCE_ADMISSION','DIAGNOSTIC'].includes(kind)||typeof release_sha!=='string'||!/^[a-f0-9]{40}$/.test(release_sha))fail('WAKE_EVENT_INVALID');
+  !['START','RESUME','SOURCE_ADMISSION','DIAGNOSTIC','EMPLOYEE_INQUIRY'].includes(kind)||typeof release_sha!=='string'||!/^[a-f0-9]{40}$/.test(release_sha))fail('WAKE_EVENT_INVALID');
  return Object.freeze({owner_id,shift_id,plan_fingerprint,event_id,nonce,kind,release_sha});
 }
 export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
@@ -546,7 +546,12 @@ export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
   scope.owner_id===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID&&scope.shift_id===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID&&
   scope.release_sha===env.VERCEL_GIT_COMMIT_SHA&&/^[a-f0-9]{40}$/.test(scope.release_sha||'')&&
   signedShiftUUID.test(scope.event_id||'')&&signedShiftUUID.test(scope.nonce||'')&&
-  (scope.kind==='DIAGNOSTIC'?
+  (scope.kind==='EMPLOYEE_INQUIRY'||env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='EMPLOYEE_INQUIRY_EVIDENCE_ONLY'?
+   scope.kind==='EMPLOYEE_INQUIRY'&&scope.event_id!==scope.shift_id&&
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='EMPLOYEE_INQUIRY_EVIDENCE_ONLY'&&
+   env.REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED==='true'&&
+   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED!=='true'&&env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED!=='true':
+   scope.kind==='DIAGNOSTIC'?
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&scope.event_id!==scope.shift_id:
    scope.kind==='SOURCE_ADMISSION'?
    env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&scope.event_id!==scope.shift_id:
