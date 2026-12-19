@@ -701,3 +701,31 @@ async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,
  }catch{return null}
 }
 
+
+export async function reviewVerifierRecheck({packet,guidance,model=DEFAULT_MODEL,
+ apiKey=process.env.OPENAI_API_KEY,fetchImpl}={}){
+ if(!packet?.verdict || !Array.isArray(packet.signals) || !packet.signals.length ||
+   !Array.isArray(packet.checks) || !packet.checks.length || !Array.isArray(packet.dependencies) ||
+   typeof guidance!=='string' || guidance.length>2500 || JSON.stringify(packet).length>45000)return null;
+ const result=await reviewBoundedData({model,apiKey,fetchImpl,name:'reality_verifier_recheck',
+  data:packet,instruction:guidance+' On WAIT fill unused top-level strings and lists with empty values. Use kind NONE with empty fields when there is no supported investigative hypothesis.',
+  maxOutputTokens:550,timeoutMs:8000,properties:{
+   decision:{type:'string',enum:['WAIT','RECOMMEND_CHECK']},
+   verdict_ref:{type:'string'},check_ref:{type:'string'},
+   signal_refs:{type:'array',items:{type:'string'}},
+   dependency_refs:{type:'array',items:{type:'string'}},
+   why_now:{type:'string'},resolving_evidence:{type:'string'},
+   dependency_hypothesis:{type:'object',additionalProperties:false,
+    required:['kind','verdict_ref','signal_refs','suspected_dependency','competing_explanation','distinguishing_evidence'],
+    properties:{kind:{type:'string',enum:['NONE','SOURCE','ASSUMPTION','METHOD','MODEL','CAUSAL']},
+     verdict_ref:{type:'string'},signal_refs:{type:'array',items:{type:'string'}},
+     suspected_dependency:{type:'string'},competing_explanation:{type:'string'},distinguishing_evidence:{type:'string'}}}
+  }});
+ if(!result)return null;
+ const {dependency_hypothesis:h,...rest}=result;
+ const noHypothesis=h?.kind==='NONE'&&h.verdict_ref===''&&Array.isArray(h.signal_refs)&&!h.signal_refs.length&&
+  h.suspected_dependency===''&&h.competing_explanation===''&&h.distinguishing_evidence==='';
+ const extra=noHypothesis?{}:{dependency_hypothesis:h};
+ if(rest.decision==='WAIT')return {decision:'WAIT',why_now:rest.why_now,...extra};
+ return {...rest,...extra};
+}
