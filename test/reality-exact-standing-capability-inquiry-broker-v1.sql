@@ -27,6 +27,7 @@ returns jsonb language sql stable as $fn$
   'read_only',true,'production_changed',false,'ok',true,'items',
   (select jsonb_agg(jsonb_build_object('key','fixture-'||i,'title','Standing inquiry fixture '||i,
     'source_url','https://github.com/maloney2323/Reality/issues/'||i,
+    'kind','RESEARCH_OPPORTUNITY','priority',i,
     'executable_job',false,'verified_missing_capability',false,'installation_authorized',false))
    from generate_series(1,4) i));
 $fn$;
