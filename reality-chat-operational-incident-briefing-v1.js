@@ -414,7 +414,9 @@
          const answered=await result.json().catch(()=>null);
          if(!isSigned()||id!==window.realityActiveConversationId?.()||discovery.hidden)return;
          if(!result.ok||answered?.ok!==true||answered.read_only_conversation!==true||
-            answered.continuity?.current_answer_persisted!==true||typeof answered.answer!=='string')
+            answered.original_request_id!==attempt.requestId||answered.selected_discovery_receipt_sha256!==receipt||
+            answered.independently_verified!==false||answered.provider_read_performed!==false||
+            answered.execution_authorized!==false||answered.continuity?.current_answer_persisted!==true||typeof answered.answer!=='string')
           throw Error('EXACT_DISCOVERY_ANSWER_NOT_CONFIRMED');
          reply.textContent=answered.answer;
          if(typeof window.realityChatRefreshTranscript==='function')await window.realityChatRefreshTranscript();

@@ -108,7 +108,8 @@ test('signed-in exact selected discovery goes through real Chat reasoning with n
   assert.match(models[0],/relevant now/);
   assert.equal(messages.length,2);
   const replay=await send(a);
-  assert.equal(replay.data.replayed,true);assert.equal(messages.length,2);assert.equal(models.length,1);
+  assert.equal(replay.data.replayed,true);assert.equal(replay.data.selected_discovery_receipt_sha256,receipt);
+  assert.equal(replay.data.read_only_conversation,true);assert.equal(messages.length,2);assert.equal(models.length,1);
   assert.equal((await send(a,{reference:otherReceipt,requestOverride:first.data.original_request_id})).code,409);
   const readback=response();
   await chat({method:'GET',headers:{cookie:a},query:{conversation_id:conversationId,

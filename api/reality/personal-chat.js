@@ -480,7 +480,10 @@ export default async function handler(req,res){
      originSignal:Number.isFinite(Date.parse(previouslySavedUser.created_at||''))?Universe.receiveAuthenticatedOrigin({
       message:text,requestId,sourceRef:previouslySavedUser.source_ref,observedAt:previouslySavedUser.created_at}):null});
     return res.status(200).json({ok:true,conversation_id:conversationId,
-     answer:prior.text,replayed:true,final_signal_integrity:finalSignal,continuity:{
+     answer:prior.text,replayed:true,final_signal_integrity:finalSignal,
+     ...(selectedDiscovery?{read_only_conversation:true,original_request_id:requestId,
+      selected_discovery_receipt_sha256:selectedDiscovery.decision_receipt_sha256,
+      provider_read_performed:false,independently_verified:false,execution_authorized:false}:{}),continuity:{
       history_source:'AUTHENTICATED_SUPABASE_RLS',
       current_answer_persisted:true,coverage:history.history_status,
       recovered_messages:history.messages.length,older_messages_may_be_missing:history.older_missing},
