@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ffba825bef1d1224f0c0f12ddf9e56abc97a4b0c
+          ref: 634fb96cccef41404283f6d3bd591db7c70706df
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "ffba825bef1d1224f0c0f12ddf9e56abc97a4b0c"
+        run: test "$(git rev-parse HEAD)" = "634fb96cccef41404283f6d3bd591db7c70706df"
       - name: Run the unchanged employee inquiry worker tests
         if: ${{ !cancelled() }}
         run: node --test test/reality-dynamic-employee-inquiry-worker-v1.test.js
@@ -155,7 +155,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ffba825bef1d1224f0c0f12ddf9e56abc97a4b0c
+          ref: 634fb96cccef41404283f6d3bd591db7c70706df
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
