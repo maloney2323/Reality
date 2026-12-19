@@ -176,7 +176,7 @@ BEGIN
  act:=act||jsonb_build_object('advisory_signal',jsonb_build_object(
   'intake_packet','rsp:'||repeat('a',32),'output_packet','rsp:'||repeat('b',32),
   'intake_transformation','tr:'||repeat('c',32),'output_transformation','tr:'||repeat('d',32),
-  'output_sha256',act->>'decision_sha256'));
+  'output_sha256','sha256:'||encode(sha256(convert_to(to_json(d)::text,'UTF8')),'hex')));
  inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
  IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
   OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'

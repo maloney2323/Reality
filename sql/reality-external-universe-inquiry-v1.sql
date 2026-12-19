@@ -1625,7 +1625,7 @@ BEGIN
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
   'decision_receipt_sha256',receipt,'decision',decision,
   'advisory_signal',CASE WHEN jsonb_typeof(p->'advisory_signal')='object'
-    AND p#>>'{advisory_signal,output_sha256}'=p->>'decision_sha256'
+    AND p#>>'{advisory_signal,output_sha256}'='sha256:'||encode(sha256(convert_to(to_json(decision_text)::text,'UTF8')),'hex')
     AND p#>>'{advisory_signal,intake_packet}' ~ '^rsp:[0-9a-f]{32}$'
     AND p#>>'{advisory_signal,output_packet}' ~ '^rsp:[0-9a-f]{32}$'
     AND p#>>'{advisory_signal,intake_transformation}' ~ '^tr:[0-9a-f]{32}$'
@@ -1634,7 +1634,8 @@ BEGIN
      'output_packet',p#>>'{advisory_signal,output_packet}',
      'intake_transformation',p#>>'{advisory_signal,intake_transformation}',
      'output_transformation',p#>>'{advisory_signal,output_transformation}',
-     'output_sha256',p#>>'{advisory_signal,output_sha256}') END,
+     'output_sha256',p#>>'{advisory_signal,output_sha256}',
+     'exact_decision_sha256',p->>'decision_sha256') END,
   'experience_basis_sha256','sha256:'||encode(sha256(convert_to(experiences::text,'UTF8')),'hex'),
   'recorded_at',to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256')
@@ -2692,7 +2693,7 @@ RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO '' AS $c
      (d.receipt#>>'{decision,mode}'='defer' AND jsonb_typeof(d.receipt#>'{decision,findings}')='array'
       AND d.receipt#>'{decision,findings}'<>'[]'::jsonb))
    AND d.receipt#>'{decision,evidence_ids}' ? 'evidence_1'
-   AND d.receipt#>>'{advisory_signal,output_sha256}'=d.receipt->>'decision_sha256'
+   AND d.receipt#>>'{advisory_signal,exact_decision_sha256}'=d.receipt->>'decision_sha256'
    AND NOT EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1 newer
      JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
        newer.event_id,p_owner_id,newer.evidence_receipt_sha256) ns ON true

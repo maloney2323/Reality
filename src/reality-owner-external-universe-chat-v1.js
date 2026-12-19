@@ -26,7 +26,7 @@ export async function readOwnerExternalUniverseAdvisories({session,db,call=shift
       !digest.test(row.decision_receipt_sha256??'')||!packet.test(s?.intake_packet??'')||
       !packet.test(s?.output_packet??'')||!transformation.test(s?.intake_transformation??'')||
       !transformation.test(s?.output_transformation??'')||
-      s.output_sha256!=='sha256:'+createHash('sha256').update(JSON.stringify(d)).digest('hex'))return null;
+      s.output_sha256!=='sha256:'+createHash('sha256').update(JSON.stringify(JSON.stringify(d))).digest('hex'))return null;
    return {source_ref:row.source_ref,known_at:row.known_at,evidence_receipt_sha256:row.evidence_receipt_sha256,
     decision_receipt_sha256:row.decision_receipt_sha256,reason:d.reason,question_or_suggestion:d.next_step||null,
     findings:d.findings??[],signal:{intake_packet:s.intake_packet,output_packet:s.output_packet,

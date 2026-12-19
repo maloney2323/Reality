@@ -218,7 +218,9 @@ test('objective-free intake saves a conditional present-evidence gap and authent
   };
   const owner=await cookie('owner'),other=await cookie('foreign');
   const denied=await request(null);assert.equal(denied.code,401);
-  const payload=(await request(owner)).data;
+  const ownerRead=await request(owner);
+  assert.equal(ownerRead.code,200,JSON.stringify({error:ownerRead.data?.error,read_count:reads.length}));
+  const payload=ownerRead.data;
   const result=payload.universe_discovery_readback;
   assert.equal(result.items.length,1);assert.equal(result.independently_verified,false);
   assert.equal(result.absence_established,false);assert.equal(result.execution_authorized,false);
