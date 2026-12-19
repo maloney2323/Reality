@@ -61,8 +61,3 @@
     callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,
     judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
      (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
-@@ -287,4 +300,3 @@
-   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
-   review:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
- }
--
