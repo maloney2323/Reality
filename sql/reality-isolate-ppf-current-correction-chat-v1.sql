@@ -22,7 +22,7 @@ DECLARE pending reality_internal.external_universe_verdict_reconsideration_v1%ro
  original reality_internal.external_business_observation_outbox_v1%rowtype;
  previous reality_internal.external_universe_inquiry_v1%rowtype;
  w record; target record; delegated record; allowed record; stamp timestamptz;
- base jsonb; observed jsonb; advisory jsonb; answer jsonb; raw text; claim uuid;
+ base jsonb; observed jsonb; advisory jsonb; answer jsonb; signal jsonb; raw text; claim uuid;
 BEGIN
  IF coalesce(p_phase,'') NOT IN ('claim','read','record') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
   OR p->>'kind' IS DISTINCT FROM 'VERIFIED_VERDICT_CORRECTION' OR p->>'owner_id' IS DISTINCT FROM p_owner::text
@@ -114,10 +114,7 @@ BEGIN
  IF jsonb_typeof(answer) IS DISTINCT FROM 'object' OR coalesce(answer->>'mode','') NOT IN ('suggest','defer')
   OR jsonb_typeof(answer->'evidence_ids') IS DISTINCT FROM 'array'
   OR NOT (answer->'evidence_ids' @> '["evidence_1"]') THEN RETURN NULL; END IF;
- base:=base||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',pending.claim_id,
-  'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
-  'prior_advisory_receipt_sha256',pending.decision_receipt_sha256,'decision',answer,
-  'advisory_signal',CASE WHEN jsonb_typeof(p->'advisory_signal')='object'
+ signal:=CASE WHEN jsonb_typeof(p->'advisory_signal')='object'
    AND p#>>'{advisory_signal,output_sha256}'='sha256:'||encode(sha256(convert_to(to_json(raw)::text,'UTF8')),'hex')
    AND p#>>'{advisory_signal,intake_packet}'~'^rsp:[a-f0-9]{32}$'
    AND p#>>'{advisory_signal,output_packet}'~'^rsp:[a-f0-9]{32}$'
@@ -127,7 +124,12 @@ BEGIN
     'output_packet',p#>>'{advisory_signal,output_packet}',
     'intake_transformation',p#>>'{advisory_signal,intake_transformation}',
     'output_transformation',p#>>'{advisory_signal,output_transformation}',
-    'output_sha256',p#>>'{advisory_signal,output_sha256}','exact_decision_sha256',p->>'decision_sha256') END,
+    'output_sha256',p#>>'{advisory_signal,output_sha256}','exact_decision_sha256',p->>'decision_sha256') END;
+ IF signal IS NULL THEN RETURN NULL; END IF;
+ base:=base||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',pending.claim_id,
+  'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
+  'prior_advisory_receipt_sha256',pending.decision_receipt_sha256,'decision',answer,
+  'advisory_signal',signal,
   'recorded_at',to_char(stamp AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'decision_receipt_sha256','sha256:'||encode(sha256(convert_to(jsonb_build_array(pending.wake_id,
     c.receipt_sha256,pending.decision_receipt_sha256,p->>'basis_sha256',p->>'decision_sha256')::text,'UTF8')),'hex'));
