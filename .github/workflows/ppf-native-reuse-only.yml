@@ -1,0 +1,35 @@
+name: Signed Reality Chat with existing isolated credential
+on: push
+permissions:
+  contents: read
+jobs:
+  github-trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-fixture-only
+          POSTGRES_DB: reality_github_owner_consent_fixture
+        ports:
+          - 5432/tcp
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Qualify signed Chat publication, recovery with simulated services
+        env:
+          PPF_QUALIFY_EXISTING_PREVIEW: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: synthetic-fixture-only
+          PGDATABASE: reality_github_owner_consent_fixture
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          node --test test/reality-isolate-github-consent-runtime-v1.mjs
