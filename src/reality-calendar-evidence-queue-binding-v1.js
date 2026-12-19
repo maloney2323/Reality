@@ -85,7 +85,8 @@ export function bindCalendarEvidenceQueue({invokeLedger,queue,readScopedProvider
 // watch contract. Neither the common queue nor a model supplies a locator.
 export function bindCalendarUniverseInquiry({invokeLedger,readScopedProviderAccess,fetchImpl=fetch,now=Date.now}={}){
  if(typeof invokeLedger!=='function')throw Error('CALENDAR_UNIVERSE_LEDGER_UNAVAILABLE');
- const call=(phase,request)=>invokeLedger(phase,phase==='claim'&&readScopedProviderAccess?
+ const call=(phase,request)=>invokeLedger(phase,phase==='claim'&&readScopedProviderAccess&&
+  request?.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&/^provider:google-calendar:[a-f0-9]{64}$/.test(request.source_ref??'')?
   {...request,fresh_calendar_available:true}:request);
  const readFreshEvidence=typeof readScopedProviderAccess==='function'?async request=>{
   if(request.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||!/^provider:google-calendar:[a-f0-9]{64}$/.test(request.source_ref??''))return null;

@@ -16,6 +16,52 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const calendarPhases=new Set(['read','enqueue','lease','access','commit','dispatch','ack','cursor_expired']);
 const phases=new Set(['claim','read','record','fresh_reserve','fresh_current','fresh_access','fresh_commit']);
 
+
+function bindCalendarIsolateLedger({env,fetchImpl,readDatabase,unavailable}){
+ let config;
+ try{config=JSON.parse(env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY||'{}')}catch{throw unavailable()}
+ const {owner,channel,attestation}=config??{};
+ if(!uuid.test(owner??'')||!uuid.test(channel??'')||!(/^[0-9a-f]{64}$/).test(attestation??''))throw unavailable();
+ const auth=privateChatConfig(env);
+ const db=readDatabase({user_id:owner,config:auth},env);
+ if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey)throw unavailable();
+ const callLedger=async(path,phase,payload)=>{
+  const response=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_universe_delivery_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_capability:attestation,p_channel:channel,p_owner:owner,p_path:path,p_phase:phase,p_payload:payload})
+  });
+  if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
+  return response.json();
+ };
+ return {owner,channel,callLedger};
+}
+function boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,connection}){
+ const {owner,channel,callLedger}=connection??bindCalendarIsolateLedger({env,fetchImpl,readDatabase,unavailable});
+
+ // A dedicated, short-lived credential for this consented watch is optional.
+ // Never fall back to a generic Google credential or a calendar selected by the model.
+ let calendarAccess;
+ try{calendarAccess=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||'null')}catch{throw unavailable()}
+ const readScopedProviderAccess=calendarAccess?.owner_id===owner&&calendarAccess.channel_id===channel&&
+  uuid.test(calendarAccess.connection_id??'')&&typeof calendarAccess.calendar_id==='string'&&
+  typeof calendarAccess.access_token==='string'&&calendarAccess.scope==='https://www.googleapis.com/auth/calendar.events.readonly'&&
+  Date.parse(calendarAccess.expires_at)>now()?async(op,provider_event_id)=>{
+   if(op.owner_id!==owner||op.channel_id!==channel||op.connection_id!==calendarAccess.connection_id||
+      op.channel_revision!==calendarAccess.channel_revision||Date.parse(calendarAccess.expires_at)<=now())return null;
+   return {...op,status:'CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS',provider_event_id,
+    calendar_id:calendarAccess.calendar_id,access_token:calendarAccess.access_token,scope:calendarAccess.scope,
+    read_only:true,execution_authorized:false,external_actions_authorized:false,installation_authorized:false,production_changed:false};
+  }:undefined;
+ const invokeLedger=(phase,payload)=>{
+  if(!phases.has(phase)||payload?.owner_id!==owner||!uuid.test(payload?.event_id??'')||
+   !calendarSource(payload.source_ref))return null;
+  return callLedger('universe',phase,payload);
+ };
+ return bindCalendarUniverseInquiry({invokeLedger,now,fetchImpl,readScopedProviderAccess});
+}
+const calendarSource=source=>typeof source==='string'&&/^provider:google-calendar:[a-f0-9]{64}$/.test(source);
+
 // Isolate-only, pre-authorized transport. Ingress and readers have separate
 // bindings; neither configures a watch, creates consent, or approves work.
 export async function configureIsolatedExternalUniverse({
@@ -29,8 +75,11 @@ export async function configureIsolatedExternalUniverse({
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
  if(!calendarIngress&&(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
-  // The same exact queue consumes both types. Host configuration, never a
-  // notice, supplies the source type; Calendar cannot enter through here.
+  // The single queue may serve two separately authorized source families.
+  // A Calendar locator never enters an exact business/release broker, nor
+  // can a business locator borrow a watch or its fresh-read credential.
+  const calendar=!env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY?null:
+   boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable});
   const bindings=[];
   for(const [raw,business] of [[env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION,false],
                               [env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION,true]]){
@@ -70,6 +119,7 @@ export async function configureIsolatedExternalUniverse({
   }
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
+   if(calendarSource(payload.source_ref))return calendar?calendar.invokeLedger(phase,payload):null;
    const locator=payload.kind==='VERIFIED_VERDICT_CORRECTION'?payload.affected_event_id:payload.event_id;
    if(!uuid.test(locator??''))return null;
    const bound=byEvent.get(payload.owner_id+':'+locator);
@@ -149,28 +199,13 @@ export async function configureIsolatedExternalUniverse({
    }}:{}),
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
-  return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,
+  return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
    review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};
  }
- let config;
- try{config=JSON.parse(env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY||'{}')}catch{throw unavailable()}
- const {owner,channel,attestation}=config??{};
- if(!uuid.test(owner??'')||!uuid.test(channel??'')||!(/^[0-9a-f]{64}$/).test(attestation??''))throw unavailable();
- const auth=privateChatConfig(env);
- const db=readDatabase({user_id:owner,config:auth},env);
- if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey)throw unavailable();
- const callLedger=async(path,phase,payload)=>{
-  const response=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_universe_delivery_v1',{
-   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
-   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
-   body:JSON.stringify({p_capability:attestation,p_channel:channel,p_owner:owner,p_path:path,p_phase:phase,p_payload:payload})
-  });
-  if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
-  return response.json();
- };
+ const {owner,channel,callLedger}=bindCalendarIsolateLedger({env,fetchImpl,readDatabase,unavailable});
  if(calendarIngress){
   // A page grant is separate from the exact-event grant. Never fall back to
   // a different administrator, a broad credential, or a primary calendar.
@@ -199,26 +234,8 @@ export async function configureIsolatedExternalUniverse({
     }:null});
  }
 
- // A dedicated, short-lived credential for this consented watch is optional.
- // Never fall back to a generic Google credential or a calendar selected by the model.
- let calendarAccess;
- try{calendarAccess=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||'null')}catch{throw unavailable()}
- const readScopedProviderAccess=calendarAccess?.owner_id===owner&&calendarAccess.channel_id===channel&&
-  uuid.test(calendarAccess.connection_id??'')&&typeof calendarAccess.calendar_id==='string'&&
-  typeof calendarAccess.access_token==='string'&&calendarAccess.scope==='https://www.googleapis.com/auth/calendar.events.readonly'&&
-  Date.parse(calendarAccess.expires_at)>now()?async(op,provider_event_id)=>{
-   if(op.owner_id!==owner||op.channel_id!==channel||op.connection_id!==calendarAccess.connection_id||
-      op.channel_revision!==calendarAccess.channel_revision||Date.parse(calendarAccess.expires_at)<=now())return null;
-   return {...op,status:'CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS',provider_event_id,
-    calendar_id:calendarAccess.calendar_id,access_token:calendarAccess.access_token,scope:calendarAccess.scope,
-    read_only:true,execution_authorized:false,external_actions_authorized:false,installation_authorized:false,production_changed:false};
-  }:undefined;
+ const calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,connection:{owner,channel,callLedger}});
  const queue=await createQueue();
- const invokeLedger=(phase,payload)=>{
-  if(!phases.has(phase)||payload?.owner_id!==owner||!uuid.test(payload?.event_id??''))return null;
-  return callLedger('universe',phase,payload);
- };
- const calendar=bindCalendarUniverseInquiry({invokeLedger,now,fetchImpl,readScopedProviderAccess});
  return {callback:bindExternalUniverseEvidenceQueue({queue,...calendar,now,
   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};

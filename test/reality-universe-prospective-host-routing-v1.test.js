@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {configureIsolatedExternalUniverse} from '../src/reality-isolated-external-universe-host-v1.js';
+import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe-inquiry-queue-v1.js';
+
+const id=n=>'a0000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const h=c=>'sha256:'+c.repeat(64);
+const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
+const at=Date.parse('2026-12-19T03:00:00.000Z'),time=n=>new Date(at+n).toISOString();
+const now=()=>at;
+const calendar={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:id(1),event_id:id(2),
+ source_ref:'provider:google-calendar:'+'e'.repeat(64),evidence_receipt_sha256:h('a')};
+const business={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:id(3),event_id:id(4),
+ source_ref:'provider:fixture-business:planned-check',evidence_receipt_sha256:h('b')};
+const expectedClaim='A scheduled fixture check is expected to pass during the authorized window.';
+const calendarClaim='The handover was moved to a later Calendar window; attendance and completion are unknown.';
+const meta={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
+
+function fixture(){
+ const clock={owner:calendar.owner_id,channel:id(5),attestation:'1'.repeat(64)};
+ const exact={owner:business.owner_id,event:business.event_id,source_system:'fixture-business',
+  source_ref:business.source_ref,receipt:business.evidence_receipt_sha256,scope_revision:h('2'),
+  attestation:'3'.repeat(64),expires_at:time(3600000)};
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  VERCEL_DEPLOYMENT_ID:'dpl_ProspectiveHostedFixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_fixture',
+  REALITY_CHAT_RECEIPT_HMAC_KEY:'fixture-secret-used-only-for-tests',REALITY_STANDALONE_OPENAI_API_KEY:'test-only',
+  REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY:JSON.stringify(clock),
+  REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION:JSON.stringify(exact),
+  REALITY_ISOLATE_CALENDAR_EXACT_ACCESS:JSON.stringify({owner_id:clock.owner,channel_id:clock.channel,
+   connection_id:id(6),calendar_id:'fixture-calendar',scope:'https://www.googleapis.com/auth/calendar.events.readonly',
+   access_token:'fixture-calendar-exact-read',expires_at:time(3600000)})
+ };
+ const counts=new Map(),saved=new Map(),modelCalls=[];
+ const routes=[];
+ let invalidateCalendarAfterReview=false,calendarUnavailable=false;
+ const confine={read_only:true,execution_authorized:false,installation_authorized:false,
+  external_actions_authorized:false,production_changed:false};
+ const args={env,now,makeQueue:()=>({handleNodeCallback:f=>f,send:()=>assert.fail('no synthetic wake publication expected')}),
+  readDatabase:()=>({strictSecrets:true,project,url,secretKey:'synthetic-isolate-credential'}),
+  fetchImpl:async(u,o)=>{
+   if(u==='https://api.openai.com/v1/responses'){
+    const r=JSON.parse(o.body),data=JSON.parse(r.input[1].content);
+    assert.equal(r.store,false);
+    assert.equal(r.text.format.name,'reality_standalone_universe_inquiry');
+    assert.equal('objective' in data,false);
+    assert.equal('shift_id' in data,false);
+    const expected=!!data.forecast_offer;
+    assert.match(JSON.stringify(data),expected?/scheduled fixture check/:/handover was moved/);
+    assert.doesNotMatch(JSON.stringify(data),/verified-success|external result or proof|fixture-calendar-exact-read/);
+    modelCalls.push(expected?'business':'calendar');
+    if(!expected&&invalidateCalendarAfterReview)calendarUnavailable=true;
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     reason:expected?'The planned check can inform when the handover begins.':'A Calendar move does not establish the outcome.',
+     evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{value:'NO_MATERIAL_CHANGE',mode:'defer',next_step:'',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]},
+     ...(expected?{forecast:{success_probability:0.7,expected_from:time(40000),expected_by:time(70000),
+      decision_before:time(20000),decision_value:'Leave time to review the acceptance result.',
+      rationale:'The exact fixture test is planned during the approved window.',
+      causal_assumptions:[],reconsider_when:['The test does not start in its window.']}}:{})
+    })});
+   }
+   const input=JSON.parse(o.body),calendarRoute=u===url+'/rest/v1/rpc/reality_isolate_external_universe_delivery_v1';
+   if(calendarRoute){
+    assert.equal(input.p_capability,clock.attestation);
+    assert.equal(input.p_owner,clock.owner);assert.equal(input.p_channel,clock.channel);
+    assert.equal(input.p_path,'universe');assert.equal(input.p_payload.owner_id,clock.owner);
+   }else{
+    assert.equal(u,url+'/rest/v1/rpc/reality_isolate_exact_release_observation_v1');
+    assert.equal(input.p_capability,exact.attestation);
+    assert.equal(input.p_scope_revision,exact.scope_revision);
+    assert.equal(input.p_payload.owner_id,exact.owner);
+   }
+   const a=calendarRoute?calendar:business,phase=input.p_phase,w=input.p_payload;
+   routes.push([calendarRoute?'calendar':'business',phase,w.kind]);
+   counts.set(a.event_id,(counts.get(a.event_id)??0)+1);
+   assert.equal(w.source_ref,a.source_ref);
+   if(w.kind==='VERIFIED_VERDICT_CORRECTION'){
+    assert.equal(calendarRoute,true);
+    assert.equal(w.affected_event_id,a.event_id);
+    assert.equal(Object.hasOwn(w,'fresh_calendar_available'),false);
+    return Response.json(null);
+   }
+   assert.equal(w.event_id,a.event_id);
+   if(phase==='claim'&&calendarRoute)assert.equal(w.fresh_calendar_available,true);
+   if(!calendarRoute)assert.equal(Object.hasOwn(w,'fresh_calendar_available'),false);
+   if(calendarRoute&&calendarUnavailable)return Response.json(null);
+   const scope={...a,...confine,claim_id:calendarRoute?id(7):id(8)};
+   if(phase==='claim')return Response.json(saved.get(a.event_id)??{...scope,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+    scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true,follow_up_model_reserved:false});
+   assert.equal(w.claim_id,scope.claim_id);
+   if(phase==='read')return Response.json({...scope,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+    observations:[{owner_id:a.owner_id,source_ref:a.source_ref,source_read_authorized:true,
+     observation_receipt_sha256:a.evidence_receipt_sha256,evidence_basis_sha256:h('f'),known_at:time(-1000),
+     observation:calendarRoute?calendarClaim:expectedClaim}],
+    ...(calendarRoute?{}:{forecast_offer:{offer_ref:h('c'),evidence_id:'evidence_1',
+     outcome_claim:expectedClaim,available_until:time(360000),execution_authorized:false}})});
+   assert.equal(phase,'record');
+   if(calendarRoute)assert.equal(w.forecast_proposal,undefined);
+   else assert.equal(w.forecast_proposal.offer_ref,h('c'));
+   const receipt={...scope,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+    basis_sha256:w.basis_sha256,decision_sha256:w.decision_sha256,decision:JSON.parse(w.decision_text),
+    decision_receipt_sha256:calendarRoute?h('d'):h('e'),...(calendarRoute?{}:{forecast_id:scope.claim_id})};
+   saved.set(a.event_id,receipt);
+   return Response.json(receipt);
+  }};
+ return {args,env,routes,modelCalls,saved,invalidate:()=>{invalidateCalendarAfterReview=true;}};
+}
+
+test('actual shared Universe host routes Calendar and exact business work under their own scopes and recovers original receipts',async()=>{
+ const f=fixture(),host=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal((await host.callback(business,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal((await host.callback(calendar,meta)).recovered,true);
+ assert.equal((await host.callback(business,meta)).recovered,true);
+ assert.deepEqual(f.modelCalls,['calendar','business']);
+ const before=f.routes.length;
+ assert.equal((await host.callback({...calendar,owner_id:business.owner_id,event_id:business.event_id},meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.equal((await host.callback({...business,owner_id:calendar.owner_id,event_id:calendar.event_id},meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.equal(f.routes.length,before);
+});
+test('actual Calendar branch revalidates its own scope after reasoning and cannot fall through to an exact business grant',async()=>{
+ const f=fixture();f.invalidate();
+ const host=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await host.callback(calendar,meta)).status,'UNIVERSE_WAKE_BASIS_CHANGED');
+ assert.deepEqual(f.modelCalls,['calendar']);assert.equal(f.saved.size,0);
+ assert.ok(f.routes.every(([route])=>route==='calendar'));
+});
+test('exact Calendar correction cannot request a fresh provider read, and a missing Calendar configuration cannot borrow the other scope',async()=>{
+ const f=fixture(),host=await configureIsolatedExternalUniverse(f.args);
+ const correction={...calendar,kind:'VERIFIED_VERDICT_CORRECTION',event_id:id(9),
+  affected_event_id:calendar.event_id,evidence_receipt_sha256:h('7')};
+ assert.equal((await host.callback(correction,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.deepEqual(f.routes,[['calendar','claim','VERIFIED_VERDICT_CORRECTION']]);
+ assert.deepEqual(f.modelCalls,[]);
+ delete f.env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY;
+ const onlyBusiness=await configureIsolatedExternalUniverse(f.args);
+ assert.equal((await onlyBusiness.callback(calendar,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.equal(f.routes.length,1);
+});
