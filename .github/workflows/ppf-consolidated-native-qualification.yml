@@ -35,16 +35,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Run combined Calendar, forecast, correction and actual owner feed fixtures
+        if: ${{ !cancelled() }}
+        run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
       - name: Verify disposable target and run combined native fixtures
+        if: ${{ !cancelled() }}
         run: |
           test "$PGHOST" = 127.0.0.1
           test "$PGDATABASE" = reality_consolidated_ppf_fixture
           createdb reality_exact_standing_inquiry_delivery
           PGDATABASE=reality_exact_standing_inquiry_delivery psql -X -v ON_ERROR_STOP=1 -v standing_host_fixture=1 -f test/reality-exact-standing-capability-inquiry-broker-v1.sql
           PGDATABASE=reality_exact_standing_inquiry_delivery node test/reality-exact-standing-capability-inquiry-delivery-v1.mjs
-      - name: Run combined Calendar, forecast, correction and actual owner feed fixtures
-        if: ${{ !cancelled() }}
-        run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
       - name: Exercise the integrated trigger, verifier, cleaner and learning routes without providers
         if: ${{ !cancelled() }}
         run: |
