@@ -87,6 +87,10 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
   assert.equal(sql('SELECT count(*) FROM '+meter),'0');
   assert.equal(sql("SELECT has_function_privilege('authenticated','public.reality_isolate_github_trial_owner_consent_v1(uuid,text,text,text,text)','EXECUTE')"),'f');
   assert.equal(sql("SELECT has_table_privilege('service_role',"+lit(table)+",'INSERT,UPDATE')"),'f');
+  const preapproved='INSERT INTO '+table+'(trial_id,owner_id,deployment_id,review_from,expires_at,approved_at,approved_session_sha256,approval_receipt_sha256) VALUES ('+
+   [trial,owner,depl].map(lit).join(',')+",clock_timestamp()-interval '1 second',clock_timestamp()+interval '20 minutes',clock_timestamp(),"+
+   [h('untrusted-session'),h('untrusted-receipt')].map(lit).join(',')+')';
+  assert.match(psql('-c',preapproved).stderr,/new review must be dormant/);
   sql('INSERT INTO '+table+'(trial_id,owner_id,deployment_id,review_from,expires_at) VALUES ('+
     [trial,owner,depl].map(lit).join(',')+",clock_timestamp()-interval '1 second',clock_timestamp()+interval '20 minutes')");
   const bind='INSERT INTO '+meter+'(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at) SELECT '+

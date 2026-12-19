@@ -24,6 +24,12 @@ CREATE TABLE reality_internal.isolate_github_trial_owner_reviews_v1 (
 CREATE FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $protect$
 BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.approved_at IS NOT NULL OR NEW.revoked_at IS NOT NULL THEN
+   RAISE EXCEPTION 'A new review must be dormant and undecided';
+  END IF;
+  RETURN NEW;
+ END IF;
  IF (OLD.trial_id,OLD.owner_id,OLD.deployment_id,OLD.review_from,OLD.expires_at)
    IS DISTINCT FROM (NEW.trial_id,NEW.owner_id,NEW.deployment_id,NEW.review_from,NEW.expires_at)
   OR (OLD.approved_at IS NOT NULL AND
@@ -37,7 +43,7 @@ BEGIN
 END $protect$;
 REVOKE ALL ON FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER protect_isolate_github_trial_owner_review_v1
-BEFORE UPDATE ON reality_internal.isolate_github_trial_owner_reviews_v1 FOR EACH ROW
+BEFORE INSERT OR UPDATE ON reality_internal.isolate_github_trial_owner_reviews_v1 FOR EACH ROW
 EXECUTE FUNCTION reality_internal.protect_isolate_github_trial_owner_review_v1();
 ALTER TABLE reality_internal.isolate_github_trial_owner_reviews_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.isolate_github_trial_owner_reviews_v1 FROM PUBLIC,anon,authenticated,service_role;
