@@ -285,7 +285,7 @@ test('local admitted observations and independent lessons remain distinct across
   source_read_authorized:true},verification:{owner_id:notice.owner_id,source_ref:'provider:auditor:historical',
   verification_id:uuid(63),receipt_sha256:sha('5'),target_observation_id:uuid(62),target_receipt_sha256:sha('4'),
   target_claim_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(claim)).digest('hex'),
-  verified_at:'2026-02-28T00:01:00.000Z',schema:'reality-independent-external-outcome-readback-v1',
+  verified_at:'2026-02-28T00:01:00.000Z',known_at:'2026-02-28T00:04:00.000Z',schema:'reality-independent-external-outcome-readback-v1',
   standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}};
  for(const withdrawn of ['none','local-admission','verification']){
   let reads=0,records=0,reviews=0;
@@ -303,7 +303,7 @@ test('local admitted observations and independent lessons remain distinct across
     return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
      basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('d'),
      decision:JSON.parse(request.decision_text)};
-   },async review({evidence}){
+   },async review({evidence,universePPF}){
     reviews++;
     assert.equal(evidence.length,3);
     const [reported,related,history]=evidence.map(x=>JSON.parse(x.observation));
@@ -313,6 +313,8 @@ test('local admitted observations and independent lessons remain distinct across
     assert.equal(history.kind,'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME');
     assert.equal(history.disposition,'DISPROVEN');
     assert.equal(history.current_applicability_verified,false);
+    assert.deepEqual(universePPF.evidence_horizons.past.independently_checked_outcomes,[{id:'evidence_3',
+     disposition:'DISPROVEN',verified_at:'2026-02-28T00:01:00.000Z',verification_known_at:'2026-02-28T00:04:00.000Z'}]);
     return {mode:'defer',reason:'The conflicting current reports do not establish completion.',next_step:'',
      evidence_ids:evidence.map(x=>x.id)};
    }});
