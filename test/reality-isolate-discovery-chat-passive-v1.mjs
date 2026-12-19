@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {discoveryQuestionRequestId} from '../src/reality-owner-external-universe-chat-v1.js';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import chat from '../api/reality/personal-chat.js';
@@ -26,7 +28,8 @@ const apiResponse=()=>({headers:{},setHeader(k,v){this.headers[k]=v;return this;
 
 test('passive deployed-baseline overlay: existing wake to native durable receipt to signed-in Chat, then rollback',async()=>{
  const owner=id(1),event=id(2),channel=id(3),connection=id(4),other=id(5);
- const capability='1'.repeat(64),source='provider:google-calendar:'+'e'.repeat(64);
+ const providerEvent='fixture-handover';
+ const capability='1'.repeat(64),source='provider:google-calendar:'+createHash('sha256').update(JSON.stringify([owner,connection,providerEvent])).digest('hex');
  const observation='The workspace plan puts a label printer beside packing; this source does not describe whether inbound staff can still reach it.';
  const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
   VERCEL_DEPLOYMENT_ID:'dpl_DisposableDiscoveryFixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
@@ -36,7 +39,7 @@ test('passive deployed-baseline overlay: existing wake to native durable receipt
   REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url};
  const old=new Map(Object.keys(env).map(k=>[k,process.env[k]])),fetchBefore=globalThis.fetch;
  Object.assign(process.env,env);
- let modelCalls=0,receiptReads=0;
+ let modelCalls=0,receiptReads=0,providerReads=0,explanations=0;
  const cfg={env,makeQueue:()=>({handleNodeCallback:f=>f,send:()=>assert.fail('No dispatch or shift expected')}),
   readDatabase:()=>({strictSecrets:true,project,url,secretKey:'fixture-only'}),
   fetchImpl:async(u,o)=>{
@@ -67,6 +70,53 @@ test('passive deployed-baseline overlay: existing wake to native durable receipt
   if(u===url+'/rest/v1/rpc/reality_read_owner_external_universe_advisories_v1'){
    receiptReads++;
    return Response.json(rpc('public.reality_read_owner_external_universe_advisories_v1('+quote(JSON.parse(o.body).p_owner_id)+')'));
+  }
+  if(u.startsWith(url+'/rest/v1/reality_chat_messages')){
+   if(o.method==='POST'){
+    const m=JSON.parse(o.body);
+    assert.equal(m.user_id,owner);
+    const saved=JSON.parse(sql('with r as (insert into public.reality_chat_messages(user_id,conversation_id,request_id,role,content) values('+
+     [m.user_id,m.conversation_id,m.request_id,m.role,m.content].map(quote).join(',')+') returning *) select row_to_json(r) from r'));
+    return Response.json([saved]);
+   }
+   const q=new URL(u).searchParams;
+   assert.ok(q.has('request_id'));
+   return Response.json(JSON.parse(sql("SELECT coalesce(jsonb_agg(to_jsonb(m)),'[]'::jsonb) FROM public.reality_chat_messages m where user_id="+
+    quote(q.get('user_id').slice(3))+" and conversation_id="+quote(q.get('conversation_id').slice(3))+" and request_id="+quote(q.get('request_id').slice(3)))));
+  }
+  if(u===url+'/rest/v1/rpc/reality_publish_conversational_reply_v1'){
+   const q=JSON.parse(o.body);
+   return Response.json(rpc('public.reality_publish_conversational_reply_v1('+
+    [q.p_user_id,q.p_conversation_id,q.p_request_id,q.p_user_message_id,q.p_content].map(quote).join(',')+')'));
+  }
+  if(u===url+'/rest/v1/rpc/reality_read_saved_work_fresh_choices_v1'){
+   const q=JSON.parse(o.body);return Response.json(rpc('public.reality_read_saved_work_fresh_choices_v1('+
+    [q.p_owner,q.p_conversation,q.p_request,q.p_source].map(quote).join(',')+')'));
+  }
+  if(u===url+'/rest/v1/rpc/reality_set_saved_work_fresh_approval_v1'){
+   const q=JSON.parse(o.body);return Response.json(rpc('public.reality_set_saved_work_fresh_approval_v1('+
+    [q.p_owner,q.p_conversation,q.p_request,q.p_source,q.p_head,q.p_kind,q.p_entry,q.p_target,q.p_target_receipt,q.p_approval,q.p_action]
+     .map(quote).join(',')+')'));
+  }
+  if(u===url+'/rest/v1/rpc/reality_saved_chat_fresh_read_v1'){
+   const q=JSON.parse(o.body);return Response.json(rpc('public.reality_saved_chat_fresh_read_v1('+
+    quote(q.p_phase)+','+quote(q.p_owner)+','+j(q.p)+')'));
+  }
+  if(u.startsWith('https://www.googleapis.com/calendar/')){
+   providerReads++;assert.equal(o.method,'GET');assert.equal(o.headers.Authorization,'Bearer synthetic-read-token');
+   return Response.json({id:providerEvent,status:'confirmed',summary:'Printer location is still proposed.',
+    updated:new Date().toISOString(),start:{dateTime:'2026-12-20T12:00:00Z'}});
+  }
+  if(u==='https://api.openai.com/v1/responses'){
+   const request=JSON.parse(o.body);assert.equal(request.store,false);
+   if(request.text?.format?.name==='reality_universe_select_evidence')
+    return Response.json({status:'completed',output_text:'{"choice":"read_1"}'});
+   explanations++;
+   const context=JSON.parse(request.input[1].content[0].text).system_context;
+   assert.equal(context.selected_saved_discovery.source_ref,source);
+   assert.equal(context.selected_saved_discovery.independently_verified,false);
+   assert.equal(Boolean(context.selected_saved_discovery.approved_fresh_observation),explanations===2);
+   return Response.json({id:'resp_fixture',model:'synthetic',output_text:'This may shorten travel, but actual inbound access remains unverified.'});
   }
   if(u.startsWith(url+'/rest/v1/rpc/')&&u.includes('/reality_read_'))return Response.json(null);
   assert.fail('unexpected effect '+u);
@@ -99,8 +149,8 @@ test('passive deployed-baseline overlay: existing wake to native durable receipt
    [wake,channel].map(quote).join(',')+","+j({channel_revision:rev})+");"+
    "INSERT INTO reality_internal.isolate_external_universe_delivery_v1(capability_sha256,owner_id,channel_id,channel_revision,expires_at) VALUES ("+
    "'sha256:'||encode(sha256(convert_to("+quote(capability)+",'UTF8')),'hex'),"+[owner,channel,rev].map(quote).join(',')+","+now+"+interval '10 minutes');"+
-   "INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation) VALUES ("+
-   [event,wake,'google-calendar',owner,source,h('f'),receipt].map(quote).join(',')+","+now+"-interval '1 second',"+quote(observation)+");");
+   "INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id) VALUES ("+
+   [event,wake,'google-calendar',owner,source,h('f'),receipt].map(quote).join(',')+","+now+"-interval '1 second',"+quote(observation)+','+quote(providerEvent)+");");
   cfg.env={...env,REALITY_STANDALONE_OPENAI_API_KEY:'fixture-model-key',
    REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY:JSON.stringify({owner,channel,attestation:capability})};
   const host=await configureIsolatedExternalUniverse(cfg);
@@ -120,6 +170,40 @@ test('passive deployed-baseline overlay: existing wake to native durable receipt
   assert.deepEqual((await read(foreign)).data.universe_discovery_readback.items,[]);
   assert.equal((await read(foreign,{owner_id:owner})).data.universe_discovery_readback??null,null);
   assert.equal((await read(token,{}, {'sec-fetch-site':'cross-site'})).data.universe_discovery_readback??null,null);
+  // The install smoke above needed neither a grant nor a model. The rest
+  // uses disposable explicit approvals and simulated provider/model only.
+  process.env.REALITY_STANDALONE_OPENAI_API_KEY='synthetic-model-key';
+  process.env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS=JSON.stringify({owner_id:owner,channel_id:channel,
+   connection_id:connection,channel_revision:rev,expires_at:'2099-01-01T00:00:00Z',
+   scope:'https://www.googleapis.com/auth/calendar.events.readonly',calendar_id:'private-test',
+   access_token:'synthetic-read-token'});
+  const selection={nonce:id(14),receipt_sha256:decision.decision_receipt_sha256};
+  const request_id=discoveryQuestionRequestId({conversationId:id(12),nonce:selection.nonce,receipt:selection.receipt_sha256});
+  async function follow(body,query={}){
+   const r=apiResponse();await chat({method:body?'POST':'GET',headers:{cookie:token,origin:'https://isolate.test',
+    host:'isolate.test','content-type':'application/json'},query:{conversation_id:id(12),request_id,...query},
+    ...(body?{body:{conversation_id:id(12),request_id,discovery_question:selection,...body}}:{})},r);
+   return r;
+  }
+  const explained=await follow({message:'Why does this matter and what could we check?'});
+  assert.equal(explained.code,200,JSON.stringify(explained.data));assert.equal(providerReads,0);
+  const choices=await follow(null,{universe_fresh_evidence_choices:'1',discovery_nonce:selection.nonce,
+   discovery_receipt:selection.receipt_sha256});
+  assert.equal(choices.code,200,JSON.stringify(choices.data));assert.equal(choices.data.targets.length,1);
+  const approval=id(15),run={saved_work_advisory:true,approved_fresh_read_id:approval};
+  assert.equal((await follow(run)).code,409);assert.equal(providerReads,0);
+  const consent=await follow({universe_fresh_evidence_approval:{action:'approve',entry_kind:'SAVED_CHAT_INQUIRY',
+   entry_id:request_id,approval_id:approval,source_head_sha256:choices.data.source_head_sha256,
+   target_event_id:event,target_receipt_sha256:receipt}});
+  assert.equal(consent.code,200,JSON.stringify(consent.data));assert.equal(providerReads,0);
+  const readAgain=await follow(run);
+  assert.equal(readAgain.code,200,JSON.stringify(readAgain.data));
+  assert.equal(readAgain.data.status,'EXACT_DISCOVERY_FOLLOW_UP_EVIDENCE_READ_ONLY');
+  assert.equal(readAgain.data.independently_verified,false);assert.equal(providerReads,1);
+  assert.equal(sql('select count(*) from reality_internal.ppf_saved_work_fresh_approval_v1 where read_receipt is not null'),'1');
+  assert.equal((await follow(run)).data.provider_read_performed,false);assert.equal(providerReads,1);
+  delete process.env.REALITY_STANDALONE_OPENAI_API_KEY;
+  delete process.env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS;
   sql('UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false where owner_id='+quote(owner));
   assert.deepEqual((await read(token)).data.universe_discovery_readback.items,[]);
   assert.equal((await host.callback(delivery,meta)).status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
@@ -129,6 +213,7 @@ test('passive deployed-baseline overlay: existing wake to native durable receipt
   assert.equal(sql("SELECT to_regprocedure('public.reality_read_owner_external_universe_advisories_v1(uuid)') IS NULL"),'t');
   assert.equal(sql("SELECT md5(pg_get_functiondef('reality_internal.external_universe_inquiry_v1(text,jsonb)'::regprocedure))"),'afc90299c2dac6d13889fd23b628fa1e');
   assert.equal(sql('select count(*) from reality_internal.external_universe_inquiry_v1'),'1');
+  assert.equal(sql('select count(*) from reality_internal.ppf_saved_work_fresh_approval_v1 where read_receipt is not null'),'1');
  }finally{
   globalThis.fetch=fetchBefore;
   for(const [k,v]of old){if(v===undefined)delete process.env[k];else process.env[k]=v;}
