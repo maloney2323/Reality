@@ -50,7 +50,7 @@ test('verifier callback passes a committed receipt through the Learning Chain an
   source_read_authorized:true,source_grant_id:grant,source_system:'github-actions',source_ref:PUBLIC_PPF_RELEASE_JOB_REF,
   target_claim_sha256:cs,expires_at:expires};
  const {status:ignored,expires_at:ignoredExpiry,...scope}=allowance;
- let saved=null,reads=0,records=0,revoked=false,failReadback=true;
+ let saved=null,reads=0,records=0,revoked=false,failReadback=true,experienceReads=0;
  const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
   VERCEL_DEPLOYMENT_ID:'isolated-fixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
   REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_fixture',
@@ -72,10 +72,12 @@ test('verifier callback passes a committed receipt through the Learning Chain an
     ...(saved?{verification_id:verificationId,receipt_sha256:vr}:{})});
    if(p_phase==='record'){
     records++;
-    saved={...scope,schema:'reality-independent-external-outcome-readback-v1',verification_id:verificationId,
+    assert.equal(Date.parse(p_payload.proof.actual_event_at),Date.parse(entry.completed_at));
+    saved={...scope,actual_event_at:p_payload.proof.actual_event_at,schema:'reality-independent-external-outcome-readback-v1',verification_id:verificationId,
      receipt_sha256:vr,source_receipt_sha256:p_payload.proof.source_receipt_sha256,verified_at:p_payload.proof.verified_at,
      known_at:new Date(now()).toISOString(),standing:'CURRENT_VERIFIED',disposition:'DISPROVEN'};
-    return Response.json(saved);
+    // A malformed acknowledgement does not change the durable receipt.
+    return Response.json({...saved,actual_event_at:undefined});
    }
    if(p_phase==='ppf_reconsideration'){
     assert.deepEqual(p_payload,{verification_id:verificationId,receipt_sha256:vr});
@@ -85,12 +87,16 @@ test('verifier callback passes a committed receipt through the Learning Chain an
      installation_authorized:false,original_job_completed:false,production_changed:false});
    }
    assert.equal(p_phase,'ppf_experience');
+   experienceReads++;
    assert.deepEqual(p_payload,{verification_id:verificationId,receipt_sha256:vr});
    if(failReadback){failReadback=false;return Response.json(null,{status:503});}
    return Response.json({verification:saved,observation:{owner_id:owner,source_ref:source,observation_id:target,
     receipt_sha256:rc,claim,known_at:time,source_read_authorized:true}});
   }});
  const metadata={topicName:EXTERNAL_OUTCOME_TOPIC};
+ const malformed=await host.callback(notice,metadata);
+ assert.equal(malformed.status,'EXTERNAL_OUTCOME_VERIFICATION_NOT_RECORDED');
+ assert.equal(experienceReads,0);
  await assert.rejects(()=>host.callback(notice,metadata),/LEDGER_UNAVAILABLE/);
  const restored=await host.callback(notice,metadata);
  assert.equal(restored.ppf_experience,'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED');

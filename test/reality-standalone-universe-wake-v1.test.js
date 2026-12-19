@@ -198,6 +198,7 @@ test('unscoped, circular, modified or not-yet-known verification never enters mo
 test('an independently verified late correction revises present understanding without rewriting what was known',async()=>{
  const f=fixture(),item=experience('DISPROVEN');
  item.verification.verified_at='2026-12-16T13:00:01Z';
+ item.verification.known_at='2026-12-16T13:00:02Z';
  let reviewed=false;
  const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
   return {...await f.args.readExact(scope),external_experiences:[item]};
@@ -211,7 +212,8 @@ test('an independently verified late correction revises present understanding wi
   assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
   assert.deepEqual(horizon.past.independently_checked_outcomes,[]);
   assert.deepEqual(horizon.present.independent_checks_after_anchor,[{
-   id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
+   id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at,
+   verification_known_at:item.verification.known_at
   }]);
   return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
    evidence_ids:['evidence_1','evidence_3']};
@@ -344,6 +346,7 @@ test('a model cannot name a new endpoint; a stale selected read prevents recordi
 
 test('objective-free inquiry distinguishes past knowledge, late effective evidence, and reported future dates',async()=>{
  const f=fixture(),past=experience('CONFIRMED');
+ past.verification.known_at='2026-12-15T02:00:01Z';
  const result=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
   const r=await f.args.readExact(scope);
   r.observations[1].effective_at='2026-12-14T00:00:00.000Z';
@@ -355,7 +358,8 @@ test('objective-free inquiry distinguishes past knowledge, late effective eviden
   const h=universePPF.evidence_horizons;
   assert.deepEqual(h.past.known_before_anchor,['evidence_4']);
   assert.deepEqual(h.past.earlier_effective_time,['evidence_2']);
-  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED',verified_at:'2026-12-15T02:00:00Z'}]);
+  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED',
+   verified_at:'2026-12-15T02:00:00Z',verification_known_at:'2026-12-15T02:00:01Z'}]);
   assert.deepEqual(h.present.known_at_or_after_anchor,['evidence_1','evidence_2','evidence_3']);
   assert.deepEqual(h.present.effective_time_unknown,['evidence_1','evidence_4']);
   assert.deepEqual(h.future.future_effective_claims,['evidence_3']);
