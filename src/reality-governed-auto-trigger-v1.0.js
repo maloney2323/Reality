@@ -850,6 +850,7 @@ export async function stimulateStandaloneUniverse({
       followUp?.source_ref!==option.source_ref)return null;
   }else if(followUp!=null||snapshot.selected_option_id!=null)return null;
   const refs=new Set(),at=now(),rows=[];
+  let anchorSignal=null;
   if(!Number.isFinite(at))return null;
   for(const [i,r] of [...snapshot.observations,...(option?[followUp]:[])].entries()){
    const known=typeof r?.known_at==='string'?Date.parse(r.known_at):NaN;
@@ -886,6 +887,7 @@ export async function stimulateStandaloneUniverse({
     if(typeof r.effective_at!=='string'||!Number.isFinite(Date.parse(r.effective_at)))return null;
     effective=r.effective_at;
    }
+   if(i===0)anchorSignal=clean;
    refs.add(r.observation_receipt_sha256);
    rows.push({id:'evidence_'+(i+1),observation:JSON.stringify({
     source_ref:r.source_ref,receipt_sha256:r.observation_receipt_sha256,evidence_basis_sha256:r.evidence_basis_sha256,
@@ -934,7 +936,7 @@ export async function stimulateStandaloneUniverse({
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
+  return {rows,options,anchorSignal,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -1024,7 +1026,14 @@ export async function stimulateStandaloneUniverse({
  // This adapter must recheck current grant, evidence and lease AT recording.
  // Uncertain writes are allowed to throw so the same delivery reads back
  // the committed receipt rather than acquiring another model allowance.
+ // Last-mile inspection of the exact advisory; this does not verify truth.
+ const outgoing=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?inspectSignalIntegrity({
+  message:JSON.stringify(decision),source:'MODEL_INVESTIGATION',sourceRef:scope.source_ref,
+  parentPacketId:result.anchorSignal.packet_id,observedAt:new Date(now()).toISOString()}):null;
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
+  ...(outgoing?{advisory_signal:{intake_packet:result.anchorSignal.packet_id,
+   intake_transformation:result.anchorSignal.transformation_receipt_id,output_packet:outgoing.packet_id,
+   output_transformation:outgoing.transformation_receipt_id,output_sha256:outgoing.raw_content_digest}}:{}),
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
   ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),

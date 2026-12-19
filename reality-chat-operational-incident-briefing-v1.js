@@ -50,6 +50,13 @@
  // A status card INSIDE the conversation, separate from saved dialog and
  // model turns. Reuse the original evidence readers and the existing
  // session/visibility events; no polling schedule or hidden commands.
+ const discovery=node('details','rx-owner-incidents');
+ discovery.id='realityOwnerUniverseDiscovery';
+ discovery.hidden=true;
+ const discoveryHeading=node('summary','','Universe · Questions and opportunities');
+ const discoveryItems=node('div','rx-owner-incidents-items');
+ let seenDiscovery='';
+ discovery.append(discoveryHeading,discoveryItems);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
  progressCard.setAttribute('aria-label','Reality maintenance shift update');
@@ -140,7 +147,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -338,6 +345,7 @@
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
+  discovery.hidden=true;discoveryItems.replaceChildren();
   try{
    const id=window.realityActiveConversationId?.();
    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id||''))
@@ -349,6 +357,37 @@
       signal:AbortSignal.timeout(12000)
      });
    const data=await result.json().catch(()=>null);
+   if(result.ok&&data?.ok===true&&isSigned()&&id===window.realityActiveConversationId?.()){
+    const proof=data.universe_discovery_readback;
+    const safe=v=>v?.advisory_only===true&&v.independently_verified===false&&v.absence_established===false&&
+      v.execution_authorized===false&&v.installation_authorized===false&&v.external_actions_authorized===false;
+    const available=proof?.status==='OWNER_EXTERNAL_UNIVERSE_ADVISORIES_READ_ONLY'&&
+      proof.coverage==='CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY'&&safe(proof)&&
+      Array.isArray(proof.items)&&proof.items.length<=5&&proof.items.every(safe);
+    discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',available?
+      'Only saved advisory records from current authorized sources. No claim about what is missing outside those records.':
+      'Discovery readback unavailable. Nothing about broader business conditions is inferred.'));
+    if(available){
+      for(const item of proof.items){
+       const card=node('article','rx-owner-incident');
+       card.append(node('strong','','Unverified suggestion'),node('p','',item.question_or_suggestion||'No additional action suggested.'),
+        node('p','',item.reason),node('p','rx-owner-incidents-caption',
+         'Triggering source: '+item.source_ref+' · Observed '+when(item.known_at)+' · Evidence: '+item.evidence_receipt_sha256));
+       for(const f of item.findings||[]){
+        card.append(node('p','',f.finding+' Revisit if: '+f.reconsider_if));
+        for(const link of f.temporal_links||[])card.append(node('p','rx-owner-incidents-caption',link.assessment));
+       }
+       discoveryItems.append(card);
+      }
+      if(!proof.items.length)discoveryItems.append(node('p','','No advisory in this limited readback.'));
+    }
+    const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
+    if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;
+    if(!fingerprint)discovery.open=false;
+    seenDiscovery=fingerprint;
+    discovery.hidden=false;
+    if(discovery.parentNode!==thread)thread.append(discovery);
+   }
    const feed=data?.operational_incidents_readback;
    if(!result.ok||data.ok!==true||
     data.execution_authorized_by_chat!==false||
@@ -503,6 +542,7 @@
     'No operational incident is currently recorded in this owner-scoped worker ledger. Other systems are not assumed healthy.';
    if(!feed.count)cards.replaceChildren();
   }catch{
+   if(discovery.parentNode!==thread||!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();}
    status.textContent='Reality cannot independently read its current operational incident status. No recovery or repair is assumed.';
    activeStatus.textContent='Current blockers unknown · recovery evidence unavailable.';
    cards.replaceChildren();historyCards.replaceChildren();recoveryHistory.hidden=true;seen=null;
