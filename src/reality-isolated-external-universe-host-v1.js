@@ -1,3 +1,4 @@
+import {bindIsolateGitHubDiscoveryIntake,GITHUB_COLLECTION} from './reality-isolate-github-discovery-intake-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from './reality-isolate-ppf-openai-trial-v1.js';
 import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
@@ -74,6 +75,8 @@ export async function configureIsolatedExternalUniverse({
  const unavailable=()=>Error('ISOLATED_EXTERNAL_UNIVERSE_NOT_CONFIGURED');
  const calendarIngress=mode==='calendar';
  const trial=calendarIngress?null:readPpfOpenAiTrial(env);
+ const githubConfigured=!calendarIngress&&env.REALITY_ISOLATE_GITHUB_DISCOVERY!==undefined;
+ if(githubConfigured&&(env.REALITY_ISOLATE_GITHUB_DISCOVERY!=='1'||!trial))throw unavailable();
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||(!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
@@ -81,7 +84,7 @@ export async function configureIsolatedExternalUniverse({
   db:readDatabase({user_id:trial.owner,config:privateChatConfig(env)},env)}):null;
  const modelCalls=trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl};
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
- if(!calendarIngress&&(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
+ if(!calendarIngress&&(githubConfigured||env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
   // The single queue may serve two separately authorized source families.
   // A Calendar locator never enters an exact business/release broker, nor
@@ -108,7 +111,7 @@ export async function configureIsolatedExternalUniverse({
     bindings.push(entry);
    }
   }
-  if(bindings.length===0||bindings.length>16)throw unavailable();
+  if((!githubConfigured&&bindings.length===0)||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const byEvent=new Map();
   const standingByOwner=new Map();
@@ -116,7 +119,7 @@ export async function configureIsolatedExternalUniverse({
   // A later observation can reuse verified experience without rotating the
   // first observation out of the host. No notice can add or widen a binding.
   for(const exact of bindings){
-   if(!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??'')||
+   if(exact?.source_ref===GITHUB_COLLECTION||!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??'')||
       (trial&&(exact.owner!==trial.owner||exact.standing_capability_inquiry===true)))throw unavailable();
    const key=exact.owner+':'+exact.event;
    if(byEvent.has(key))throw unavailable();
@@ -134,12 +137,16 @@ export async function configureIsolatedExternalUniverse({
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
    if(calendarSource(payload.source_ref))return calendar?calendar.invokeLedger(phase,payload):null;
+   if(payload.source_ref===GITHUB_COLLECTION)return githubEvidenceIntake?.invokeLedger(phase,payload)??null;
    const locator=payload.kind==='VERIFIED_VERDICT_CORRECTION'?payload.affected_event_id:payload.event_id;
    if(!uuid.test(locator??''))return null;
    const bound=byEvent.get(payload.owner_id+':'+locator);
    return bound?bound(phase,payload):null;
   };
   const queue=await createQueue();
+  const githubEvidenceIntake=githubConfigured?bindIsolateGitHubDiscoveryIntake({trial,queue,fetchImpl,now,
+   db:readDatabase({user_id:trial.owner,config:auth},env)}):undefined;
+  if(githubConfigured&&!githubEvidenceIntake)throw unavailable();
   const lookupStandingDb=owner=>{
    const binding=standingByOwner.get(owner);
    return binding&&binding.expires>now()?binding.db:undefined;
@@ -213,7 +220,8 @@ export async function configureIsolatedExternalUniverse({
    }}:{}),
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
-  return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,
+  return {publishStandingInquiry,queueStandingSchedule,...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
