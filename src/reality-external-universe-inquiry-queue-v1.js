@@ -36,9 +36,13 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
      (correction&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(affected_event_id??''))||
      (!correction&&Object.hasOwn(delivery,'affected_event_id')))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
-  if(!correction&&typeof standingInquiry?.readOriginalParent==='function')
-   await recoverGovernedStandingScheduleParent({delivery:wake,readExact:standingInquiry.readOriginalParent,
+  if(!correction&&typeof standingInquiry?.readOriginalParent==='function'){
+   // The existing accepted parent delivery owns retries. Recover before model work.
+   const recovered=await recoverGovernedStandingScheduleParent({delivery:wake,readExact:standingInquiry.readOriginalParent,
     publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});
+   if(recovered===null&&typeof standingInquiry.produceForOriginalParent==='function')
+    await standingInquiry.produceForOriginalParent(wake);
+  }
   const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
   return stimulateStandaloneUniverse({delivery:wake,now,review,selectEvidence,readFreshEvidence,
    claimExact:async scope=>{

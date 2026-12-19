@@ -241,3 +241,100 @@ test('existing isolate host publishes and reads back only an opted-in exact stan
  assert.equal((await host.callback(notice,{topicName:'reality-universe-external-evidence-v1'})).status,'STANDING_INQUIRY_DELIVERY_REJECTED');
  assert.equal(rpc.length,2);
 });
+
+test('authenticated exact parent runs the existing producer once and recovers a rejected first send',async()=>{
+ const now=()=>Date.parse('2026-12-18T18:00:00Z');
+ const claim='10000000-0000-4000-8000-000000000007';
+ const intent='10000000-0000-4000-8000-000000000008';
+ const fingerprint='e'.repeat(64);
+ const scope_revision='sha256:'+'1'.repeat(64),receipt='sha256:'+'2'.repeat(64);
+ const source_ref='provider:inventory-receiving:fixture-first-send';
+ const topic={topicName:'reality-universe-external-evidence-v1'};
+ const parent={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:owner,event_id,source_ref,evidence_receipt_sha256:receipt};
+ const noAuthority={verified_current_gap:false,original_job_created:false,execution_authorized:false,
+  installation_authorized:false,production_changed:false};
+ const cap='fixture-inventory-receiving';
+ const title='Original authorized receiving fixture';
+ let saved=null,reserves=0,models=0,sends=0,deny=false;
+ const host=await configureIsolatedExternalUniverse({
+  env:{...env,REALITY_STANDALONE_OPENAI_API_KEY:'fixture-key-for-tests-only',
+   REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION:JSON.stringify({owner,event:event_id,source_ref,
+    source_system:'inventory-receiving',receipt,scope_revision,attestation,standing_capability_inquiry:true,
+    expires_at:new Date(now()+900000).toISOString()})},
+  now,readDatabase:()=>({strictSecrets:true,project,url,secretKey:'fixture-db-key'}),
+  makeQueue:()=>({handleNodeCallback:fn=>fn,send:async(q,delivery,options)=>{
+   assert.equal(q,topic.topicName);
+   assert.equal(options.idempotencyKey,'standing-schedule:'+intent);
+   assert.equal(delivery.claim_id,claim);
+   assert.equal(delivery.intent_id,intent);
+   assert.equal(delivery.evidence_fingerprint,fingerprint);
+   assert.equal(JSON.stringify(delivery).includes(attestation),false);
+   sends++;
+   if(sends===1)throw Error('QUEUE_NOT_ACCEPTED');
+   return {messageId:'exact-recovery-accepted'};
+  }}),
+  async fetchImpl(target,options){
+   const body=JSON.parse(options.body);
+   const reply=data=>({ok:true,json:async()=>data});
+   if(target==='https://api.openai.com/v1/responses'){
+    models++;
+    assert.equal(body.tool_choice,'none');
+    const [employee,reviewer]=body.text.format.schema.properties.employee_function_id.enum;
+    return reply({id:'resp_fixture_first_send',status:'completed',output:[{type:'message',
+     content:[{type:'output_text',text:JSON.stringify({capability_key:cap,employee_function_id:employee,
+      reviewer_function_id:reviewer,role_rationale:'A bounded existing role checks the exact source.',
+      investigation_scope:'Inspect only the currently scoped observation and its evidence.',
+      independent_test_requirement:'A separate read will be required to establish the resulting condition.',
+      evidence_limitations:'The original observation cannot prove its own outcome.',
+      estimate_minutes_low:30,estimate_minutes_high:45})}]}]});
+   }
+   if(target.endsWith('/reality_isolate_exact_release_observation_v1')){
+    if(body.p_phase==='standing_recover'){
+     assert.deepEqual(body.p_payload,parent);
+     assert.equal(body.p_scope_revision,scope_revision);
+     return reply(deny?null:saved);
+    }
+    assert.equal(body.p_phase,'claim');
+    return reply(null);
+   }
+   if(target.endsWith('/reality_read_owner_routine_delegation_v1')){
+    assert.deepEqual(body,{p_owner_id:owner});
+    return reply({status:'OWNER_STANDING_ROUTINE_DELEGATION_READ_ONLY',owner_id:owner,scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',
+     owner_scope_verified:true,currently_active:true,external_actions_authorized:false,
+     installation_authorized:false,shift_execution_authorized:false});
+   }
+   assert.equal(target,url+'/rest/v1/rpc/reality_exact_standing_schedule_intent_v1');
+   if(body.p_operation==='reserve_parent'){
+    reserves++;
+    assert.deepEqual(body.p_request,{...parent,scope_revision});
+    if(deny)return reply({status:'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE',model_triage_authorized:false,
+     new_original_jobs_created:0,...noAuthority});
+    return reply({status:'STANDING_CAPABILITY_ROLE_TRIAGE_CLAIMED',owner_id:owner,claim_id:claim,
+     evidence_fingerprint:fingerprint,scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_triage_authorized:true,
+     new_original_jobs_created:0,...noAuthority,capability_key:cap,source_title:title,
+     source_observation:{key:cap,title,verified_missing_capability:false,executable_job:false,installation_authorized:false}});
+   }
+   assert.equal(body.p_operation,'stage_bound');
+   const {proposal,...original}=body.p_request;
+   assert.deepEqual(original,parent);
+   assert.equal(proposal.p_owner_id,owner);assert.equal(proposal.p_claim_id,claim);
+   assert.equal(proposal.p_evidence_fingerprint,fingerprint);
+   saved={status:'EXACT_STANDING_SCHEDULE_PARENT_BOUND',owner_id:owner,claim_id:claim,
+    evidence_fingerprint:fingerprint,intent_id:intent,parent_event_id:event_id,
+    parent_evidence_receipt_sha256:receipt,...noAuthority};
+   return reply(saved);
+  }
+ });
+ await host.callback(parent,{topicName:'wrong-topic'});
+ await host.callback({...parent,evidence_receipt_sha256:'sha256:'+'3'.repeat(64)},topic);
+ assert.deepEqual([reserves,models,sends],[0,0,0]);
+ deny=true;
+ await host.callback(parent,topic);
+ assert.deepEqual([reserves,models,sends],[1,0,0]);
+ deny=false;
+ await assert.rejects(host.callback(parent,topic),/PUBLICATION_UNCONFIRMED/);
+ assert.deepEqual([reserves,models,sends],[2,1,1]);
+ assert.equal(saved.intent_id,intent);
+ await host.callback(parent,topic);
+ assert.deepEqual([reserves,models,sends],[2,1,2]);
+});

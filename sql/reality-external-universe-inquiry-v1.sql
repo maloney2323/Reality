@@ -2637,3 +2637,19 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_forecast_recheck_delivery_v
 $forecast_delivery$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_forecast_recheck_delivery_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
+
+ALTER TABLE reality_internal.external_observation_source_scope_v1
+ ADD COLUMN IF NOT EXISTS standing_capability_claim_id uuid,
+ ADD COLUMN IF NOT EXISTS standing_capability_evidence_fingerprint text;
+DO $standing_pair$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+  WHERE conrelid='reality_internal.external_observation_source_scope_v1'::regclass
+   AND conname='external_observation_standing_exact_pair_v1') THEN
+  ALTER TABLE reality_internal.external_observation_source_scope_v1
+   ADD CONSTRAINT external_observation_standing_exact_pair_v1 CHECK (
+    (standing_capability_claim_id IS NULL AND standing_capability_evidence_fingerprint IS NULL)
+    OR (standing_capability_claim_id IS NOT NULL AND standing_capability_evidence_fingerprint IS NOT NULL
+     AND standing_capability_evidence_fingerprint ~ '^[a-f0-9]{64}$'));
+ END IF;
+END $standing_pair$;

@@ -43,6 +43,32 @@ begin
   'p_limitations','Fixture limits preserve uncertainty.','p_estimate_low',30,'p_estimate_high',60,'p_model_response_id','resp_fixture_atomic');
  parent:=jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION','owner_id',own,'event_id',eid,
   'source_ref',source_ref,'evidence_receipt_sha256',receipt);
+ EXECUTE 'RESET ROLE';
+ UPDATE reality_internal.external_observation_source_scope_v1
+ SET standing_capability_claim_id=row_claim,standing_capability_evidence_fingerprint=fp
+ WHERE event_id=eid;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ IF public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object(
+  'scope_revision','sha256:'||repeat('1',64)))->>'status'
+    IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
+ OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object(
+  'scope_revision',scope_rev,'event_id',eid_other,'evidence_receipt_sha256',alt_receipt))->>'status'
+    IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
+ OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object(
+  'scope_revision',scope_rev,'evidence_receipt_sha256',alt_receipt))->>'status'
+    IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
+ THEN RAISE EXCEPTION 'wrong scope, unpinned original, or wrong receipt authorized a model pass'; END IF;
+ r:=public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev));
+ IF r->>'status' IS DISTINCT FROM 'STANDING_CAPABILITY_ROLE_TRIAGE_CLAIMED'
+  OR r->>'claim_id' IS DISTINCT FROM row_claim::text OR r->>'model_triage_authorized' IS DISTINCT FROM 'true'
+  OR r->>'evidence_fingerprint' IS DISTINCT FROM fp
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev))->>'status'
+     IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
+ THEN RAISE EXCEPTION 'native source reservation substituted or repeated the exact model pass: %',r;END IF;
+ IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL THEN
+  RAISE EXCEPTION 'pre-model reservation alone exposed a publishable intent';
+ END IF;
  arg:=parent||jsonb_build_object('proposal',proposal);
  r:=public.reality_exact_standing_schedule_intent_v1('stage_bound',arg);
  IF r->>'status' IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_PARENT_BOUND'
@@ -80,6 +106,8 @@ begin
  UPDATE reality_internal.external_observation_source_scope_v1 s SET revoked_at=clock_timestamp() WHERE s.event_id=eid;
  EXECUTE 'SET LOCAL ROLE service_role';
  IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL
+  OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev))->>'status'
+       IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
   OR public.reality_exact_standing_schedule_intent_v1('commit',commit_payload)->>'status'
        IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_INTENT_HELD'
   OR public.reality_prepare_exact_standing_capability_inquiry_v1(own,row_claim,fp)->>'status'
