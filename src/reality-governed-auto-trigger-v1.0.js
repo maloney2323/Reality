@@ -796,7 +796,7 @@ export async function stimulateStandaloneUniverse({
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
- const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
+ const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons,hasCurrentCausalDecisionBasis},
   {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
@@ -976,10 +976,13 @@ export async function stimulateStandaloneUniverse({
    provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
  }):{present:{temporal_observation:temporalObservation},execution_authorized:false};
  const reasoner=review??reviewExactEmployeeInquiry;
- const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
+ const evidenceHorizons=projectStandaloneInquiryHorizons(rows);
+ const currentCaseEvidenceIds=[rows[0].id,...(selected?[rows[result.anchorCount].id]:[])];
+ const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true};
  const validId=id=>rows.some(row=>row.id===id);
  const check=output=>{
   const decision=validateStandaloneUniverseDecision(output,validId);
+  if(decision&&!hasCurrentCausalDecisionBasis(decision,evidenceHorizons,currentCaseEvidenceIds))return null;
   if(scope.kind==='TEMPORAL_OBSERVATION'&&decision&&
      (!decision.evidence_ids.includes('evidence_1')||
       decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;

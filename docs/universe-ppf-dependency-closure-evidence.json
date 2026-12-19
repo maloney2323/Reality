@@ -1,0 +1,1101 @@
+{
+  "inspected": {
+    "activatedHostedPreview": "dpl_EHbSNjGS7BwxKvqdchp55AqkCUfi",
+    "hostedCode": "cbb90ec8e9925263aba20dafb2c8083ed29ab650",
+    "consolidatedCandidateBeforeThisCheck": "4e247fec3f45b07d6ecd1483f8de22c456136b4a",
+    "draftReference": "ae04ff306418c5080367a79cdf2312e656603e3a"
+  },
+  "coverage": {
+    "roots": [
+      "api/reality/personal-chat.js",
+      "api/reality/ppf-deadline-confirmation-queue.js",
+      "api/reality/ppf-deadline-queue.js",
+      "api/reality/universe-calendar-evidence-queue.js",
+      "api/reality/universe-calendar-notification.js",
+      "api/reality/universe-external-evidence-queue.js",
+      "api/reality/universe-independent-outcome-queue.js",
+      "api/reality/universe-proof.js",
+      "api/reality/universe.js",
+      "src/reality-calendar-evidence-feed-v1.js",
+      "src/reality-calendar-evidence-queue-binding-v1.js",
+      "src/reality-capability-role-schedule-worker-v1.js",
+      "src/reality-continuity-spine-runtime-v0.1.js",
+      "src/reality-continuity-spine-v2.0.js",
+      "src/reality-external-universe-inquiry-queue-v1.js",
+      "src/reality-governed-auto-trigger-candidate-v1.0.js",
+      "src/reality-governed-auto-trigger-v1.0.js",
+      "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+      "src/reality-independent-external-outcome-readback-v1.js",
+      "src/reality-isolated-external-outcome-verifier-host-v1.js",
+      "src/reality-isolated-external-universe-host-v1.js",
+      "src/reality-learning-chain-v0.1.js",
+      "src/reality-ppf-deadline-delivery-adapter-v1.js",
+      "src/reality-ppf-deadline-qualification-binding-v1.js",
+      "src/reality-ppf-deadline-recoverable-ingress-v1.js",
+      "src/reality-ppf-isolate-hosted-deadline-v1.js",
+      "src/reality-ppf-isolated-deadline-host-v1.js",
+      "src/reality-standing-scheduled-capability-inquiry-v1.js",
+      "src/reality-universe-cognition-runner-v0.1.js",
+      "src/reality-universe-cognition-v0.1.js",
+      "src/reality-universe-interface-v1.js",
+      "vercel.json"
+    ],
+    "importGraph": {
+      "api/reality/personal-chat.js": [
+        "src/reality-isolated-external-outcome-verifier-host-v1.js",
+        "src/reality-isolated-ppf-release-handoff-v1.js",
+        "src/reality-rlt01-qualification-intake-v1.js",
+        "src/reality-isolated-rehearsal-review-v1.js",
+        "api/reality/personal-time-horizon.js",
+        "src/reality-chat-verified-experience-approval-v1.js",
+        "src/reality-model-gateway-v0.1.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-chat-proportional-readonly-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-chat-optional-evidence-v1.js",
+        "src/reality-maintenance-chat-progress-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-chat-self-visibility-v1.js",
+        "src/reality-general-preview-capability-registry-v1.0.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-market-stage-chat-context-v1.js",
+        "src/reality-verified-repair-chat-context-v1.js",
+        "src/reality-employee-shift-chat-context-v1.js",
+        "src/reality-native263-temporal-chat-context-v1.js",
+        "src/reality-owner-completed-work-chat-context-v1.js",
+        "src/reality-employee-identity-roster-v1.js",
+        "src/reality-independent-worker-chat-context-v1.js",
+        "src/reality-saved-chat-reply-readback-v1.js",
+        "src/reality-private-chat-work-readback-v1.js",
+        "src/reality-owner-operational-incident-chat-v1.js",
+        "src/reality-owner-original-work-chat-readback-v1.js",
+        "src/reality-private-chat-continuity-recovery-v1.js",
+        "src/reality-chat-research-bridge-v1.js",
+        "src/reality-final-chat-publication-proof-v0.1.js",
+        "src/reality-continuity-spine-runtime-v0.1.js",
+        "src/reality-authoritative-user-goal-ledger-v0.1.js",
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "api/reality/governed-worker-release-control-plane.js"
+      ],
+      "api/reality/ppf-deadline-confirmation-queue.js": [
+        "src/reality-ppf-isolate-hosted-deadline-v1.js"
+      ],
+      "api/reality/ppf-deadline-queue.js": [
+        "src/reality-ppf-isolate-hosted-deadline-v1.js",
+        "src/reality-ppf-isolated-deadline-host-v1.js"
+      ],
+      "api/reality/universe-calendar-evidence-queue.js": [
+        "src/reality-isolated-external-universe-host-v1.js"
+      ],
+      "api/reality/universe-calendar-notification.js": [
+        "src/reality-isolated-external-universe-host-v1.js"
+      ],
+      "api/reality/universe-external-evidence-queue.js": [
+        "src/reality-isolated-external-universe-host-v1.js"
+      ],
+      "api/reality/universe-independent-outcome-queue.js": [
+        "src/reality-isolated-external-outcome-verifier-host-v1.js"
+      ],
+      "api/reality/universe-proof.js": [
+        "src/reality-universe-postgres-persistence-v0.1.js"
+      ],
+      "api/reality/universe.js": [
+        "src/reality-world-observation-fabric-v0.1.js",
+        "src/reality-universe-reconstruction-v0.1.js"
+      ],
+      "src/reality-calendar-evidence-feed-v1.js": [],
+      "src/reality-calendar-evidence-queue-binding-v1.js": [
+        "src/reality-calendar-evidence-feed-v1.js",
+        "src/reality-external-universe-inquiry-queue-v1.js"
+      ],
+      "src/reality-capability-role-schedule-worker-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-employee-identity-roster-v1.js",
+        "src/reality-riley-native-model-draft-v1.js",
+        "src/reality-isolated-external-universe-host-v1.js"
+      ],
+      "src/reality-continuity-spine-runtime-v0.1.js": [
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-conversation-drift-integrity-v0.1.js",
+        "src/reality-evidence-warrant-v1.0.js",
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-continuous-reliability-v0.1.js",
+        "src/reality-reliability-db-boundary-v0.1.js"
+      ],
+      "src/reality-continuity-spine-v2.0.js": [],
+      "src/reality-external-universe-inquiry-queue-v1.js": [
+        "src/reality-governed-auto-trigger-v1.0.js"
+      ],
+      "src/reality-governed-auto-trigger-candidate-v1.0.js": [
+        "src/reality-owner-repair-candidate-admission-v1.0.js",
+        "src/reality-governed-auto-trigger-v1.0.js"
+      ],
+      "src/reality-governed-auto-trigger-v1.0.js": [
+        "src/reality-signed-maintenance-case-ci-live-verifier-v1.js",
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-same-original-recovery-attempt-v2.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-universe-cognition-v0.1.js",
+        "src/reality-ppf-deadline-delivery-adapter-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js",
+        "src/reality-model-gateway-v0.1.js",
+        "src/reality-learning-chain-v0.1.js"
+      ],
+      "src/reality-governed-fragmented-signal-cleaner-v0.1.js": [
+        "src/reality-signal-typed-epistemic-intake-v1.1.js"
+      ],
+      "src/reality-independent-external-outcome-readback-v1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "src/reality-isolated-external-outcome-verifier-host-v1.js": [
+        "src/reality-github-actions-test-outcome-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-independent-external-outcome-readback-v1.js"
+      ],
+      "src/reality-isolated-external-universe-host-v1.js": [
+        "src/reality-standing-scheduled-capability-inquiry-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-isolated-exact-operation-ledger-v1.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-calendar-evidence-queue-binding-v1.js",
+        "src/reality-external-universe-inquiry-queue-v1.js",
+        "src/reality-model-gateway-v0.1.js"
+      ],
+      "src/reality-learning-chain-v0.1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "src/reality-ppf-deadline-delivery-adapter-v1.js": [],
+      "src/reality-ppf-deadline-qualification-binding-v1.js": [
+        "src/reality-ppf-deadline-delivery-adapter-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js"
+      ],
+      "src/reality-ppf-deadline-recoverable-ingress-v1.js": [
+        "src/reality-ppf-deadline-delivery-adapter-v1.js",
+        "src/reality-ppf-deadline-qualification-binding-v1.js"
+      ],
+      "src/reality-ppf-isolate-hosted-deadline-v1.js": [
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-ppf-deadline-recoverable-ingress-v1.js",
+        "src/reality-ppf-deadline-delivery-adapter-v1.js"
+      ],
+      "src/reality-ppf-isolated-deadline-host-v1.js": [
+        "src/reality-calendar-evidence-queue-binding-v1.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-ppf-deadline-recoverable-ingress-v1.js",
+        "src/reality-ppf-deadline-delivery-adapter-v1.js",
+        "src/reality-model-gateway-v0.1.js"
+      ],
+      "src/reality-standing-scheduled-capability-inquiry-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-riley-native-model-draft-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "api/reality/personal-time-horizon.js"
+      ],
+      "src/reality-universe-cognition-runner-v0.1.js": [
+        "src/reality-universe-cognition-v0.1.js",
+        "src/reality-universe-bitemporal-ledger-v0.1.js",
+        "src/reality-learning-chain-v0.1.js"
+      ],
+      "src/reality-universe-cognition-v0.1.js": [],
+      "src/reality-universe-interface-v1.js": [
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-signed-maintenance-verified-artifact-handoff-v1.js",
+        "src/reality-final-loop-signed-worker-bridge-v1.js",
+        "src/reality-final-loop-pr-source-handoff-v1.js",
+        "src/reality-chat-universe-cognitive-projection-v1.js",
+        "src/reality-universe-memory-retrieval-v0.1.js",
+        "src/reality-evidence-grounded-self-audit-v1.js",
+        "src/reality-chat-self-visibility-v1.js",
+        "src/reality-general-preview-capability-registry-v1.0.js",
+        "src/reality-capability-operating-context-v1.js",
+        "src/reality-continuous-reliability-v0.1.js",
+        "src/reality-authoritative-user-goal-ledger-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-user-goal-continuity-state-v0.1.js",
+        "src/reality-goal-authority-contracts-v0.1.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-conversation-drift-integrity-v0.1.js",
+        "src/reality-continuity-spine-runtime-v0.1.js",
+        "src/reality-evidence-driven-capability-router-v1.js",
+        "src/reality-final-loop-universe-feedback-v1.js",
+        "src/reality-shift-unified-execution-controller-v1.js",
+        "src/reality-final-loop-executive-brief-v1.js",
+        "src/reality-final-loop-owner-time-bridge-v1.js",
+        "src/reality-employee-time-inquiry-context-v1.js",
+        "src/reality-signed-maintenance-case-ci-live-verifier-v1.js",
+        "src/reality-final-loop-whole-cycle-acceptance-v1.js",
+        "src/reality-final-loop-proof-carrying-recovery-v1.js",
+        "src/reality-final-loop-existing-case-ci-bridge-v1.js",
+        "src/reality-final-loop-signed-proof-recovery-worker-v1.js",
+        "src/reality-final-loop-governed-engineering-v1.js",
+        "src/reality-final-loop-blocker-liveness-v1.js",
+        "src/reality-final-loop-staged-plan-action-router-v1.js",
+        "src/reality-governed-continuity-evidence-classifier-v1.js",
+        "src/reality-same-original-recovery-attempt-v2.js",
+        "src/reality-automatic-shift-supervisor-v1.js",
+        "src/reality-final-loop-technical-ci-evidence-verifier-v1.js",
+        "src/reality-final-loop-technical-ci-continuity-writer-v1.js",
+        "src/reality-foundational-vercel-sandbox-adapter-v1.0.js",
+        "src/reality-signed-maintenance-repair-model-candidate-v1.js",
+        "src/reality-shift-continuity-auto-investigation-v1.js",
+        "src/reality-shift-investigation-remediation-v1.js",
+        "src/reality-shift-continuity-independent-review-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-general-original-auto-install-bridge-v1.js",
+        "src/reality-general-original-auto-settlement-bridge-v1.js",
+        "src/reality-riley-authorized-pr-review-job-v1.js",
+        "src/reality-signed-chat-recovery-syntax-verifier-v1.js",
+        "src/reality-signed-fenced-provider-requalification-v1.js",
+        "src/reality-chat-recovery-quarantine-publisher-v1.js",
+        "src/reality-generalized-original-install-review-v1.js",
+        "src/reality-signed-model-rejection-reentry-v1.js",
+        "src/reality-chat-new-development-worker-v1.js",
+        "src/reality-signed-chat-recovery-target-review-v1.js",
+        "src/reality-signed-chat-full-goal-acceptance-v1.js",
+        "src/reality-signed-original-lineage-packet-v1.js",
+        "src/reality-signed-internal-business-source-readback-v1.js",
+        "src/reality-governed-automatic-repair-qualification-v1.js",
+        "src/reality-signed-repair-scope-handoff-v1.js"
+      ],
+      "vercel.json": [],
+      "src/reality-private-chat-auth-v0.1.js": [],
+      "src/reality-private-chat-store-v0.1.js": [],
+      "src/reality-governed-shift-boundary-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js"
+      ],
+      "api/reality/personal-time-horizon.js": [
+        "src/reality-ppf-deadline-delivery-adapter-v1.js",
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-final-loop-governed-engineering-v1.js"
+      ],
+      "src/reality-general-preview-capability-registry-v1.0.js": [
+        "src/reality-evidence-driven-capability-router-v1.js",
+        "src/reality-continuity-spine-v2.0.js"
+      ],
+      "src/reality-isolated-ppf-release-handoff-v1.js": [
+        "src/reality-isolated-rehearsal-review-v1.js",
+        "src/reality-isolated-external-outcome-verifier-host-v1.js"
+      ],
+      "src/reality-maintenance-chat-progress-v1.js": [],
+      "src/reality-reliability-db-boundary-v0.1.js": [],
+      "src/reality-isolated-rehearsal-review-v1.js": [],
+      "src/reality-model-gateway-v0.1.js": [
+        "src/reality-universe-cognition-v0.1.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-reliability-claim-extraction-v0.1.js",
+        "src/reality-chat-research-bridge-v1.js",
+        "src/reality-current-turn-release-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js"
+      ],
+      "src/reality-rlt01-qualification-intake-v1.js": [
+        "src/reality-isolated-rehearsal-review-v1.js"
+      ],
+      "src/reality-chat-verified-experience-approval-v1.js": [
+        "src/reality-calendar-evidence-queue-binding-v1.js",
+        "src/reality-model-gateway-v0.1.js"
+      ],
+      "src/reality-chat-self-visibility-v1.js": [
+        "src/reality-system-discovery-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-evidence-grounded-self-audit-v1.js",
+        "src/reality-capability-operating-context-v1.js"
+      ],
+      "src/reality-chat-optional-evidence-v1.js": [],
+      "src/reality-chat-proportional-readonly-v1.js": [
+        "src/reality-universe-interface-v1.js",
+        "src/reality-employee-shift-chat-context-v1.js",
+        "src/reality-cognitive-runtime-v1.0.js",
+        "src/reality-reliability-claim-extraction-v0.1.js",
+        "src/reality-final-chat-publication-proof-v0.1.js"
+      ],
+      "src/reality-private-chat-work-readback-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-chat-new-development-adapter-v1.js"
+      ],
+      "src/reality-private-chat-continuity-recovery-v1.js": [
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-continuous-reliability-v0.1.js",
+        "src/reality-authoritative-user-goal-ledger-v0.1.js",
+        "src/reality-universe-postgres-persistence-v0.1.js"
+      ],
+      "src/reality-employee-identity-roster-v1.js": [
+        "src/reality-workday-team-assessment-v1.js"
+      ],
+      "src/reality-saved-chat-reply-readback-v1.js": [],
+      "src/reality-owner-completed-work-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-universe-postgres-persistence-v0.1.js": [
+        "src/reality-continuity-spine-v2.0.js"
+      ],
+      "src/reality-chat-research-bridge-v1.js": [],
+      "src/reality-final-chat-publication-proof-v0.1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-drift-recovery-v0.1.js",
+        "src/reality-source-review-adjudication-v0.1.js"
+      ],
+      "src/reality-owner-original-work-chat-readback-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-authoritative-user-goal-ledger-v0.1.js": [
+        "src/reality-continuous-reliability-v0.1.js"
+      ],
+      "src/reality-independent-worker-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-independent-worker-watchdog-v1.js"
+      ],
+      "src/reality-owner-operational-incident-chat-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-employee-shift-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-shift-conversation-brief-v1.js",
+        "src/reality-owner-internal-maintenance-continuity-v1.js",
+        "src/reality-evidence-grounded-self-audit-v1.js",
+        "src/reality-work-catalog-v0.1.js",
+        "src/reality-workday-opportunity-brief-v1.js",
+        "src/reality-employee-identity-roster-v1.js",
+        "src/reality-next-week-employee-plan-v1.js",
+        "src/reality-weekly-workload-insight-v1.js",
+        "src/reality-workday-team-assessment-v1.js"
+      ],
+      "src/reality-verified-repair-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js"
+      ],
+      "src/reality-market-stage-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js"
+      ],
+      "src/reality-native263-temporal-chat-context-v1.js": [
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-universe-reconstruction-v0.1.js": [
+        "src/reality-world-observation-fabric-v0.1.js"
+      ],
+      "src/reality-continuous-reliability-v0.1.js": [
+        "src/reality-drift-recovery-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-reliability-evidence-v0.1.js",
+        "src/reality-reliability-private-replay-v0.1.js",
+        "src/reality-conversation-trust-pulse-v0.1.js",
+        "src/reality-conversation-drift-integrity-v0.1.js"
+      ],
+      "src/reality-same-original-recovery-attempt-v2.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-learning-chain-v0.1.js",
+        "src/reality-riley-native-model-draft-v1.js"
+      ],
+      "src/reality-conversation-drift-integrity-v0.1.js": [
+        "src/reality-cleaner-conversation-context-v0.1.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "api/reality/governed-worker-release-control-plane.js": [
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-signed-worker-control-plane-adapters-v1.js",
+        "src/reality-governed-release-independent-qualification-v1.js",
+        "src/reality-governed-signed-worker-release-switch-trigger-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-foundational-vercel-sandbox-adapter-v1.0.js"
+      ],
+      "src/reality-riley-native-model-draft-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-owner-repair-candidate-admission-v1.0.js": [
+        "src/reality-personal-unfinished-work-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-general-constitutional-checkpoint-v1.0.js",
+        "src/reality-real-verified-repair-readback-v1.0.js",
+        "src/reality-governed-self-improvement-spine-v1.0.js",
+        "src/reality-reliability-db-boundary-v0.1.js"
+      ],
+      "src/reality-evidence-warrant-v1.0.js": [],
+      "src/reality-world-observation-fabric-v0.1.js": [],
+      "src/reality-signed-maintenance-case-ci-live-verifier-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-release-independent-qualification-v1.js"
+      ],
+      "src/reality-personal-goal-readback-v0.1.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-authoritative-user-goal-ledger-v0.1.js"
+      ],
+      "src/reality-isolated-exact-operation-ledger-v1.js": [],
+      "src/reality-dynamic-employee-inquiry-worker-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-employee-identity-roster-v1.js",
+        "src/reality-riley-native-model-draft-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "api/reality/personal-time-horizon.js"
+      ],
+      "src/reality-universe-bitemporal-ledger-v0.1.js": [],
+      "src/reality-signed-maintenance-verified-artifact-handoff-v1.js": [
+        "supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs"
+      ],
+      "src/reality-final-loop-universe-feedback-v1.js": [
+        "src/reality-constitutional-learning-v1.0.js",
+        "src/reality-learning-chain-v0.1.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "src/reality-final-loop-pr-source-handoff-v1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-pr-large-source-qualification-v1.js",
+        "src/reality-riley-authorized-pr-review-job-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-final-loop-staged-plan-action-router-v1.js",
+        "src/reality-final-loop-child-approval-request-v1.js",
+        "src/reality-shift-unified-execution-controller-v1.js"
+      ],
+      "src/reality-user-goal-continuity-state-v0.1.js": [],
+      "src/reality-goal-authority-contracts-v0.1.js": [],
+      "src/reality-evidence-driven-capability-router-v1.js": [],
+      "src/reality-capability-operating-context-v1.js": [],
+      "src/reality-evidence-grounded-self-audit-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-chat-universe-cognitive-projection-v1.js": [
+        "src/reality-universe-cognition-v0.1.js",
+        "src/reality-continuity-universe-projection-v1.js",
+        "src/reality-native-universe-v1.0.js",
+        "src/reality-evidence-grounded-self-audit-v1.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-saved-chat-work-adapter-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js",
+        "src/reality-learning-chain-v0.1.js"
+      ],
+      "src/reality-signal-typed-epistemic-intake-v1.1.js": [],
+      "src/reality-github-actions-test-outcome-v1.js": [
+        "src/reality-isolated-rehearsal-review-v1.js"
+      ],
+      "src/reality-final-loop-signed-worker-bridge-v1.js": [
+        "src/reality-signed-maintenance-case-ci-live-verifier-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+        "src/reality-final-loop-time-horizon-v1.js",
+        "src/reality-final-loop-canonical-handoff-v1.js",
+        "src/reality-shift-unified-execution-controller-v1.js"
+      ],
+      "src/reality-universe-memory-retrieval-v0.1.js": [
+        "src/reality-universe-bitemporal-ledger-v0.1.js"
+      ],
+      "src/reality-final-loop-existing-case-ci-bridge-v1.js": [],
+      "src/reality-shift-unified-execution-controller-v1.js": [
+        "src/reality-final-loop-canonical-handoff-v1.js",
+        "src/reality-final-loop-time-horizon-v1.js"
+      ],
+      "src/reality-final-loop-signed-proof-recovery-worker-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-final-loop-proof-carrying-recovery-v1.js"
+      ],
+      "src/reality-final-loop-staged-plan-action-router-v1.js": [
+        "src/reality-universe-interface-v1.js"
+      ],
+      "src/reality-governed-continuity-evidence-classifier-v1.js": [
+        "src/reality-signed-maintenance-original-lineage-boundary-v1.js"
+      ],
+      "src/reality-final-loop-owner-time-bridge-v1.js": [
+        "src/reality-final-loop-time-horizon-v1.js",
+        "src/reality-final-loop-executive-brief-v1.js",
+        "src/reality-final-loop-canonical-handoff-v1.js"
+      ],
+      "src/reality-final-loop-whole-cycle-acceptance-v1.js": [
+        "src/reality-signed-maintenance-case-ci-live-verifier-v1.js"
+      ],
+      "src/reality-foundational-vercel-sandbox-adapter-v1.0.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-foundational-build-loop-v1.0.js",
+        "src/reality-governed-release-independent-qualification-v1.js"
+      ],
+      "src/reality-automatic-shift-supervisor-v1.js": [
+        "src/reality-existing-shift-integrated-intake-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-mixed-shift-receipts-v1.js",
+        "src/reality-final-loop-canonical-handoff-v1.js"
+      ],
+      "src/reality-final-loop-governed-engineering-v1.js": [],
+      "src/reality-final-loop-blocker-liveness-v1.js": [],
+      "src/reality-final-loop-technical-ci-continuity-writer-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-final-loop-executive-brief-v1.js": [
+        "src/reality-final-loop-universe-feedback-v1.js"
+      ],
+      "src/reality-final-loop-technical-ci-evidence-verifier-v1.js": [],
+      "src/reality-employee-time-inquiry-context-v1.js": [],
+      "src/reality-signed-maintenance-repair-model-candidate-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js",
+        "src/reality-riley-native-model-draft-v1.js"
+      ],
+      "src/reality-final-loop-proof-carrying-recovery-v1.js": [],
+      "src/reality-shift-continuity-auto-investigation-v1.js": [
+        "src/reality-signed-maintenance-repair-model-candidate-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-employee-identity-roster-v1.js",
+        "src/reality-riley-native-model-draft-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js",
+        "src/reality-evidence-driven-capability-router-v1.js",
+        "src/reality-employee-time-inquiry-context-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "api/reality/personal-time-horizon.js"
+      ],
+      "src/reality-signed-model-rejection-reentry-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-general-original-auto-settlement-bridge-v1.js": [
+        "supabase/functions/_shared/reality-exact-original-delivery-v1.mjs"
+      ],
+      "src/reality-signed-chat-full-goal-acceptance-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-chat-recovery-quarantine-publisher-v1.js": [],
+      "src/reality-general-original-auto-install-bridge-v1.js": [
+        "supabase/functions/_shared/reality-exact-original-delivery-v1.mjs"
+      ],
+      "src/reality-signed-fenced-provider-requalification-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-signed-original-lineage-packet-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-signed-maintenance-original-lineage-boundary-v1.js"
+      ],
+      "src/reality-signed-chat-recovery-syntax-verifier-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-recovery-structural-splice-v1.js"
+      ],
+      "src/reality-signed-chat-recovery-target-review-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-governed-automatic-repair-qualification-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-shift-continuity-independent-review-v1.js": [
+        "src/reality-final-loop-provider-outcome-proof-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-transactional-provider-adapter-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js",
+        "src/reality-employee-identity-roster-v1.js"
+      ],
+      "src/reality-shift-investigation-remediation-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-shift-continuity-auto-investigation-v1.js"
+      ],
+      "src/reality-signed-repair-scope-handoff-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-generalized-original-install-review-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-chat-new-development-worker-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-signed-chat-recovery-target-review-v1.js",
+        "src/reality-riley-native-model-draft-v1.js",
+        "src/reality-signed-chat-recovery-syntax-verifier-v1.js",
+        "src/reality-recovery-structural-splice-v1.js"
+      ],
+      "src/reality-riley-authorized-pr-review-job-v1.js": [
+        "src/reality-pr-large-source-qualification-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-openai-gateway-v1.js"
+      ],
+      "src/reality-signed-internal-business-source-readback-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-dynamic-employee-inquiry-worker-v1.js"
+      ],
+      "src/reality-chat-new-development-adapter-v1.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-workday-team-assessment-v1.js": [],
+      "src/reality-current-turn-release-v1.js": [
+        "src/reality-chat-research-bridge-v1.js"
+      ],
+      "src/reality-system-discovery-v0.1.js": [],
+      "src/reality-cognitive-runtime-v1.0.js": [
+        "src/reality-model-gateway-v0.1.js"
+      ],
+      "src/reality-reliability-claim-extraction-v0.1.js": [
+        "src/reality-action-assertion-v0.1.js"
+      ],
+      "src/reality-source-review-adjudication-v0.1.js": [],
+      "src/reality-work-catalog-v0.1.js": [
+        "src/reality-stewardship-pass-v1.0.js",
+        "src/reality-work-value-assessment-v0.1.js"
+      ],
+      "src/reality-reliability-private-replay-v0.1.js": [],
+      "src/reality-workday-opportunity-brief-v1.js": [
+        "src/reality-human-labor-benchmark-v1.js"
+      ],
+      "src/reality-drift-recovery-v0.1.js": [],
+      "src/reality-next-week-employee-plan-v1.js": [],
+      "src/reality-governed-signed-worker-control-plane-adapters-v1.js": [
+        "src/reality-exact-maintenance-target-review-direction-v1.js",
+        "src/reality-governed-auto-trigger-v1.0.js",
+        "src/reality-universe-interface-v1.js",
+        "src/reality-shift-unified-execution-controller-v1.js",
+        "src/reality-signed-worker-capability-delivery-v1.js",
+        "src/reality-final-loop-signed-worker-bridge-v1.js"
+      ],
+      "src/reality-governed-signed-worker-release-switch-trigger-v1.js": [
+        "src/reality-signed-worker-capability-delivery-v1.js",
+        "src/reality-universe-interface-v1.js"
+      ],
+      "src/reality-weekly-workload-insight-v1.js": [
+        "src/reality-published-repair-effort-v1.js"
+      ],
+      "src/reality-independent-worker-watchdog-v1.js": [],
+      "src/reality-conversation-trust-pulse-v0.1.js": [],
+      "src/reality-governed-release-independent-qualification-v1.js": [
+        "src/reality-foundational-vercel-sandbox-adapter-v1.0.js",
+        "supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs",
+        "src/reality-exact-maintenance-target-review-direction-v1.js",
+        "src/reality-signed-maintenance-case-ci-live-verifier-v1.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-signed-worker-capability-delivery-v1.js",
+        "src/reality-signed-worker-operating-lane-v1.js",
+        "src/reality-final-loop-child-transport-v1.js",
+        "src/reality-governed-signed-worker-control-plane-adapters-v1.js"
+      ],
+      "src/reality-owner-internal-maintenance-continuity-v1.js": [],
+      "src/reality-shift-conversation-brief-v1.js": [],
+      "src/reality-personal-unfinished-work-v0.1.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-continuous-reliability-v0.1.js",
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-completion-report-v0.1.js",
+        "src/reality-real-verified-repair-readback-v1.0.js"
+      ],
+      "src/reality-cleaner-conversation-context-v0.1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "src/reality-reliability-evidence-v0.1.js": [],
+      "src/reality-signed-maintenance-original-lineage-boundary-v1.js": [],
+      "src/reality-native-universe-v1.0.js": [],
+      "src/reality-foundational-build-loop-v1.0.js": [],
+      "supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs": [],
+      "src/reality-final-loop-time-horizon-v1.js": [
+        "src/reality-final-loop-canonical-handoff-v1.js"
+      ],
+      "src/reality-continuity-universe-projection-v1.js": [
+        "src/reality-continuous-reliability-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js"
+      ],
+      "src/reality-pr-large-source-qualification-v1.js": [],
+      "src/reality-governed-self-improvement-spine-v1.0.js": [
+        "src/reality-autonomous-capability-loop-v1.0.js",
+        "src/reality-self-question-engine-v1.0.js",
+        "src/reality-recovery-authorization-scope-v1.0.js"
+      ],
+      "src/reality-real-verified-repair-readback-v1.0.js": [],
+      "src/reality-final-loop-canonical-handoff-v1.js": [],
+      "src/reality-general-constitutional-checkpoint-v1.0.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-universe-postgres-persistence-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-governed-self-improvement-spine-v1.0.js",
+        "src/reality-continuous-reliability-v0.1.js"
+      ],
+      "src/reality-existing-shift-integrated-intake-v1.js": [],
+      "src/reality-final-loop-child-approval-request-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-saved-chat-work-adapter-v1.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-governed-build-chat-connection-v1.0.js",
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-chat-work-intent-v1.js",
+        "src/reality-private-chat-work-readback-v1.js",
+        "src/reality-riley-auto-corrective-ci-bridge-v1.js",
+        "src/reality-chat-new-development-adapter-v1.js",
+        "src/reality-chat-new-development-worker-v1.js",
+        "src/reality-chat-new-development-publisher-v1.js"
+      ],
+      "src/reality-constitutional-learning-v1.0.js": [],
+      "src/reality-transactional-provider-adapter-v1.js": [
+        "src/reality-final-loop-provider-outcome-proof-v1.js"
+      ],
+      "src/reality-final-loop-provider-outcome-proof-v1.js": [],
+      "src/reality-governed-openai-gateway-v1.js": [
+        "src/reality-universal-governed-recovery-handoff-v1.js",
+        "src/reality-governed-tool-session-v1.js"
+      ],
+      "supabase/functions/_shared/reality-exact-original-delivery-v1.mjs": [],
+      "src/reality-recovery-structural-splice-v1.js": [],
+      "src/reality-mixed-shift-receipts-v1.js": [
+        "src/reality-final-loop-canonical-handoff-v1.js"
+      ],
+      "src/reality-exact-maintenance-target-review-direction-v1.js": [
+        "supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs"
+      ],
+      "src/reality-published-repair-effort-v1.js": [
+        "src/reality-human-labor-benchmark-v1.js",
+        "src/reality-work-value-assessment-v0.1.js"
+      ],
+      "src/reality-recovery-authorization-scope-v1.0.js": [],
+      "src/reality-stewardship-pass-v1.0.js": [
+        "src/reality-work-discovery-foundation-v1.0.js",
+        "src/reality-connector-github-v1.0.js"
+      ],
+      "src/reality-riley-auto-corrective-ci-bridge-v1.js": [],
+      "src/reality-completion-report-v0.1.js": [],
+      "src/reality-work-value-assessment-v0.1.js": [],
+      "src/reality-signed-worker-capability-delivery-v1.js": [
+        "src/reality-exact-maintenance-target-review-direction-v1.js"
+      ],
+      "src/reality-governed-build-chat-connection-v1.0.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-private-chat-auth-v0.1.js",
+        "src/reality-personal-governed-self-improvement-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-reliability-db-boundary-v0.1.js",
+        "src/reality-governed-build-github-dispatch-v1.0.js",
+        "src/reality-governed-build-worker-readback-v1.0.js"
+      ],
+      "src/reality-chat-work-intent-v1.js": [
+        "src/reality-governed-fragmented-signal-cleaner-v0.1.js"
+      ],
+      "src/reality-autonomous-capability-loop-v1.0.js": [],
+      "src/reality-self-question-engine-v1.0.js": [
+        "src/reality-evidence-acquisition-engine-v1.0.js"
+      ],
+      "src/reality-action-assertion-v0.1.js": [],
+      "src/reality-final-loop-child-transport-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-final-loop-child-review-worker-v1.js"
+      ],
+      "src/reality-signed-worker-operating-lane-v1.js": [],
+      "src/reality-human-labor-benchmark-v1.js": [],
+      "src/reality-governed-tool-session-v1.js": [],
+      "src/reality-universal-governed-recovery-handoff-v1.js": [],
+      "src/reality-chat-new-development-publisher-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js"
+      ],
+      "src/reality-governed-build-github-dispatch-v1.0.js": [],
+      "src/reality-connector-github-v1.0.js": [],
+      "src/reality-personal-governed-self-improvement-v0.1.js": [
+        "src/reality-private-chat-store-v0.1.js",
+        "src/reality-personal-goal-readback-v0.1.js",
+        "src/reality-personal-unfinished-work-v0.1.js",
+        "src/reality-continuity-spine-v2.0.js",
+        "src/reality-governed-self-improvement-spine-v1.0.js"
+      ],
+      "src/reality-governed-build-worker-readback-v1.0.js": [],
+      "src/reality-evidence-acquisition-engine-v1.0.js": [],
+      "src/reality-final-loop-child-review-worker-v1.js": [
+        "src/reality-governed-shift-boundary-v1.js",
+        "src/reality-governed-openai-gateway-v1.js",
+        "src/reality-pr-large-source-qualification-v1.js"
+      ],
+      "src/reality-work-discovery-foundation-v1.0.js": []
+    },
+    "missingLocalImports": [],
+    "unvisited": [],
+    "pathsDifferingFromDraft": [
+      "api/reality/personal-chat.js",
+      "src/reality-continuity-spine-runtime-v0.1.js",
+      "src/reality-external-universe-inquiry-queue-v1.js",
+      "src/reality-governed-auto-trigger-v1.0.js",
+      "src/reality-governed-fragmented-signal-cleaner-v0.1.js",
+      "src/reality-independent-external-outcome-readback-v1.js",
+      "src/reality-isolated-external-outcome-verifier-host-v1.js",
+      "src/reality-isolated-external-universe-host-v1.js",
+      "src/reality-learning-chain-v0.1.js",
+      "src/reality-ppf-deadline-qualification-binding-v1.js",
+      "src/reality-ppf-isolated-deadline-host-v1.js",
+      "src/reality-universe-cognition-v0.1.js",
+      "src/reality-universe-interface-v1.js",
+      "vercel.json",
+      "src/reality-governed-shift-boundary-v1.js",
+      "api/reality/personal-time-horizon.js",
+      "src/reality-maintenance-chat-progress-v1.js",
+      "src/reality-model-gateway-v0.1.js",
+      "src/reality-chat-self-visibility-v1.js",
+      "src/reality-chat-proportional-readonly-v1.js",
+      "src/reality-chat-research-bridge-v1.js",
+      "src/reality-independent-worker-chat-context-v1.js",
+      "src/reality-employee-shift-chat-context-v1.js",
+      "src/reality-verified-repair-chat-context-v1.js",
+      "src/reality-market-stage-chat-context-v1.js",
+      "src/reality-same-original-recovery-attempt-v2.js",
+      "src/reality-conversation-drift-integrity-v0.1.js",
+      "api/reality/governed-worker-release-control-plane.js",
+      "src/reality-evidence-warrant-v1.0.js",
+      "src/reality-dynamic-employee-inquiry-worker-v1.js",
+      "src/reality-final-loop-universe-feedback-v1.js",
+      "src/reality-signal-typed-epistemic-intake-v1.1.js",
+      "src/reality-github-actions-test-outcome-v1.js",
+      "src/reality-final-loop-signed-worker-bridge-v1.js",
+      "src/reality-universe-memory-retrieval-v0.1.js",
+      "src/reality-final-loop-staged-plan-action-router-v1.js",
+      "src/reality-governed-continuity-evidence-classifier-v1.js",
+      "src/reality-final-loop-executive-brief-v1.js",
+      "src/reality-signed-maintenance-repair-model-candidate-v1.js",
+      "src/reality-shift-continuity-auto-investigation-v1.js",
+      "src/reality-shift-continuity-independent-review-v1.js",
+      "src/reality-workday-team-assessment-v1.js",
+      "src/reality-current-turn-release-v1.js",
+      "src/reality-cognitive-runtime-v1.0.js",
+      "src/reality-reliability-claim-extraction-v0.1.js",
+      "src/reality-work-catalog-v0.1.js",
+      "src/reality-workday-opportunity-brief-v1.js",
+      "src/reality-governed-signed-worker-control-plane-adapters-v1.js",
+      "src/reality-governed-release-independent-qualification-v1.js",
+      "src/reality-cleaner-conversation-context-v0.1.js",
+      "src/reality-saved-chat-work-adapter-v1.js",
+      "src/reality-governed-openai-gateway-v1.js",
+      "src/reality-signed-worker-capability-delivery-v1.js",
+      "src/reality-chat-work-intent-v1.js"
+    ]
+  },
+  "liveMetadata": {
+    "exactDatabaseChecks": [
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.capability_discovery_audit_sightings_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_outcome_verdict_correction_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_universe_verdict_reconsideration_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_verifier_dependency_evidence_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_verifier_evidence_origin_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_verifier_recheck_candidate_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_verifier_recheck_judgment_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_verifier_source_challenge_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.market_finding_assessments_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.market_research_receipts_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.market_stage_investigations_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.owner_routine_delegation_events_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.ppf_exact_forecast_evaluation_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.ppf_exact_forecast_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.verified_candidate_handoffs_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.verified_capability_receipt_releases_v1",
+        "status": "MISSING"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_observation_source_scope_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_outcome_source_allowance_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_universe_verified_readback_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.genuine_capability_queue_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.genuine_preview_install_approvals_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.owner_capability_employee_schedule_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.owner_routine_delegations_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.ppf_verified_experience_scope_v1",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_business_observation_outbox_v1",
+        "status": "RLS_DISABLED"
+      },
+      {
+        "kind": "private_table",
+        "dependency": "reality_internal.external_universe_inquiry_v1",
+        "status": "RLS_DISABLED"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_exact_standing_capability_inquiry_v1(text,jsonb)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_exact_standing_schedule_intent_v1(text,jsonb)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_prepare_exact_standing_capability_inquiry_v1(uuid,uuid,text)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_read_owner_capability_gap_feed_v1(uuid)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "reality_internal.evaluate_ppf_exact_forecast_from_verifier_v1()",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "reality_internal.external_universe_verdict_wake_v1(uuid,uuid,text,text,jsonb)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "reality_internal.record_ppf_exact_forecast_v1(uuid,uuid,uuid,uuid,text,timestamptz,timestamptz,numeric,jsonb)",
+        "status": "MISSING"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb)",
+        "status": "OLDER_BEHAVIOR"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)",
+        "status": "OLDER_BEHAVIOR"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb)",
+        "status": "PRESENT"
+      },
+      {
+        "kind": "routine",
+        "dependency": "public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)",
+        "status": "PRESENT"
+      }
+    ],
+    "authorityCounts": {
+      "current_external_observation_scopes": 0,
+      "current_independent_outcome_allowances": 0,
+      "active_standing_delegations": 0
+    },
+    "previewEnvironmentVariableNames": [
+      "REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER",
+      "REALITY_ISOLATE_PPF_RELEASE_CHAT_ATTESTATION",
+      "REALITY_ISOLATE_PPF_DEADLINE_REHEARSAL",
+      "REALITY_STANDALONE_OPENAI_API_KEY",
+      "SUPABASE_URL",
+      "REALITY_ISOLATED_HISTORY_READ_ENABLED",
+      "REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID",
+      "REALITY_ISOLATED_HISTORY_UNIVERSE_EVENT_ID",
+      "REALITY_ISOLATED_HISTORY_EXPORT_SHA256",
+      "REALITY_ISOLATED_SOURCE_BASELINE",
+      "REALITY_ISOLATED_SOURCE_BASELINE_SHA256",
+      "REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF"
+    ],
+    "configuredQueueTopics": [
+      "reality-ppf-deadline-qualification-v1",
+      "reality-ppf-deadline-confirmation-qualification-v1",
+      "reality-universe-external-evidence-v1",
+      "reality-calendar-evidence-delivery-v1",
+      "reality-universe-independent-outcome-v1"
+    ]
+  },
+  "qualification": {
+    "providerFreeFocusedTests": 33,
+    "combinedNativePostgresRun": false,
+    "hostedMutation": false,
+    "passedGates": 0,
+    "firstQueueAcceptanceRecoveryProven": false
+  }
+}

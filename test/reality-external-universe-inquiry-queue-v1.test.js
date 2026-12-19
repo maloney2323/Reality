@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {bindExternalUniverseEvidenceQueue} from '../src/reality-external-universe-inquiry-queue-v1.js';
-import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-calendar-evidence-queue-binding-v1.js';
+import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 
 const uuid=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const sha=c=>'sha256:'+c.repeat(64);
@@ -113,7 +113,8 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
   standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}}];
  for(const [take,withdraw] of [[true,false],[false,false],[true,true]]){
   let saved=null,fetches=0,recorded=0,reads=0;
-  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at)+500,
+  const now=()=>Date.parse(at)+500;
+  const calendar=bindCalendarUniverseInquiry({now,
    async invokeLedger(phase,request){
     if(phase==='claim'){
      assert.equal(request.fresh_calendar_available,true);
@@ -152,7 +153,9 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
    },async fetchImpl(url){
     fetches++;assert.match(url,/work-event-1/);
     return {ok:true,json:async()=>({id:event,etag:'rev-1',status:'confirmed',summary:'Handover moved to Thursday'})};
-   },async selectEvidence({options,evidence}){
+   }});
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now,...calendar,
+   async selectEvidence({options,evidence}){
     assert.equal(options[0].id,'read_1');assert.equal(evidence.length,2);
     return {choice:take?'read_1':'none'};
    },async review({evidence,objective}){
