@@ -242,3 +242,147 @@ jobs:
             tail -n 12 "$log"
           fi
           exit "$result"
+
+  pre-ppf-branch-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6900befb79a547c2ad3e430e0e0a4d61095c8b6e
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm the exact last-green pre-PPF revision
+        run: test "$(git rev-parse HEAD)" = "6900befb79a547c2ad3e430e0e0a4d61095c8b6e"
+      - name: Run npm test
+        id: node_tests
+        shell: bash
+        run: |
+          # The frozen #201 holdout imports a candidate staged by its dedicated
+          # workflow. Use the same checked-in fixture here without installing it
+          # into the application or changing the frozen assertions.
+          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
+          test ! -e "$candidate" && test ! -L "$candidate"
+          log="$(mktemp)"
+          trap 'rm -f -- "$candidate" "$log"' EXIT
+          mkdir -p "$(dirname "$candidate")"
+          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
+          result=0
+          # These exact candidate-only holdouts are immutable. The existing
+          # frozen-original workflow requires RED while this capability is
+          # deliberately absent. Prove that same missing-module result here;
+          # do not report the holdouts as passed or install a stand-in.
+          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
+          if [[ -e "$capability" || -L "$capability" ]]; then
+            npm test >"$log" 2>&1 || result=$?
+          else
+            holdouts=(
+              test/reality-business-value-execution-receipt-holdout-v1.test.js
+              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
+            )
+            for holdout in "${holdouts[@]}"; do
+              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
+                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
+              fi
+              cat "$log"
+              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
+              grep -Eq '^# fail 1$' "$log"
+              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
+            done
+            tests=()
+            for test_file in test/*.test.js; do
+              case "$test_file" in
+                "${holdouts[0]}"|"${holdouts[1]}") ;;
+                *) tests+=("$test_file") ;;
+              esac
+            done
+            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
+          fi
+          if [ "$result" -ne 0 ]; then
+            # Keep failure evidence accessible even when the full TAP output
+            # exceeds the job-log reader limit. Do not change any test or exit status.
+            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
+                 lines>0 { print substr($0,1,400); lines-- }
+                 /^# (tests|pass|fail|skipped) / { print }' "$log"
+            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
+              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
+            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          else
+            tail -n 12 "$log"
+          fi
+          exit "$result"
+
+  pre-ppf-green-merge-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d7c03dfaf0edc2073e5781eb537b1a0c2e7fba38
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm the exact last-green pre-PPF revision
+        run: test "$(git rev-parse HEAD)" = "d7c03dfaf0edc2073e5781eb537b1a0c2e7fba38"
+      - name: Run npm test
+        id: node_tests
+        shell: bash
+        run: |
+          # The frozen #201 holdout imports a candidate staged by its dedicated
+          # workflow. Use the same checked-in fixture here without installing it
+          # into the application or changing the frozen assertions.
+          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
+          test ! -e "$candidate" && test ! -L "$candidate"
+          log="$(mktemp)"
+          trap 'rm -f -- "$candidate" "$log"' EXIT
+          mkdir -p "$(dirname "$candidate")"
+          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
+          result=0
+          # These exact candidate-only holdouts are immutable. The existing
+          # frozen-original workflow requires RED while this capability is
+          # deliberately absent. Prove that same missing-module result here;
+          # do not report the holdouts as passed or install a stand-in.
+          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
+          if [[ -e "$capability" || -L "$capability" ]]; then
+            npm test >"$log" 2>&1 || result=$?
+          else
+            holdouts=(
+              test/reality-business-value-execution-receipt-holdout-v1.test.js
+              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
+            )
+            for holdout in "${holdouts[@]}"; do
+              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
+                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
+              fi
+              cat "$log"
+              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
+              grep -Eq '^# fail 1$' "$log"
+              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
+            done
+            tests=()
+            for test_file in test/*.test.js; do
+              case "$test_file" in
+                "${holdouts[0]}"|"${holdouts[1]}") ;;
+                *) tests+=("$test_file") ;;
+              esac
+            done
+            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
+          fi
+          if [ "$result" -ne 0 ]; then
+            # Keep failure evidence accessible even when the full TAP output
+            # exceeds the job-log reader limit. Do not change any test or exit status.
+            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
+                 lines>0 { print substr($0,1,400); lines-- }
+                 /^# (tests|pass|fail|skipped) / { print }' "$log"
+            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
+              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
+            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          else
+            tail -n 12 "$log"
+          fi
+          exit "$result"
