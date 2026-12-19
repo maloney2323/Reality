@@ -1302,16 +1302,24 @@ function standingCommitIdentity(value){
  return Object.freeze(Object.fromEntries(standingCommitKeys.map(k=>[k,value[k]])));
 }
 
-export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish}={}){
- if(!proposal||typeof invokeIntent!=='function'||typeof publish!=='function')
-  throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
+export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish,stageOriginalParent}={}){
+ if(!proposal||(stageOriginalParent===undefined?typeof invokeIntent!=='function':typeof stageOriginalParent!=='function')||
+   typeof publish!=='function')throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
  const locator=Object.freeze({owner_id:proposal.p_owner_id,claim_id:proposal.p_claim_id,
   evidence_fingerprint:proposal.p_evidence_fingerprint});
- const staged=await invokeIntent('stage',{...locator,proposal});
+ // With a durable parent, staging and linking are a single Ledger write.
+ // Losing its reply must not strand an intent between two operations.
+ const staged=stageOriginalParent===undefined?
+  await invokeIntent('stage',{...locator,proposal}):await stageOriginalParent(proposal);
  const identity=standingCommitIdentity(staged);
- if(!identity||staged.status!=='EXACT_STANDING_SCHEDULE_INTENT_STAGED'||!standingNoAuthority(staged)||
-   !Object.entries(locator).every(([k,v])=>identity[k]===v))
+ if(!identity||staged.status!==(stageOriginalParent===undefined?
+   'EXACT_STANDING_SCHEDULE_INTENT_STAGED':'EXACT_STANDING_SCHEDULE_PARENT_BOUND')||
+   !standingNoAuthority(staged)||!Object.entries(locator).every(([k,v])=>identity[k]===v))
    return {status:'STANDING_SCHEDULE_INTENT_NOT_ADMITTED',execution_authorized:false};
+ return publishStandingScheduleIdentity(identity,publish);
+}
+
+async function publishStandingScheduleIdentity(identity,publish){
  const queued=await publish({...identity,kind:STANDING_SCHEDULE_COMMIT_KIND},{
   // Distinct from the downstream inquiry notice. Both identities are exact,
   // stable across retries, and scoped to the same committed original.
@@ -1320,6 +1328,24 @@ export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent
  if(typeof queued?.messageId!=='string'||!queued.messageId)
   throw Error('STANDING_SCHEDULE_INTENT_PUBLICATION_UNCONFIRMED');
  return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id:identity.intent_id,execution_authorized:false};
+}
+
+// The authenticated original business-observation delivery owns the retry
+// boundary until its exact, already-staged standing handoff is accepted.
+export async function recoverGovernedStandingScheduleParent({delivery,readExact,publish}={}){
+ if(delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(delivery).length!==5||
+   !standingUUID.test(delivery.owner_id??'')||!standingUUID.test(delivery.event_id??'')||
+   !standingHash.test(delivery.evidence_receipt_sha256??'')||
+   typeof delivery.source_ref!=='string'||!/^provider:[a-z][a-z0-9]{1,63}:/.test(delivery.source_ref)||
+   typeof readExact!=='function'||typeof publish!=='function')return null;
+ const bound=await readExact(delivery);
+ if(bound==null)return null;
+ const identity=standingCommitIdentity(bound);
+ if(!identity||bound.status!=='EXACT_STANDING_SCHEDULE_PARENT_BOUND'||!standingNoAuthority(bound)||
+   identity.owner_id!==delivery.owner_id||bound.parent_event_id!==delivery.event_id||
+   bound.parent_evidence_receipt_sha256!==delivery.evidence_receipt_sha256)
+   throw Error('STANDING_SCHEDULE_ORIGINAL_PARENT_UNCONFIRMED');
+ return publishStandingScheduleIdentity(identity,publish);
 }
 
 export async function routeGovernedStandingScheduleCommit({delivery,invokeIntent,publishInquiry}={}){

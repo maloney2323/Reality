@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {queueGovernedStandingScheduleCommit} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {bindExternalUniverseEvidenceQueue} from '../src/reality-external-universe-inquiry-queue-v1.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 
@@ -170,4 +171,55 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
    assert.equal(result.status,withdraw?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_RECORDED');
    assert.equal(fetches,take?1:0);assert.equal(recorded,withdraw?0:1);
  }
+});
+
+
+test('the already durable original notice retries the exact standing intent if its first publication never lands',async()=>{
+ const original={...delivery,source_ref:'provider:inventory:receiving'};
+ const identity={owner_id:delivery.owner_id,claim_id:uuid(3),evidence_fingerprint:'c'.repeat(64),intent_id:uuid(4)};
+ const binding={status:'EXACT_STANDING_SCHEDULE_PARENT_BOUND',...identity,
+  parent_event_id:original.event_id,parent_evidence_receipt_sha256:original.evidence_receipt_sha256,
+  original_job_created:false,verified_current_gap:false,execution_authorized:false,installation_authorized:false,
+  production_changed:false};
+ const sent=[];let parentReads=0, claims=0;let result=null;
+ const callback=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn,
+  async send(topic,notice,options){sent.push({topic,notice,options});
+   if(sent.length===1)throw Error('FIRST_SUBMISSION_NEVER_ACCEPTED');
+   if(sent.length===2)return {};
+   return {messageId:'confirmed'};}},
+  invokeLedger:async phase=>{assert.equal(phase,'claim');claims++;return null;},
+  standingInquiry:{readOriginalParent:async scope=>{parentReads++;assert.deepEqual(scope,original);return result;}},
+  review:async()=>assert.fail('No model is called to replay the standing proposal')});
+ const topic={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
+ await assert.rejects(queueGovernedStandingScheduleCommit({
+  proposal:{p_owner_id:identity.owner_id,p_claim_id:identity.claim_id,p_evidence_fingerprint:identity.evidence_fingerprint},
+  invokeIntent:async()=>assert.fail('No legacy stage before exact parent binding'),
+  stageOriginalParent:async proposal=>{assert.equal(proposal.p_claim_id,identity.claim_id);result=binding;return binding;},
+  publish:async(notice,options)=>{assert.equal(result,binding);sent.push({topic:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options});
+   throw Error('FIRST_SUBMISSION_NEVER_ACCEPTED');}
+ }),/FIRST_SUBMISSION_NEVER_ACCEPTED/);
+ await assert.rejects(callback(original,topic),/PUBLICATION_UNCONFIRMED/);
+ assert.equal(claims,0);
+ await callback(original,topic);
+ assert.equal(parentReads,2);
+ assert.equal(sent.length,3);
+ assert.deepEqual(sent[0],sent[1]);assert.deepEqual(sent[1],sent[2]);
+ assert.equal(sent[2].options.idempotencyKey,'standing-schedule:'+identity.intent_id);
+ assert.deepEqual(Object.fromEntries(Object.entries(sent[2].notice).filter(([k])=>k!=='kind')),identity);
+ result={...binding,parent_evidence_receipt_sha256:sha('d')};
+ await assert.rejects(callback(original,topic),/PARENT_UNCONFIRMED/);
+ result=null;
+ await callback(original,topic);
+ await callback(original,{topicName:'untrusted'});
+ assert.equal(claims,2);assert.equal(parentReads,4);assert.equal(sent.length,3);
+ // The transaction can commit even if its response is lost. The parent
+ // redelivery sees the linked intent and never calls the proposal writer.
+ await assert.rejects(queueGovernedStandingScheduleCommit({
+  proposal:{p_owner_id:identity.owner_id,p_claim_id:identity.claim_id,p_evidence_fingerprint:identity.evidence_fingerprint},
+  stageOriginalParent:async()=>{result=binding;throw Error('ATOMIC_STAGE_ACK_LOST');},
+  publish:async()=>assert.fail('No first send without an acknowledged exact write')
+ }),/ATOMIC_STAGE_ACK_LOST/);
+ await callback(original,topic);
+ assert.equal(parentReads,5);assert.equal(sent.length,4);
+ assert.deepEqual(sent[3],sent[0]);
 });
