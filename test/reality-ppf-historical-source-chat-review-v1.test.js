@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {readHistoricalPpfLedgerEvidence,fenceHistoricalPpfAcceptance} from '../src/reality-isolated-ppf-historical-source-v1.js';
 import {readPpfHistoricalLedgerViaBroker} from '../supabase/functions/_shared/reality-ppf-historical-ledger-broker-v1.mjs';
 import {bindGitHubActionsTestOutcome} from '../src/reality-github-actions-test-outcome-v1.js';
@@ -13,6 +14,40 @@ const other='a0000000-0000-4000-8000-000000000002';
 const isolatedProject='txqgqqievsttobujcsli';
 const authUrl='https://'+isolatedProject+'.supabase.co/auth/v1/';
 const hash=c=>'sha256:'+c.repeat(64);
+const native=process.env.PPF_HISTORICAL_NATIVE_FIXTURE==='1';
+const literal=x=>x==null?'NULL':"'"+String(x).replaceAll("'","''")+"'";
+const dbnames={isolate:'reality_ppf_history_isolate_integration',benchmark:'reality_ppf_history_benchmark_integration'};
+function pg(which,sql){
+ assert.equal(process.env.PGHOST,'127.0.0.1');
+ assert.ok(Object.hasOwn(dbnames,which));
+ return execFileSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-d',dbnames[which]],{
+  env:process.env,input:sql,encoding:'utf8',timeout:7000
+ }).trim();
+}
+function bootstrapNative({manifest,scope,owner,time,sourceRef}){
+ const l=manifest.ledger,d=manifest.preview_deployment_id,s=manifest.preview_revision;
+ const f=scope.ledger_scope.scope_fingerprint,h=scope.outcome_scope.scope_fingerprint;
+ const isolated=readFileSync(new URL('./reality-ppf-historical-isolate-source-v1.pg.sql',import.meta.url),'utf8');
+ const canon=readFileSync(new URL('./reality-ppf-historical-benchmark-source-v1.pg.sql',import.meta.url),'utf8');
+ pg('isolate',isolated.slice(0,isolated.indexOf('CREATE FUNCTION public.fixture_owner'))+`
+  INSERT INTO reality_internal.isolate_ppf_historical_source_scope_v1
+  (scope_fingerprint,review_fingerprint,owner_id,qualification_deployment_id,qualification_revision,
+   source_kind,verifier_target,verifier_receipt,verifier_allowance,verifier_source_ref,expires_at) VALUES
+   (${[f,scope.scope_fingerprint,owner,d,s,'ledger',null,null,null,null,time(300000)].map(literal).join(',')}),
+   (${[h,scope.scope_fingerprint,owner,d,s,'acceptance',owner,hash('b'),'c0000000-0000-4000-8000-000000000001',sourceRef,time(300000)].map(literal).join(',')});
+ `);
+ const precedence='d0000000-0000-4000-8000-000000000005';
+ pg('benchmark',canon.slice(0,canon.indexOf('CREATE FUNCTION public.fixture_owner'))+`
+  INSERT INTO reality_internal.riley_unattended_repair_originals_v1 VALUES
+    (${[precedence,owner,l.original_work_id,114,l.source_ref,l.source_proof_sha256,l.obligation_recorded_at,'NOT_VISIBLE'].map(literal).join(',')});
+  INSERT INTO reality_internal.governed_original_install_reviews_v1 VALUES
+    (${[l.original_work_id,l.source_review_attempt_id,owner,precedence,l.source_ref,l.source_proof_sha256,l.source_review_recorded_at,'NOT_VISIBLE'].map(literal).join(',')});
+  INSERT INTO reality_internal.ppf_historical_ledger_pin_v1 VALUES
+    (${[f,owner,precedence,l.original_work_id,l.source_review_attempt_id,l.source_ref,l.source_proof_sha256,
+      l.obligation_recorded_at,l.source_review_recorded_at,manifest.outcome.earliest_outcome_at,d,s,time(300000),null].map(literal).join(',')});
+ `);
+}
+
 const revision='c'.repeat(40);
 function response(){
  return {headers:{},statusCode:200,body:null,setHeader(k,v){this.headers[k]=v;return this;},
@@ -132,6 +167,7 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
   const authFetch=globalThis.fetch, current={ledger:'AVAILABLE',acceptance:'AVAILABLE'};
   const grants={ledger:'c0000000-0000-4000-8000-000000000003',acceptance:'c0000000-0000-4000-8000-000000000004'};
   let brokerReads=0,githubReads=0,revokedDuringRead=false;
+  if(native)bootstrapNative({manifest,scope,owner,time,sourceRef});
   const brokerPin={...install,owner_id:owner,isolate_host:'isolate-fixture.vercel.app',
    scope_fingerprint:fp,review_fingerprint:scope.scope_fingerprint,expires_at:time(300000),
    transport_key:transport.transport_key,callback_key:transport.callback_key};
@@ -147,7 +183,9 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
      checkGrant:async match=>(await request('POST',{ppf_historical_grant_check:'1'},
       {grant_id:match.grant_id,scope_fingerprint:match.scope_fingerprint},
       {authorization:'Bearer '+transport.callback_key,cookie:''})).body,
-     readExact:async ()=>{brokerReads++;if(revokedDuringRead)current.ledger='REVOKED';
+     readExact:async ()=>{brokerReads++;if(revokedDuringRead){current.ledger='REVOKED';
+      if(native)pg('isolate',"UPDATE reality_internal.isolate_ppf_historical_source_choice_v1 SET revoked_at=clock_timestamp() WHERE scope_fingerprint="+literal(fp)+';');}
+      if(native)return JSON.parse(pg('benchmark','SET ROLE service_role; SELECT public.reality_read_exact_ppf_historical_ledger_v1('+[owner,fp,install.qualification_deployment_id,revision].map(literal).join(',')+');')||'null');
       const {original_work_id,source_review_attempt_id,source_ref,source_proof_sha256,obligation_recorded_at,source_review_recorded_at}=manifest.ledger;
       return {status:'EXACT_HISTORICAL_PPF_LEDGER_READ',...install,scope_fingerprint:fp,
        read_only:true,original_reopened:false,settlement_verified:false,production_changed:false,
@@ -159,6 +197,7 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
    const q=JSON.parse(opts.body),kind=q.p_kind,fingerprints={ledger:fp,acceptance:ghscope};
    assert.equal(q.p_owner,owner);assert.equal(q.p_scope,fingerprints[kind]);assert.equal(q.p_review,scope.scope_fingerprint);
    assert.equal(q.p_deployment,manifest.preview_deployment_id);assert.equal(q.p_revision,revision);
+   if(native)return ack(JSON.parse(pg('isolate','SET ROLE service_role; SELECT public.reality_isolate_ppf_historical_source_grant_v1('+[q.p_owner,q.p_review,q.p_scope,q.p_deployment,q.p_revision,q.p_kind,q.p_action].map(literal).join(',')+');')||'null'));
    if(q.p_action==='approve'&&current[kind]==='AVAILABLE')current[kind]='CURRENT';
    if(q.p_action==='revoke')current[kind]='REVOKED';
    return ack({status:current[kind],owner_id:owner,scope_fingerprint:q.p_scope,
@@ -172,9 +211,10 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
   assert.equal(brokerReads,0);assert.equal(githubReads,0);
   const initial=await readHistoricalPpfLedgerEvidence({ownerId:owner,scopeFingerprint:fp});
   assert.equal(initial.status,'EXACT_HISTORICAL_PPF_LEDGER_READ');
-  assert.equal(initial.evidence_receipt_sha256,hash('d'));
+  assert.match(initial.evidence_receipt_sha256,/^sha256:[a-f0-9]{64}$/);
+  if(!native)assert.equal(initial.evidence_receipt_sha256,hash('d'));
   assert.equal(initial.settlement_verified,false);
-  assert.doesNotMatch(JSON.stringify(initial),/github-actions|conclusion|outcome_check|settlement_payload|prewritten/);
+  assert.doesNotMatch(JSON.stringify(initial),/github-actions|conclusion|outcome_check|settlement_payload|prewritten|NOT_VISIBLE/);
   assert.equal((await readHistoricalPpfLedgerEvidence({ownerId:other,scopeFingerprint:fp})).status,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
   assert.equal((await readHistoricalPpfLedgerEvidence({ownerId:owner,scopeFingerprint:ghscope})).status,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
   assert.equal(brokerReads,1);
