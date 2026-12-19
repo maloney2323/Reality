@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3d34aa82e4c4e99e59a875fba5741f9be68ff9d6
+          ref: 3a9d602343cf2cb476373ff7b67f8b7f8bb9c7aa
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "3d34aa82e4c4e99e59a875fba5741f9be68ff9d6"
+        run: test "$(git rev-parse HEAD)" = "3a9d602343cf2cb476373ff7b67f8b7f8bb9c7aa"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -109,6 +109,7 @@ jobs:
       - name: Verify exact historical source review through authenticated Reality Chat
         run: node --test test/reality-ppf-historical-source-chat-review-v1.test.js test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-isolated-ppf-release-scope-v1.test.js
       - name: Verify exact historical source grants and pre-outcome projection in separate disposable databases
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           test "$PGDATABASE" = reality_consolidated_ppf_fixture
@@ -116,6 +117,9 @@ jobs:
           createdb reality_ppf_history_benchmark
           PGDATABASE=reality_ppf_history_isolate psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-historical-isolate-source-v1.pg.sql
           PGDATABASE=reality_ppf_history_benchmark psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-historical-benchmark-source-v1.pg.sql
+          createdb reality_ppf_history_isolate_integration
+          createdb reality_ppf_history_benchmark_integration
+          PPF_HISTORICAL_NATIVE_FIXTURE=1 node --test test/reality-ppf-historical-source-chat-review-v1.test.js
       - name: Verify existing exact scheduled evidence handoff without provider calls
         shell: bash
         run: |
@@ -226,7 +230,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3d34aa82e4c4e99e59a875fba5741f9be68ff9d6
+          ref: 3a9d602343cf2cb476373ff7b67f8b7f8bb9c7aa
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
