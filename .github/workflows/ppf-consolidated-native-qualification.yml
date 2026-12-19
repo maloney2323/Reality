@@ -575,22 +575,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a088477296bede6326fb00ac9ccfaddd6636a9e2
+          ref: 7ac8a71ca89905e120fa85b1939b9327da20a28a
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Qualify exact application scope, first queue submission recovery and primary discovery during downstream outage
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "a088477296bede6326fb00ac9ccfaddd6636a9e2"
+          test "$(git rev-parse HEAD)" = "7ac8a71ca89905e120fa85b1939b9327da20a28a"
           node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
         run: |
+          git show 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c:sql/reality-external-universe-inquiry-v1.sql > /tmp/ppf-847799d-baseline.sql
+          cp /tmp/ppf-847799d-baseline.sql sql/reality-external-universe-inquiry-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-ppf-foundation-upgrade-v1.pg.sql
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-foundation-rollback-v1.sql
-          psql -X -v ON_ERROR_STOP=1 -c "SELECT 1/(CASE WHEN md5(pg_get_functiondef('reality_internal.external_universe_inquiry_v1(text,jsonb)'::regprocedure))='cf983c3a969f5f1fd2c9db40822e775c' AND (SELECT COUNT(*) FROM reality_internal.external_universe_inquiry_v1 WHERE receipt IS NOT NULL)=1 THEN 1 ELSE 0 END)"
+          git restore -- sql/reality-external-universe-inquiry-v1.sql
+          node --test test/reality-isolate-ppf-foundation-runtime-v1.mjs
   isolate-foundation-clean-pg:
     if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
     runs-on: ubuntu-latest
@@ -616,7 +619,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a088477296bede6326fb00ac9ccfaddd6636a9e2
+          ref: 7ac8a71ca89905e120fa85b1939b9327da20a28a
           persist-credentials: false
       - name: Qualify native forecast, applicability, independent outcomes, exact recovery and cleaners together
         run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
