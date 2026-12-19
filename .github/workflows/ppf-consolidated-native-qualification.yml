@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d4f799c96d6956a3c4caa6ee19cad32d9a832174
+          ref: 59e59a29fe368ab1b48771754302868d52441394
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,10 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "d4f799c96d6956a3c4caa6ee19cad32d9a832174"
+        run: test "$(git rev-parse HEAD)" = "59e59a29fe368ab1b48771754302868d52441394"
+      - name: Run the unchanged employee inquiry worker tests
+        if: ${{ !cancelled() }}
+        run: node --test test/reality-dynamic-employee-inquiry-worker-v1.test.js
       - name: Run the existing broader Ledger behavior gate on the pinned source
         if: ${{ !cancelled() }}
         id: node_tests
@@ -133,3 +136,37 @@ jobs:
             tail -n 12 "$log"
           fi
           exit "$result"
+
+  inquiry-record-transaction:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: inquiry-fixture-only
+          POSTGRES_DB: reality_employee_inquiry
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 59e59a29fe368ab1b48771754302868d52441394
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Qualify atomic owner objective and inquiry evidence recording
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: inquiry-fixture-only
+          PGDATABASE: reality_employee_inquiry
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-owner-time-observations-v1.sql
+          mission_root="$(node --input-type=module -e "import {personalAccountMissionScope as scope} from './src/reality-personal-goal-readback-v0.1.js'; import {continuityUuidFromSource as id} from './src/reality-continuity-spine-v2.0.js'; console.log(id(scope({userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}).root));")"
+          psql -X -v ON_ERROR_STOP=1 -v mission_root="$mission_root" -f test/reality-employee-inquiry-atomic-objective-basis-v1.sql
