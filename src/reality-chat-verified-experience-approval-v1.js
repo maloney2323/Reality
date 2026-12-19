@@ -179,7 +179,7 @@ export async function setChatFreshEvidenceScope({
 }
 
 export async function bindChatFreshEvidence({
- session,db,env=process.env,conversationId,requestId,source,apiKey,fetchImpl=fetch,now=Date.now,selected=null,approvalId=null
+ session,db,env=process.env,conversationId,requestId,source,apiKey,fetchImpl=fetch,now=Date.now,selected=null,approvalId=null,modelOptions=null
 }={}){
  const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl,selected});
  if(!sourceId||!apiKey)return undefined;
@@ -207,6 +207,6 @@ export async function bindChatFreshEvidence({
   }});
  if(!transport)return undefined;
  const {selectStandaloneUniverseEvidence}=await import('./reality-model-gateway-v0.1.js');
- return {...transport,selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey,
-  model:env.REALITY_CHAT_OPENAI_MODEL,fetchImpl})};
+ return {...transport,selectEvidence:context=>selectStandaloneUniverseEvidence({...context,
+  ...(selected&&modelOptions?modelOptions:{apiKey,model:env.REALITY_CHAT_OPENAI_MODEL,fetchImpl})})};
 }

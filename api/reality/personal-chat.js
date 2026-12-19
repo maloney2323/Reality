@@ -1,3 +1,4 @@
+import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from '../../src/reality-isolate-ppf-openai-trial-v1.js';
 import {prepareSavedWorkFollowUp} from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readOwnerExternalUniverseAdvisories,readExactSelectedDiscovery,discoveryQuestionRequestId,isDiscoveryQuestionRequestId} from '../../src/reality-owner-external-universe-chat-v1.js';
 import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
@@ -165,6 +166,15 @@ export default async function handler(req,res){
   if(req.method==='POST')assertSameOrigin(req);
   const session=await authenticatedChatSession(req,res);
   if(!session)fail('CHAT_SIGN_IN_REQUIRED',401);
+  const ppfTrial=readPpfOpenAiTrial();
+  const trialFields=['conversation_id','request_id','discovery_question','message','saved_work_advisory',
+   'approved_fresh_read_id','universe_fresh_evidence_approval'];
+  if(ppfTrial&&req.method==='POST'&&(session.user_id!==ppfTrial.owner||!req.body?.discovery_question||!isDiscoveryQuestionRequestId(req.body?.request_id)||
+    Object.keys(req.query??{}).some(k=>!['conversation_id','request_id'].includes(k)||req.query[k]!==req.body[k])||
+    Object.keys(req.body).some(k=>!trialFields.includes(k))))
+   fail('PPF_OPENAI_TRIAL_SELECTED_DISCOVERY_ONLY',409);
+  const selectedModel=()=>ppfTrial?bindPpfOpenAiTrial({trial:ppfTrial,owner:session.user_id,lane:'chat',
+   db:resolvePrivateConversationDatabase(session)}):null;
   if(req.query?.scope_review==='PPF-RELEASE-01'){
    if(req.method!=='GET'||Object.keys(req.query).length!==1)fail('CHAT_SCOPE_REVIEW_UNAVAILABLE',404);
    const scope=await readIsolatedPpfReleaseEvidenceScope({session,
@@ -342,8 +352,9 @@ export default async function handler(req,res){
    const exact=await readPrivateChatRequest(session,{conversationId,requestId});
    const users=exact.messages.filter(x=>x.role==='user');
    if(users.length!==1||!exact.messages.some(x=>x.role==='assistant'))fail('EXACT_DISCOVERY_RESPONSE_NOT_SAVED',409);
-   const source=users[0],apiKey=process.env.REALITY_STANDALONE_OPENAI_API_KEY;
-   const binding=await bindChatFreshEvidence({session,db,conversationId,requestId,source,apiKey,
+   const source=users[0],trialModel=selectedModel();
+   const apiKey=trialModel?.apiKey??process.env.REALITY_STANDALONE_OPENAI_API_KEY;
+   const binding=await bindChatFreshEvidence({session,db,conversationId,requestId,source,apiKey,modelOptions:trialModel,
     selected:bound,approvalId:req.body.approved_fresh_read_id});
    if(!binding)fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_AUTHORIZED',409);
    const followUp=await prepareSavedWorkFollowUp({binding,ownerId:session.user_id,requestId,source,
@@ -357,8 +368,8 @@ export default async function handler(req,res){
    const result=await reasonAboutChat({
     message:source.text,conversationId,requestId,ownerId:session.user_id,sourceRef:source.source_ref,
     worldlineId:'personal:chat:'+createHash('sha256').update(session.user_id+'|'+conversationId).digest('hex'),
-    selectedDiscovery:{...bound.advisory,approved_fresh_observation:followUp.row},apiKey,
-    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'
+    selectedDiscovery:{...bound.advisory,approved_fresh_observation:followUp.row},
+    ...(trialModel??{apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'})
    });
    if(!await current())fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_CURRENT',409);
    const answer=result.answer+'\n\nThis is a read-only follow-up on the approved source. It does not independently verify an outcome or authorize action.';
@@ -612,6 +623,7 @@ export default async function handler(req,res){
    worldlineId:interfaceSpine.worldline_id,worldId:scopedRoot});
   if(continuity.fork_recovery&&goalCommand)
    fail('CHAT_FORK_GOAL_MUTATION_REQUIRES_INDEPENDENT_RECONCILIATION',409);
+  if(ppfTrial&&!selectedDiscovery)fail('PPF_OPENAI_TRIAL_SELECTED_DISCOVERY_ONLY',409);
   const key=String(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY||'');
   // Save the human utterance BEFORE any cognition, and do not hallucinate
   // continuity success when source persistence fails.
@@ -630,7 +642,8 @@ export default async function handler(req,res){
    if(!same(await current()))fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
    const explanation=await reasonAboutChat({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
-    selectedDiscovery,worldlineId:scopedRoot,apiKey:key,model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'
+    selectedDiscovery,worldlineId:scopedRoot,
+    ...(selectedModel()??{apiKey:key,model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'})
    });
    if(!same(await current()))fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
    const answer=explanation.answer+'\n\nThis explains an unverified discovery. No new source check was performed and no action was authorized.';

@@ -1,3 +1,4 @@
+import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from './reality-isolate-ppf-openai-trial-v1.js';
 import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
@@ -61,7 +62,7 @@ function boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,conne
    !calendarSource(payload.source_ref))return null;
   return callLedger('universe',phase,payload);
  };
- return bindCalendarUniverseInquiry({invokeLedger,now,fetchImpl,readScopedProviderAccess});
+ return {...bindCalendarUniverseInquiry({invokeLedger,now,fetchImpl,readScopedProviderAccess}),owner};
 }
 const calendarSource=source=>typeof source==='string'&&/^provider:google-calendar:[a-f0-9]{64}$/.test(source);
 
@@ -72,9 +73,13 @@ export async function configureIsolatedExternalUniverse({
 }={}){
  const unavailable=()=>Error('ISOLATED_EXTERNAL_UNIVERSE_NOT_CONFIGURED');
  const calendarIngress=mode==='calendar';
+ const trial=calendarIngress?null:readPpfOpenAiTrial(env);
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
-    (!calendarIngress&&(mode!=='universe'||!env.REALITY_STANDALONE_OPENAI_API_KEY))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+    (!calendarIngress&&(mode!=='universe'||(!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+ const trialCalls=trial?bindPpfOpenAiTrial({trial,owner:trial.owner,lane:'universe',fetchImpl,
+  db:readDatabase({user_id:trial.owner,config:privateChatConfig(env)},env)}):null;
+ const modelCalls=trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl};
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
  if(!calendarIngress&&(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
@@ -83,9 +88,11 @@ export async function configureIsolatedExternalUniverse({
   // can a business locator borrow a watch or its fresh-read credential.
   let calendar=null;
   if(env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY){
-   try{calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable});}
+   try{calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable});
+    if(trial&&calendar.owner!==trial.owner)calendar=null;}
    catch{ /* A broken watch does not authorize fallback or disable disjoint exact work. */ }
   }
+  if(trial&&env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null)throw unavailable();
   const bindings=[];
   for(const [raw,business] of [[env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION,false],
                               [env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION,true]]){
@@ -109,7 +116,8 @@ export async function configureIsolatedExternalUniverse({
   // A later observation can reuse verified experience without rotating the
   // first observation out of the host. No notice can add or widen a binding.
   for(const exact of bindings){
-   if(!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??''))throw unavailable();
+   if(!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??'')||
+      (trial&&(exact.owner!==trial.owner||exact.standing_capability_inquiry===true)))throw unavailable();
    const key=exact.owner+':'+exact.event;
    if(byEvent.has(key))throw unavailable();
    const db=readDatabase({user_id:exact.owner,config:auth},env);
@@ -207,11 +215,12 @@ export async function configureIsolatedExternalUniverse({
   });
   return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
-    (packet,guidance)=>reviewVerifierRecheck({packet,guidance,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}):undefined,
-   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
-   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};
+    (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
+   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
+   review:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
  }
  const {owner,channel,callLedger}=bindCalendarIsolateLedger({env,fetchImpl,readDatabase,unavailable});
+ if(trial&&owner!==trial.owner)throw unavailable();
  if(calendarIngress){
   // A page grant is separate from the exact-event grant. Never fall back to
   // a different administrator, a broad credential, or a primary calendar.
@@ -243,6 +252,6 @@ export async function configureIsolatedExternalUniverse({
  const calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,connection:{owner,channel,callLedger}});
  const queue=await createQueue();
  return {callback:bindExternalUniverseEvidenceQueue({queue,...calendar,now,
-  selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
-  review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};
+  selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
+  review:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
 }
