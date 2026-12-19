@@ -1,0 +1,9 @@
+# PPF regression restoration scope
+
+Audit evidence: [same-command comparison](https://github.com/maloney2323/Reality/actions/runs/50427455588), [latest receipt checks](https://github.com/maloney2323/Reality/actions/runs/50427709812).
+
+- **108** broad Ledger failures on the last green pre-PPF source (6900bef and its byte-identical CI merge tree), **106** on installed isolate source cbb90ec8, and **103** on audited draft 1b431e48. This compares identical commands, not identical test inventories.
+- **46/46** originally reported PR failure names reproduced on the pre-PPF source. **91** of draft failures also failed pre-PPF; **10** failed on the installed source but not on that pre-PPF run; **2** failed only on that draft. Matching a test is evidence of when it failed, not proof of the same cause.
+- **Restore here:** actual regressions in PPF, existing blockers inside the intended standalone loop, and mandatory governance, continuity, and reliability. Exact signed employee inquiry transport remains a missing integration from PR #502, distinct from the qualified standing-inquiry path. Do not revive shift-wide fallback. Receipt recovery and evidence timing retain strict authorization, independent sources, and original receipt identity.
+- **Track separately:** pre-existing dashboard rendering and sign-in presentation, unrelated business-value UI wording, and non-PPF feature work. A pre-existing test is not automatically out of scope; if it proves a mandatory or PPF-relevant regression, restore behavior here. Never treat an inherited failure, outdated syntax assertion, or skipped check as a pass.
+- Retain the complete broad test result, exact failure evidence, and required release gates. No change to deployment configuration, frozen benchmark, CEO, RLT-01, existing authority, protected branches, or production.
