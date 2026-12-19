@@ -575,7 +575,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7ac8a71ca89905e120fa85b1939b9327da20a28a
+          ref: 63d8753da1381fe19f70787533a824c759e79963
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -584,7 +584,7 @@ jobs:
       - name: Qualify exact application scope, first queue submission recovery and primary discovery during downstream outage
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "7ac8a71ca89905e120fa85b1939b9327da20a28a"
+          test "$(git rev-parse HEAD)" = "63d8753da1381fe19f70787533a824c759e79963"
           node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
@@ -619,7 +619,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7ac8a71ca89905e120fa85b1939b9327da20a28a
+          ref: 63d8753da1381fe19f70787533a824c759e79963
           persist-credentials: false
       - name: Qualify native forecast, applicability, independent outcomes, exact recovery and cleaners together
         run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
