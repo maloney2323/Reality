@@ -1,3 +1,4 @@
+import {prepareSavedWorkFollowUp} from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readOwnerExternalUniverseAdvisories,readExactSelectedDiscovery,discoveryQuestionRequestId,isDiscoveryQuestionRequestId} from '../../src/reality-owner-external-universe-chat-v1.js';
 import {historicalPpfChatScopeDecision,historicalPpfBrokerGrantCheck} from '../../src/reality-isolated-ppf-historical-source-v1.js';
 import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
@@ -5,7 +6,7 @@ import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-
 import {requestRlt01Intake} from '../../src/reality-rlt01-qualification-intake-v1.js';
 import {isolatedRehearsalReview,directIsolatedRehearsalScope,readIsolatedPpfReleaseEvidenceScope,readIsolatedPpfHistoricalSourceReview} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
-import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
+import {chatVerifiedExperienceAvailable,bindSelectedDiscoveryFreshScope,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {reviewSavedWorkInquiry} from '../../src/reality-model-gateway-v0.1.js';
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
@@ -236,6 +237,12 @@ export default async function handler(req,res){
   const conversationId=String((req.method==='GET'?req.query?.conversation_id:req.body?.conversation_id)||'');
   if(!validUuid(conversationId))fail('CHAT_CONVERSATION_ID_INVALID',400);
   stage='AUTHENTICATED_HISTORY';
+  const selectedFresh=async(requestId,{selection,revokeOnly=false}={})=>
+   bindSelectedDiscoveryFreshScope({session,db:resolvePrivateConversationDatabase(session),conversationId,requestId,selection,revokeOnly});
+  const querySelection=()=>{
+   const receipt=req.query?.discovery_receipt,nonce=req.query?.discovery_nonce;
+   return receipt===undefined&&nonce===undefined?undefined:{receipt_sha256:receipt,nonce};
+  };
   // Owner-only, source-rendered status inside Chat. This GET never sends
   // a saved turn, grants authority, starts a shift, or calls a model.
   if(req.method==='GET'&&String(req.query?.maintenance_update||'')==='1'){
@@ -313,10 +320,12 @@ export default async function handler(req,res){
   if(req.method==='GET'&&String(req.query?.universe_fresh_evidence_choices||'')==='1'){
    const requestId=String(req.query?.request_id||'');
    if(!validUuid(requestId))fail('CHAT_REQUEST_ID_INVALID',400);
+   const selection=querySelection(),selected=selection===undefined?null:await selectedFresh(requestId,{selection});
+   if((selection||isDiscoveryQuestionRequestId(requestId))&&!selected)fail('EXACT_UNIVERSE_FRESH_EVIDENCE_NOT_CURRENT',409);
    const exact=await readPrivateChatRequest(session,{conversationId,requestId});
    const users=exact.messages.filter(x=>x.role==='user');
    const result=users.length===1?await readChatFreshEvidenceChoices({
-    session,db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0]
+    session,db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0],selected
    }):null;
    return result?res.status(200).json({ok:true,conversation_id:conversationId,request_id:requestId,...result}):
     res.status(409).json({ok:false,error:'UNIVERSE_FRESH_EVIDENCE_CHOICES_UNAVAILABLE'});
@@ -324,14 +333,18 @@ export default async function handler(req,res){
   if(req.method==='POST'&&Object.hasOwn(req.body??{},'universe_fresh_evidence_approval')){
    if(!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
       !String(req.headers?.['content-type']||'').includes('application/json')||
-      Object.keys(req.body).some(k=>!['conversation_id','request_id','universe_fresh_evidence_approval'].includes(k)))
+      Object.keys(req.body).some(k=>!['conversation_id','request_id','universe_fresh_evidence_approval','discovery_question'].includes(k)))
     fail('UNIVERSE_FRESH_EVIDENCE_APPROVAL_NOT_ALLOWED',403);
    const requestId=String(req.body.request_id||'');
    if(!validUuid(requestId))fail('CHAT_REQUEST_ID_INVALID',400);
    const exact=await readPrivateChatRequest(session,{conversationId,requestId});
    const users=exact.messages.filter(x=>x.role==='user');
+   const selection=req.body.discovery_question;
+   const selected=selection===undefined?null:await selectedFresh(requestId,{selection,
+    revokeOnly:req.body.universe_fresh_evidence_approval?.action==='revoke'});
+   if((selection||isDiscoveryQuestionRequestId(requestId))&&!selected)fail('EXACT_UNIVERSE_FRESH_EVIDENCE_NOT_CURRENT',409);
    const approval=users.length===1?await setChatFreshEvidenceScope({session,
-    db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0],
+    db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0],selected,
     body:req.body.universe_fresh_evidence_approval}):null;
    return approval?res.status(200).json({ok:true,conversation_id:conversationId,request_id:requestId,...approval}):
     res.status(409).json({ok:false,error:'EXACT_UNIVERSE_FRESH_EVIDENCE_NOT_CURRENT',execution_authorized:false});
@@ -340,6 +353,44 @@ export default async function handler(req,res){
   // This is evidence only: neither a model answer nor a browser poll can
   // authorize execution, claim a job or fabricate a worker completion.
   const savedWorkAdvisory=req.method==='POST'&&req.body?.saved_work_advisory===true;
+  if(savedWorkAdvisory&&isDiscoveryQuestionRequestId(req.body?.request_id)){
+   if(!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
+      !String(req.headers?.['content-type']||'').includes('application/json')||
+      Object.keys(req.body).some(k=>!['saved_work_advisory','conversation_id','request_id','discovery_question','approved_fresh_read_id'].includes(k))||
+      !validUuid(req.body.approved_fresh_read_id))
+    fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_AUTHORIZED',403);
+   const requestId=req.body.request_id,db=resolvePrivateConversationDatabase(session);
+   const bound=await selectedFresh(requestId,{selection:req.body.discovery_question});
+   if(!bound)fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
+   const exact=await readPrivateChatRequest(session,{conversationId,requestId});
+   const users=exact.messages.filter(x=>x.role==='user');
+   if(users.length!==1||!exact.messages.some(x=>x.role==='assistant'))fail('EXACT_DISCOVERY_RESPONSE_NOT_SAVED',409);
+   const source=users[0],apiKey=process.env.REALITY_STANDALONE_OPENAI_API_KEY;
+   const binding=await bindChatFreshEvidence({session,db,conversationId,requestId,source,apiKey,
+    selected:bound,approvalId:req.body.approved_fresh_read_id});
+   if(!binding)fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_AUTHORIZED',409);
+   const followUp=await prepareSavedWorkFollowUp({binding,ownerId:session.user_id,requestId,source,
+    rows:[{id:'selected_discovery',observation:JSON.stringify(bound.advisory),detail:{known_at:bound.advisory.known_at}}],
+    now:Date.now});
+   if(!followUp||!await bound.current())fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_CURRENT',409);
+   if(!followUp.row)return res.status(200).json({ok:true,status:'EXACT_DISCOVERY_FOLLOW_UP_NOT_RUN',
+    provider_read_performed:false,execution_authorized:false});
+   const current=async()=>await bound.current()&&await followUp.stillCurrent();
+   if(!await current())fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_CURRENT',409);
+   const result=await reasonAboutChat({
+    message:source.text,conversationId,requestId,ownerId:session.user_id,sourceRef:source.source_ref,
+    worldlineId:'personal:chat:'+createHash('sha256').update(session.user_id+'|'+conversationId).digest('hex'),
+    selectedDiscovery:{...bound.advisory,approved_fresh_observation:followUp.row},apiKey,
+    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'
+   });
+   if(!await current())fail('EXACT_DISCOVERY_FOLLOW_UP_NOT_CURRENT',409);
+   const answer=result.answer+'\n\nThis is a read-only follow-up on the approved source. It does not independently verify an outcome or authorize action.';
+   const finalSignal=Universe.inspectConversationReturn({message:source.text,answer,requestId,sourceRef:source.source_ref});
+   return res.status(200).json({ok:true,status:'EXACT_DISCOVERY_FOLLOW_UP_EVIDENCE_READ_ONLY',answer,
+    selected_discovery_receipt_sha256:bound.advisory.decision_receipt_sha256,
+    observation_receipt_sha256:followUp.row.detail.receipt_sha256,provider_read_performed:true,
+    independently_verified:false,execution_authorized:false,final_signal_integrity:finalSignal});
+  }
   if(savedWorkAdvisory&&(process.env.VERCEL_ENV!=='preview'||!req.headers?.origin||
      req.headers?.['sec-fetch-site']==='cross-site'||
      !String(req.headers?.['content-type']||'').includes('application/json')||

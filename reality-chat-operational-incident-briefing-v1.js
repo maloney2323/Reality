@@ -389,6 +389,88 @@
        reply.setAttribute('aria-live','polite');
        let attempt=null;
        form.append(input,send,reply);ask.append(form);card.append(ask);
+       const reviewSource=node('button','rx-owner-incidents-refresh','Review a separate source check');
+       reviewSource.type='button';reviewSource.hidden=true;
+       const approvalPanel=node('div','rx-owner-incidents-items');card.append(reviewSource,approvalPanel);
+       reviewSource.addEventListener('click',async()=>{
+        if(!attempt||!attempt.saved||reviewSource.disabled||!isSigned()||id!==window.realityActiveConversationId?.())return;
+        const request=attempt,receipt=item.decision_receipt_sha256;
+        const selection={nonce:request.nonce,receipt_sha256:receipt};
+        const live=()=>request===attempt&&isSigned()&&!discovery.hidden&&id===window.realityActiveConversationId?.();
+        const questionParams=new URLSearchParams({conversation_id:id,request_id:request.requestId,
+         universe_fresh_evidence_choices:'1',discovery_nonce:request.nonce,discovery_receipt:receipt});
+        const status=node('p','rx-owner-incidents-caption','Checking separately authorized options…');
+        reviewSource.disabled=true;approvalPanel.replaceChildren(status);
+        const requestWrite=async body=>{
+         const r=await fetch('/api/reality/personal-chat',{method:'POST',credentials:'same-origin',cache:'no-store',
+          headers:{'content-type':'application/json',accept:'application/json'},signal:AbortSignal.timeout(75000),
+          body:JSON.stringify({conversation_id:id,request_id:request.requestId,discovery_question:selection,...body})});
+         const data=await r.json().catch(()=>null);
+         if(!r.ok||data?.ok!==true)throw Error('SOURCE_CHECK_NOT_CONFIRMED');
+         return data;
+        };
+        try{
+         const r=await fetch('/api/reality/personal-chat?'+questionParams.toString(),
+          {method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+         const options=await r.json().catch(()=>null);
+         const entry=options?.entries?.[0],target=options?.targets?.[0];
+         if(!live())return;
+         if(!r.ok||options.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||options.entries?.length!==1||
+          options.targets?.length!==1||entry.entry_kind!=='SAVED_CHAT_INQUIRY'||entry.entry_id!==request.requestId||
+          target.target_receipt_sha256!==item.evidence_receipt_sha256)throw Error('NO_EXACT_SOURCE_CHOICES');
+         const approvalId=entry.approval_id||crypto.randomUUID();
+         const details={entry_kind:entry.entry_kind,entry_id:request.requestId,approval_id:approvalId,
+          source_head_sha256:options.source_head_sha256,target_event_id:target.target_event_id,
+          target_receipt_sha256:target.target_receipt_sha256};
+         status.textContent='One optional read of the exact original Calendar record. Approval does not perform the read.';
+         if(entry.state==='REVOKED'||entry.state==='CLOSED'){status.textContent='This source check is not available.';return;}
+         const approve=node('button','rx-owner-incidents-refresh','Approve this exact read');
+         const run=node('button','rx-owner-incidents-refresh','Run the approved read');
+         const revoke=node('button','rx-owner-incidents-refresh','Revoke approval');
+         for(const button of [approve,run,revoke])button.type='button';
+         approve.hidden=entry.state==='APPROVED';run.hidden=revoke.hidden=!approve.hidden;
+         approvalPanel.append(approve,run,revoke);
+         approve.addEventListener('click',async()=>{
+          if(!live()||approve.disabled)return;
+          approve.disabled=true;
+          try{
+           const proof=await requestWrite({universe_fresh_evidence_approval:{action:'approve',...details}});
+           if(!live()||proof.status!=='EXACT_SAVED_WORK_FRESH_APPROVED'||proof.approval_id!==approvalId)return;
+           approve.hidden=true;run.hidden=revoke.hidden=false;
+           status.textContent='Approved. Nothing was read yet.';
+          }catch{if(live())status.textContent='Approval was not confirmed.';}
+          finally{approve.disabled=false;}
+         });
+         revoke.addEventListener('click',async()=>{
+          if(!live()||revoke.disabled)return;
+          revoke.disabled=true;
+          try{
+           const proof=await requestWrite({universe_fresh_evidence_approval:{action:'revoke',...details}});
+           if(live()&&proof.status==='EXACT_SAVED_WORK_FRESH_REVOKED'){
+            run.hidden=revoke.hidden=true;status.textContent='Approval revoked.';
+           }
+          }catch{if(live())status.textContent='Revocation was not confirmed.';}
+          finally{revoke.disabled=false;}
+         });
+         run.addEventListener('click',async()=>{
+          if(!live()||run.disabled)return;
+          run.disabled=true;
+          try{
+           const result=await requestWrite({saved_work_advisory:true,approved_fresh_read_id:approvalId});
+           if(!live())return;
+           if(result.status==='EXACT_DISCOVERY_FOLLOW_UP_NOT_RUN'&&result.provider_read_performed===false)
+            status.textContent='No additional source read was made on this request.';
+           else if(result.status==='EXACT_DISCOVERY_FOLLOW_UP_EVIDENCE_READ_ONLY'&&result.execution_authorized===false&&
+              result.independently_verified===false&&result.selected_discovery_receipt_sha256===receipt)
+            status.textContent=result.answer;
+           else throw Error('SOURCE_CHECK_NOT_CONFIRMED');
+           run.hidden=true;
+          }catch{if(live())status.textContent='The exact follow-up was not confirmed. No action was authorized.';}
+          finally{run.disabled=false;}
+         });
+        }catch{if(live())status.textContent='No current separately approvable read for this advisory.';}
+        finally{reviewSource.disabled=false;}
+       });
        form.addEventListener('submit',async e=>{
         e.preventDefault();
         const question=String(input.value??'').trim();
@@ -418,8 +500,8 @@
             answered.independently_verified!==false||answered.provider_read_performed!==false||
             answered.execution_authorized!==false||answered.continuity?.current_answer_persisted!==true||typeof answered.answer!=='string')
           throw Error('EXACT_DISCOVERY_ANSWER_NOT_CONFIRMED');
-         reply.textContent=answered.answer;
-         if(typeof window.realityChatRefreshTranscript==='function')await window.realityChatRefreshTranscript();
+         reply.textContent=answered.answer;attempt.saved=true;
+         if(/^provider:google-calendar:[a-f0-9]{64}$/.test(item.source_ref??''))reviewSource.hidden=false;
         }catch{
          if(isSigned()&&id===window.realityActiveConversationId?.()&&!discovery.hidden)
           reply.textContent='The exact discovery answer could not be confirmed. No source check or action was started.';
