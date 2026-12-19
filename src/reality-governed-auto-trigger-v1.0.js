@@ -940,14 +940,14 @@ export async function stimulateStandaloneUniverse({
   const experienceBasis=snapshot.experience_basis_sha256??null;
   if(scope.kind==='TEMPORAL_OBSERVATION'&&
      (experiences.length?!signedShiftSHA.test(experienceBasis||''):experienceBasis!==null))return null;
-  // Delayed delivery does not advance what was knowable at this wake.
-  // Fence learning against the persisted anchor, not the worker clock.
-  const experienceAsOf=Date.parse(snapshot.observations[0].known_at);
+  // A forecast uses only evidence knowable at its anchor. Non-forecast advice retains the existing late-verdict distinction.
   const verificationIds=new Set();
   for(const item of experiences){
-   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:experienceAsOf});
+   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:snapshot.forecast_offer==null?at:Date.parse(snapshot.observations[0].known_at)});
    if(!projected||verificationIds.has(projected.verification_id)||
-      projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
+      projected.observation_receipt_sha256===scope.evidence_receipt_sha256||
+      (projected.verification_known_at!=null&&
+       Date.parse(projected.verification_known_at)>Date.parse(snapshot.observations[0].known_at)))return null;
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
