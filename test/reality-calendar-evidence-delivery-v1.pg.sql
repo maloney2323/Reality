@@ -1548,6 +1548,43 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic scope rotation rollback' THEN RAISE; END IF;
  END;
+ -- An earlier exact, independently scoped local observation may join the
+ -- packet. It remains reported evidence, never a verifier experience.
+ IF observed_source='inventory-receiving' THEN
+  DECLARE
+   companion uuid:=pg_catalog.gen_random_uuid();
+   companion_receipt text:='sha256:'||repeat('f',64);
+   companion_ref constant text:='provider:local-warehouse:fixture';
+   collected jsonb;
+  BEGIN
+   INSERT INTO reality_internal.external_business_observation_outbox_v1(
+    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,
+    evidence_receipt_sha256,known_at,observation)
+   VALUES(companion,companion_receipt,'local-warehouse',own,companion_ref,companion_receipt,
+    companion_receipt,base_time-interval '12 hours','A previous exact stock observation is available.');
+   IF reality_internal.read_local_collective_observation_v1(own,current_id,current_receipt,companion,companion_receipt) IS NOT NULL
+   THEN RAISE EXCEPTION 'unadmitted local companion joined the collective read'; END IF;
+   INSERT INTO reality_internal.external_observation_source_scope_v1(
+    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+   VALUES(companion,own,'local-warehouse',companion_ref,companion_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+   collected:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice);
+   IF collected#>>'{observations,0,observation_receipt_sha256}' IS DISTINCT FROM current_receipt
+    OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(collected->'observations') x
+      WHERE x->>'observation_receipt_sha256'=companion_receipt AND x->>'source_ref'=companion_ref)
+    OR EXISTS(SELECT 1 FROM jsonb_array_elements(collected->'external_experiences') x
+      WHERE x#>>'{observation,receipt_sha256}'=companion_receipt)
+    OR reality_internal.read_local_collective_observation_v1(foreign_owner,current_id,current_receipt,companion,companion_receipt) IS NOT NULL
+    OR has_function_privilege('service_role','reality_internal.read_local_collective_observation_v1(uuid,uuid,text,uuid,text)','EXECUTE')
+   THEN RAISE EXCEPTION 'local companion lost its anchor, provenance, ACL, or verifier separation'; END IF;
+   UPDATE reality_internal.external_observation_source_scope_v1 SET revoked_at=clock_timestamp() WHERE event_id=companion;
+   IF reality_internal.read_local_collective_observation_v1(own,current_id,current_receipt,companion,companion_receipt) IS NOT NULL
+    OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice) IS NOT NULL
+   THEN RAISE EXCEPTION 'revoked companion did not invalidate a sealed snapshot'; END IF;
+   RAISE EXCEPTION 'rollback local collective evidence fixture';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'rollback local collective evidence fixture' THEN RAISE; END IF;
+  END;
+ END IF;
  packet:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice);
  IF packet->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_CURRENT' OR
     packet#>>'{external_experiences,0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
