@@ -6,6 +6,9 @@ CREATE TABLE reality_internal.goal_publication_epochs(user_id uuid, conversation
 \ir ../supabase/migrations/20261101_genuine_capability_queue_v1.sql
 \ir ../supabase/migrations/20261101_genuine_exact_owner_preview_approval_v1.sql
 \ir ../supabase/migrations/20261101_genuine_approval_service_privileges_v1.sql
+-- Existing approval projection field from 20261101_genuine_installer_reservation_v1.sql.
+-- Do not install or invoke the installer RPCs in this scope.
+ALTER TABLE reality_internal.genuine_preview_install_approvals_v1 ADD COLUMN install_branch text;
 \ir ../supabase/migrations/20261102_genuine_signed_model_correction_candidate_supersession_v1.sql
 \ir ../sql/reality-ppf-isolate-owner-feed-relations-v1.sql
 -- Replace the synthetic feed only within this disposable fixture.
