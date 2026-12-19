@@ -1,0 +1,50 @@
+name: Qualify exact GitHub trial Start
+on:
+  push:
+    branches:
+      - qualification/ppf-exact-github-start-20261219
+permissions:
+  contents: read
+jobs:
+  exact-start:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: qualification-fixture-only
+          POSTGRES_DB: reality_isolate_discovery_overlay_fixture
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: qualification-fixture-only
+      PGDATABASE: reality_isolate_discovery_overlay_fixture
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 4ae1ff87d101de4b49f85c13430d5dd4b75e8360
+          path: fixture
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rehearse exact isolate Start with native PostgreSQL and simulated providers
+        working-directory: fixture
+        run: |
+          git show 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c:sql/reality-external-universe-inquiry-v1.sql > /tmp/ppf-baseline.sql
+          cp /tmp/ppf-baseline.sql sql/reality-external-universe-inquiry-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-ppf-foundation-upgrade-v1.pg.sql
+          git restore -- sql/reality-external-universe-inquiry-v1.sql
+          for file in reality-isolate-ppf-openai-trial-v1 reality-isolate-github-discovery-intake-v1 reality-isolate-github-trial-owner-consent-v1 reality-external-universe-inquiry-v1 reality-isolate-ppf-draft-reconsideration-v1; do
+            psql -X -v ON_ERROR_STOP=1 -f "sql/$file.sql"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f ../sql/exact-github-start.sql
+          cp ../test/exact-github-start.mjs test/
+          node --test test/exact-github-start.mjs
