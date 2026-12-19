@@ -60,7 +60,7 @@ jobs:
         with:
           path: exact-qualification-files
           persist-credentials: false
-      - name: Qualify both PPF connections without model or hosted access
+      - name: Qualify collective and employee PPF connections without model or hosted access
         run: |
           cp exact-qualification-files/sql/*.sql sql/
           cp exact-qualification-files/test/* test/
