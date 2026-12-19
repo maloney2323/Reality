@@ -269,6 +269,31 @@ function projectSignalIntegrity({signal,sourceRef,parentPacketId=null}){
 }
 
 
+// The same existing Cleaner can inspect an already scoped internal transfer.
+ // Projected original content remains separate; these receipts never replace it.
+export function inspectInternalSignalTransfer({inputs,output,outputSource,outputRef,observedAt}={}){
+ const allowedInput=new Set(['PROVIDER_OBSERVATION','OPERATIONAL_CONTINUITY_READBACK']);
+ const allowedOutput=new Set(['MODEL_INVESTIGATION','OPERATIONAL_CONTINUITY_READBACK']);
+ const ref=x=>typeof x==='string'&&x.length>=1&&x.length<=1024&&!/[\x00-\x1f\x7f]/.test(x);
+ if(!Array.isArray(inputs)||inputs.length<1||inputs.length>4||!allowedOutput.has(outputSource)||
+    !ref(outputRef)||!Number.isFinite(Date.parse(observedAt)))throw Error('INTERNAL_SIGNAL_SCOPE_REQUIRED');
+ const encode=x=>{
+  const string=JSON.stringify(x);
+  if(typeof string!=='string'||Buffer.byteLength(string,'utf8')>65536)throw Error('INTERNAL_SIGNAL_CONTENT_REQUIRED');
+  return string;
+ };
+ const input=inputs.map(x=>{
+  if(!allowedInput.has(x?.source)||!ref(x.sourceRef))throw Error('INTERNAL_SIGNAL_SCOPE_REQUIRED');
+  return inspectSignalIntegrity({message:encode(x.value),source:x.source,sourceRef:x.sourceRef,observedAt});
+ });
+ const outputSignal=inspectSignalIntegrity({message:encode(output),source:outputSource,sourceRef:outputRef,
+  observedAt,parentPacketId:input[0].packet_id});
+ return frozen({
+  schema:'reality-internal-signal-transfer-v1',
+  input,output:outputSignal,semantic_accuracy_verified:false,execution_authorized:false
+ });
+}
+
 // Last-mile inspection of the exact bytes Chat will publish or replay.
 // This is the existing Cleaner, not a truth verifier or another model call.
 // Bind both sides to the authenticated request; never rewrite approved text.

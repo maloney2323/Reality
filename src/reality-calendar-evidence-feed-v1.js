@@ -41,6 +41,9 @@ export async function acceptCalendarEvidenceNotification({headers,readChannel,en
  // The outbox must recheck channel revision/revocation and deduplicate this
  // identity in the same durable transaction. No tokens go onto the queue.
  const accepted=await enqueueExact(wake);
+ if(confined(accepted)&&accepted.status==='CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED'&&
+    shape.every(key=>accepted[key]===wake[key])&&sha.test(accepted.baseline_hold_receipt_sha256??''))
+  return safe(accepted.status,{wake_sha256:wake.wake_sha256,baseline_hold_receipt_sha256:accepted.baseline_hold_receipt_sha256});
  if(!confined(accepted)||!['CALENDAR_WAKE_RECORDED','CALENDAR_WAKE_ALREADY_RECORDED'].includes(accepted.status)||
     accepted.owner_id!==wake.owner_id||accepted.connection_id!==wake.connection_id||
     accepted.wake_sha256!==wake.wake_sha256)throw Error('CALENDAR_WAKE_ACCEPTANCE_UNCONFIRMED');

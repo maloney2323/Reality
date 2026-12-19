@@ -1,3 +1,4 @@
+import {runLedgerIndependentVerifierRecheck} from './reality-independent-verifier-recheck-v1.js';
 import {EXACT_PREPARED_CI_ADMISSION_ACTION,projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Durable, same-original-job governed trigger. Existing owner-confirmed work
 // may initiate investigation automatically; it cannot authorize installation.
@@ -783,7 +784,7 @@ export async function stimulateStandaloneUniverse({
  if(!delivery||Object.keys(delivery).length!==keys.length||
     !keys.every(k=>Object.hasOwn(delivery,k))||
     !signedShiftUUID.test(delivery.event_id||'')||!signedShiftUUID.test(delivery.owner_id||'')||
-    !['EXTERNAL_BUSINESS_OBSERVATION','TEMPORAL_OBSERVATION'].includes(delivery.kind)||
+    !['EXTERNAL_BUSINESS_OBSERVATION','TEMPORAL_OBSERVATION','VERIFIED_VERDICT_CORRECTION'].includes(delivery.kind)||
     !sourceRef(delivery.source_ref)||!signedShiftSHA.test(delivery.evidence_receipt_sha256||'')||
     [claimExact,readExact,recordExact,now].some(fn=>typeof fn!=='function')||
     (claimReconsideration!==undefined&&typeof claimReconsideration!=='function')||
@@ -792,11 +793,12 @@ export async function stimulateStandaloneUniverse({
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   return hold('UNIVERSE_WAKE_SCOPE_UNVERIFIED');
  const scope=Object.freeze(Object.fromEntries(keys.map(k=>[k,delivery[k]])));
+ const correction=scope.kind==='VERIFIED_VERDICT_CORRECTION';
  const matches=r=>keys.every(k=>r?.[k]===scope[k]);
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
- const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
+ const [{createHash},{inspectSignalIntegrity,inspectInternalSignalTransfer},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons,hasCurrentCausalDecisionBasis},
   {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
@@ -827,6 +829,9 @@ export async function stimulateStandaloneUniverse({
      snapshot.model_inquiry_authorized!==true||snapshot.claim_id!==lease.claim_id||
      !Array.isArray(snapshot.observations)||!snapshot.observations.length||snapshot.observations.length>8)return null;
   const options=[];
+  if(correction&&(lease.follow_up_model_reserved!==false||snapshot.observations.length!==1||
+     (snapshot.authorized_read_options?.length??0)!==0||!snapshot.prior_findings||
+     (snapshot.external_experiences?.length??0)!==0))return null;
   if(lease.follow_up_model_reserved===true){
    const candidates=snapshot.authorized_read_options??[];
    if(!Array.isArray(candidates)||candidates.length>4||
@@ -873,13 +878,24 @@ export async function stimulateStandaloneUniverse({
        typeof expected.known_at!=='string'||!Number.isFinite(Date.parse(expected.known_at))||
        Date.parse(expected.known_at)>known))return null;
     observation=JSON.stringify({...time,...(expected?{saved_expectation:expected}:{})});
+   }else if(i===0&&correction){
+    const v=r.verdict_correction;
+    if(v?.kind!=='INDEPENDENT_VERDICT_CORRECTION'||v.correction_receipt_sha256!==scope.evidence_receipt_sha256||
+      !signedShiftSHA.test(v.superseded_receipt_sha256||'')||v.superseded_receipt_sha256===scope.evidence_receipt_sha256||
+      !signedShiftSHA.test(v.affected_decision_receipt_sha256||'')||
+      !['CONFIRMED','DISPROVEN'].includes(v.disposition)||v.known_at!==r.known_at||
+      !Number.isFinite(Date.parse(v.verified_at))||Date.parse(v.verified_at)>known||
+      typeof v.exact_claim!=='string'||!v.exact_claim.trim()||v.exact_claim.length>500)return null;
+    observation=JSON.stringify({kind:v.kind,disposition:v.disposition,exact_claim:v.exact_claim,
+     verified_at:v.verified_at,superseded_receipt_sha256:v.superseded_receipt_sha256,
+     affected_decision_receipt_sha256:v.affected_decision_receipt_sha256,execution_authorized:false});
    }else{
     if(typeof r.observation!=='string'||!r.observation.trim()||r.observation.length>1600)return null;
     observation=r.observation;
    }
    // The Cleaner proves transformation integrity only. Its semantic hints do
    // not govern admission or get promoted to externally established facts.
-   const clean=inspectSignalIntegrity({message:observation,source:i===0&&scope.kind==='TEMPORAL_OBSERVATION'?
+   const clean=inspectSignalIntegrity({message:observation,source:i===0&&(scope.kind==='TEMPORAL_OBSERVATION'||correction)?
     'OPERATIONAL_CONTINUITY_READBACK':'PROVIDER_OBSERVATION',sourceRef:r.source_ref,observedAt:r.known_at});
    if(!clean||clean.execution_authorized!==false)return null;
    let effective=null;
@@ -887,7 +903,7 @@ export async function stimulateStandaloneUniverse({
     if(typeof r.effective_at!=='string'||!Number.isFinite(Date.parse(r.effective_at)))return null;
     effective=r.effective_at;
    }
-   if(i===0)anchorSignal=clean;
+   if(i===0)anchorSignal={intake_packet:clean.packet_id,intake_transformation:clean.transformation_receipt_id};
    refs.add(r.observation_receipt_sha256);
    rows.push({id:'evidence_'+(i+1),observation:JSON.stringify({
     source_ref:r.source_ref,receipt_sha256:r.observation_receipt_sha256,evidence_basis_sha256:r.evidence_basis_sha256,
@@ -914,7 +930,7 @@ export async function stimulateStandaloneUniverse({
       prior.anchor_receipt_sha256===scope.evidence_receipt_sha256||known>=previousAnchor||rows.length>=8)return null;
    const historical=projectStandalonePriorAdvisory({findings:prior.findings,sourceRef:scope.source_ref,
     receipt:prior.decision_receipt_sha256,knownAt:prior.known_at});
-   if(!historical)return null;
+   if(!historical||(correction&&snapshot.observations[0].verdict_correction.affected_decision_receipt_sha256!==prior.decision_receipt_sha256))return null;
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify({
     ...historical,...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{})
    })});
@@ -926,9 +942,10 @@ export async function stimulateStandaloneUniverse({
   const experienceBasis=snapshot.experience_basis_sha256??null;
   if(scope.kind==='TEMPORAL_OBSERVATION'&&
      (experiences.length?!signedShiftSHA.test(experienceBasis||''):experienceBasis!==null))return null;
+  // A forecast uses only evidence knowable at its anchor. Non-forecast advice retains the existing late-verdict distinction.
   const verificationIds=new Set();
   for(const item of experiences){
-   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
+   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:snapshot.forecast_offer==null?at:Date.parse(snapshot.observations[0].known_at)});
    if(!projected||verificationIds.has(projected.verification_id)||
       projected.observation_receipt_sha256===scope.evidence_receipt_sha256||
       (projected.verification_known_at!=null&&
@@ -936,7 +953,19 @@ export async function stimulateStandaloneUniverse({
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options,anchorSignal,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
+  const forecastOffer=snapshot.forecast_offer??null;
+  if(forecastOffer!==null&&(
+   scope.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(forecastOffer).length!==5||
+   !signedShiftSHA.test(forecastOffer.offer_ref??'')||forecastOffer.evidence_id!=='evidence_1'||
+   forecastOffer.outcome_claim!==snapshot.observations[0].observation||
+   forecastOffer.execution_authorized!==false||!Number.isFinite(Date.parse(forecastOffer.available_until))||
+   Date.parse(forecastOffer.available_until)<=at))return null;
+  if(forecastOffer){
+   inspectInternalSignalTransfer({inputs:[{source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,
+    value:forecastOffer}],output:forecastOffer,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
+    outputRef:forecastOffer.offer_ref,observedAt:new Date(at).toISOString()});
+  }
+  return {rows,options,anchorSignal,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis,forecastOffer};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -952,17 +981,26 @@ export async function stimulateStandaloneUniverse({
    result=await read(selected,{acquire:true});
    const anchors=result?.rows.filter((_,i)=>i!==result.anchorCount).map((row,i)=>({...row,id:'evidence_'+(i+1)}));
    if(!anchors||result.anchorCount!==initial.anchorCount||
-      digest([anchors,result.options])!==digest([initial.rows,initial.options]))
+      digest([anchors,result.options,result.forecastOffer])!==digest([initial.rows,initial.options,initial.forecastOffer]))
     return hold('UNIVERSE_WAKE_BASIS_CHANGED');
   }
  }
  const {rows}=result;
- const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
+ const seal=r=>r.forecastOffer?digest([scope,r.rows,r.options,selected,r.experienceBasis,r.forecastOffer]):
+  selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
- // An advisory may be newer than the real historical read, but is not
- // provider evidence and must not displace it in the temporal comparison.
- const prior=related.filter(row=>row.source_ref===scope.source_ref&&
+ const followUp=selected?related[result.anchorCount-1]:null;
+ // An authorized later read of the same source can change the present
+ // comparison. Keep the original wake as the knowledge anchor. Older or
+ // different-source reads inform the inquiry without replacing its source.
+ const advancesPresent=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&
+  followUp?.source_ref===anchor.source_ref&&
+  Date.parse(followUp.known_at)>Date.parse(anchor.known_at);
+ const currentSource=advancesPresent?followUp:anchor;
+ // An advisory is never provider evidence. A later non-selected row
+ // does not become the previous revision as a side effect of delivery.
+ const prior=advancesPresent?anchor:related.filter(row=>row.source_ref===scope.source_ref&&
   signedShiftSHA.test(row.evidence_basis_sha256||'')&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0];
  let temporalObservation=null;
@@ -975,14 +1013,49 @@ export async function stimulateStandaloneUniverse({
   binding:basis,scope:[scope.owner_id,'standalone-external-observation'],sourceRef:scope.source_ref,scopedDiscovery:true,
   priorSourceReadback:prior?{source_ref:prior.source_ref,proof_ref:prior.evidence_basis_sha256,known_at:prior.known_at}:null,
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
-   provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
+   provider_proof_sha256:currentSource.evidence_basis_sha256,provider_checked_at:currentSource.known_at}
  }):{present:{temporal_observation:temporalObservation},execution_authorized:false};
  const reasoner=review??reviewExactEmployeeInquiry;
- const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
+ const evidenceHorizons=projectStandaloneInquiryHorizons(rows);
+ // Only cite packet-local IDs here. The gateway forwards the temporal
+ // index, not the internal operational comparison or source proof digests.
+ if(advancesPresent)evidenceHorizons.selected_source_read={
+  preceding_evidence_id:rows[0].id,current_evidence_id:rows[result.anchorCount].id,
+  source_revision_changed:anchor.evidence_basis_sha256!==followUp.evidence_basis_sha256,
+  outcome_verified:false
+ };
+ if(correction)evidenceHorizons.independent_verdict_correction={
+  correction_evidence_id:'evidence_1',superseded_advisory_evidence_id:'evidence_2',
+  amend_the_decision_not_history:true,execution_authorized:false
+ };
+ const currentCaseEvidenceIds=[rows[0].id,...(selected?[rows[result.anchorCount].id]:[])];
+ const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true,
+  ...(result.forecastOffer?{forecastOffer:result.forecastOffer}:{})};
  const validId=id=>rows.some(row=>row.id===id);
+ let forecastProposal=null;
+ const iso=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(v)?Date.parse(v):NaN;
+ const bounded=(x,n)=>typeof x==='string'&&x.trim().length>0&&x.length<=n;
  const check=output=>{
-  const decision=validateStandaloneUniverseDecision(output,validId);
-  if(scope.kind==='TEMPORAL_OBSERVATION'&&decision&&
+  forecastProposal=null;
+  if(!output||typeof output!=='object'||Array.isArray(output))return null;
+  const {forecast,...advisory}=output;
+  const decision=validateStandaloneUniverseDecision(advisory,validId);
+  if(decision&&!hasCurrentCausalDecisionBasis(decision,evidenceHorizons,currentCaseEvidenceIds))return null;
+  if(result.forecastOffer&&forecast!=null){
+   if(typeof forecast!=='object'||Array.isArray(forecast))return null;
+   const fields=['success_probability','expected_from','expected_by','decision_before','decision_value',
+    'rationale','causal_assumptions','reconsider_when'];
+   const arrays=['causal_assumptions','reconsider_when'];
+   const [before,from,by]=[forecast.decision_before,forecast.expected_from,forecast.expected_by].map(iso);
+   if(!decision?.evidence_ids.includes('evidence_1')||Object.keys(forecast).length!==fields.length||
+    !fields.every(k=>Object.hasOwn(forecast,k))||
+    !Number.isFinite(forecast.success_probability)||forecast.success_probability<0||forecast.success_probability>1||
+    ![before,from,by].every(Number.isFinite)||before<=now()||before>from||from>by||by>Date.parse(result.forecastOffer.available_until)||
+    !bounded(forecast.rationale,800)||!bounded(forecast.decision_value,280)||
+    !arrays.every(k=>Array.isArray(forecast[k])&&forecast[k].length<=8&&forecast[k].every(v=>bounded(v,280))))return null;
+   forecastProposal={...Object.fromEntries(fields.map(k=>[k,forecast[k]])),offer_ref:result.forecastOffer.offer_ref};
+  }else if(!result.forecastOffer&&Object.hasOwn(output,'forecast'))return null;
+  if((scope.kind==='TEMPORAL_OBSERVATION'||correction)&&decision&&
      (!decision.evidence_ids.includes('evidence_1')||
       decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;
   return decision;
@@ -1026,25 +1099,34 @@ export async function stimulateStandaloneUniverse({
  // This adapter must recheck current grant, evidence and lease AT recording.
  // Uncertain writes are allowed to throw so the same delivery reads back
  // the committed receipt rather than acquiring another model allowance.
- // Last-mile inspection of the exact advisory; this does not verify truth.
- const outgoing=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?inspectSignalIntegrity({
-  message:JSON.stringify(decision),source:'MODEL_INVESTIGATION',sourceRef:scope.source_ref,
-  parentPacketId:result.anchorSignal.packet_id,observedAt:new Date(now()).toISOString()}):null;
+ if(forecastProposal){
+  inspectInternalSignalTransfer({inputs:[
+   {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:{offer:result.forecastOffer,basis}}],
+   output:forecastProposal,outputSource:'MODEL_INVESTIGATION',outputRef:result.forecastOffer.offer_ref,
+   observedAt:new Date(now()).toISOString()});
+ }
+ // The outgoing advisory is separately inspected, not independently verified.
+ const advisorySignal=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?inspectInternalSignalTransfer({inputs:[
+  {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:{basis,
+   input_packet:result.anchorSignal.intake_packet,input_transformation:result.anchorSignal.intake_transformation}}],
+  output:decision,outputSource:'MODEL_INVESTIGATION',outputRef:scope.evidence_receipt_sha256,
+  observedAt:new Date(now()).toISOString()}):null;
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
-  ...(outgoing?{advisory_signal:{intake_packet:result.anchorSignal.packet_id,
-   intake_transformation:result.anchorSignal.transformation_receipt_id,output_packet:outgoing.packet_id,
-   output_transformation:outgoing.transformation_receipt_id,output_sha256:outgoing.raw_content_digest}}:{}),
+  ...(advisorySignal?{advisory_signal:{intake_packet:result.anchorSignal.intake_packet,
+   intake_transformation:result.anchorSignal.intake_transformation,output_packet:advisorySignal.output.packet_id,
+   output_transformation:advisorySignal.output.transformation_receipt_id,
+   output_sha256:advisorySignal.output.raw_content_digest}}:{}),
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
   ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),
-  decision_sha256:digest(decision),decision}));
+  decision_sha256:digest(decision),decision,
+  ...(forecastProposal?{forecast_proposal:forecastProposal}:{})}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
-    receipt.decision_sha256!==digest(decision)||
+    receipt.decision_sha256!==digest(decision)||(forecastProposal?receipt.forecast_id!==request.claim_id:receipt.forecast_id!=null)||
      (receipt.prior_advisory_receipt_sha256??null)!==result.priorReceipt)
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }
-
 
 // Consume a committed independent receipt in the existing evidence-only lane.
 // Repeated delivery rechecks the same saved basis; it cannot open work.
@@ -1064,4 +1146,243 @@ export async function returnVerifiedReleaseExperience({result,owner,target,recei
   return hold();
  return Object.freeze({...result,ppf_experience:'EXACT_VERIFIED_RELEASE_EXPERIENCE_RETURNED',
   ppf_disposition:exact.disposition,execution_authorized:false});
+}
+
+// An authenticated transport can wake only the exact standing schedule the
+// private Ledger has already pinned. A notice carries no execution authority.
+const verifierWakeUuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const verifierWakeSha=/^sha256:[a-f0-9]{64}$/;
+export const VERIFIER_RECHECK_WAKE_KIND='VERIFIER_RECHECK_CANDIDATE';
+
+function verifierWakeIdentity(notice,recheck){
+ const kind=recheck?VERIFIER_RECHECK_WAKE_KIND:'EXTERNAL_BUSINESS_OBSERVATION';
+ if(notice?.kind!==kind || !verifierWakeUuid.test(notice.owner_id??'') ||
+    !verifierWakeUuid.test(notice.event_id??'') || !verifierWakeSha.test(notice.evidence_receipt_sha256??'') ||
+    typeof notice.source_ref!=='string' || !/^provider:(?!google-calendar:)[a-z][a-z0-9-]{1,63}:[a-zA-Z0-9._:/-]{1,160}$/.test(notice.source_ref) ||
+    (recheck&&(!verifierWakeSha.test(notice.verdict_receipt_sha256??'') || Object.keys(notice).length!==6)))
+  return null;
+ return {kind,owner_id:notice.owner_id,event_id:notice.event_id,source_ref:notice.source_ref,
+   evidence_receipt_sha256:notice.evidence_receipt_sha256,
+   ...(recheck?{verdict_receipt_sha256:notice.verdict_receipt_sha256}:{})};
+}
+
+// The existing source notification is the wake. The trigger only routes
+// exact, pre-admitted Ledger candidates; it does not infer materiality.
+export async function dispatchGovernedVerifierRechecks({delivery,invokeLedger,publish}={}){
+ const scope=verifierWakeIdentity(delivery,false);
+ if(!scope || typeof invokeLedger!=='function' || typeof publish!=='function')return;
+ const ready=await invokeLedger('recheck_ready',scope);
+ if(ready==null)return;
+ if(ready.status!=='VERIFIER_RECHECK_DELIVERIES_READY' || ready.execution_authorized!==false ||
+    !Array.isArray(ready.verdict_receipts) || ready.verdict_receipts.length>16 ||
+    new Set(ready.verdict_receipts).size!==ready.verdict_receipts.length ||
+    !ready.verdict_receipts.every(x=>typeof x==='string'&&verifierWakeSha.test(x)))
+  throw Error('VERIFIER_RECHECK_DELIVERY_NOT_ADMITTED');
+ for(const verdict_receipt_sha256 of ready.verdict_receipts){
+  const sent=await publish({...scope,kind:VERIFIER_RECHECK_WAKE_KIND,verdict_receipt_sha256},
+   {idempotencyKey:'verifier-recheck:'+scope.event_id+':'+verdict_receipt_sha256,retentionSeconds:86400});
+  if(typeof sent?.messageId!=='string'||!sent.messageId)
+   throw Error('VERIFIER_RECHECK_DELIVERY_NOT_ACKNOWLEDGED');
+ }
+}
+
+// Only a durable readback may nominate a successor. Use the existing queue
+// and candidate identity; neither queue contents nor the model open scope.
+export async function dispatchGovernedVerifierFollowup({ready,owner,trigger,verdict,publish}={}){
+ if(ready==null)return;
+ const next=verifierWakeIdentity(ready.notice,true);
+ if(ready.status!=='VERIFIER_FOLLOWUP_READY'||ready.execution_authorized!==false||!next||
+    next.owner_id!==owner||next.event_id===trigger||next.verdict_receipt_sha256!==verdict||
+    typeof publish!=='function')throw Error('VERIFIER_FOLLOWUP_SCOPE_UNCONFIRMED');
+ const sent=await publish(next,{
+  idempotencyKey:'verifier-recheck:'+next.event_id+':'+next.verdict_receipt_sha256,retentionSeconds:86400
+ });
+ if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('VERIFIER_FOLLOWUP_DELIVERY_NOT_ACKNOWLEDGED');
+}
+
+export async function routeGovernedVerifierRecheck({delivery,invokeLedger,judge,publishCheck,now=Date.now}={}){
+ const scope=verifierWakeIdentity(delivery,true);
+ if(!scope||typeof invokeLedger!=='function'||typeof judge!=='function')
+  return {status:'VERIFIER_RECHECK_WAKE_NOT_ADMITTED',execution_authorized:false};
+ const ledger={async query(_sql,[phase,owner,trigger,verdict,lease,json]){
+  if(!['claim','read','record'].includes(phase)||owner!==scope.owner_id||
+    trigger!==scope.event_id||verdict!==scope.verdict_receipt_sha256)return {rows:[]};
+  const value=await invokeLedger('recheck_'+phase,{...scope,
+    ...(lease===null?{}:{lease_id:lease}),...(phase==='record'?{result:JSON.parse(json)}:{})});
+  return {rows:[{value}]};
+ }};
+ const result=await runLedgerIndependentVerifierRecheck({ledger,
+  candidate:{owner_id:scope.owner_id,trigger_event_id:scope.event_id,verdict_receipt_sha256:scope.verdict_receipt_sha256},
+  judge,now});
+ if(result?.status==='JUDGMENT_RECORDED'&&result.receipt?.status==='RECHECK_RECOMMENDED'&&typeof publishCheck==='function'){
+  const ready=await invokeLedger('recheck_check_ready',scope);
+  if(ready!=null){
+   const n=ready.notice;
+   if(ready.status!=='VERIFIER_ADAPTIVE_CHECK_READY'||ready.execution_authorized!==false||
+      n?.kind!=='VERIFIER_ADAPTIVE_EXACT_CHECK'||Object.keys(n).length!==6||
+      n.owner_id!==scope.owner_id||n.trigger_event_id!==scope.event_id||n.verdict_receipt_sha256!==scope.verdict_receipt_sha256||
+      !verifierWakeUuid.test(n.target_observation_id??'')||!verifierWakeSha.test(n.target_receipt_sha256??''))
+    throw Error('VERIFIER_ADAPTIVE_CHECK_SCOPE_UNCONFIRMED');
+   const sent=await publishCheck(n,{
+    idempotencyKey:'verifier-adaptive:'+n.trigger_event_id+':'+n.verdict_receipt_sha256,retentionSeconds:86400
+   });
+   if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('VERIFIER_ADAPTIVE_CHECK_DELIVERY_NOT_ACKNOWLEDGED');
+  }
+ }
+ // Advisory content belongs in the Ledger, not queue responses or logs.
+ return {status:result.status,execution_authorized:false};
+}
+
+// An authenticated transport can wake only the exact standing schedule the
+// private Ledger has already pinned. A notice carries no execution authority.
+export const STANDING_INQUIRY_WAKE_KIND='EXACT_STANDING_CAPABILITY_INQUIRY';
+const standingIds=['owner_id','event_id','claim_id'];
+const standingHashes=['schedule_binding_sha256','authority_receipt_sha256'];
+const standingKeys=[...standingIds,...standingHashes,'evidence_fingerprint'];
+const standingHash=/^sha256:[a-f0-9]{64}$/;
+const standingEvidence=/^[a-f0-9]{64}$/;
+const standingUUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const standingNoAuthority=r=>r?.original_job_created===false&&r?.verified_current_gap===false&&
+ r?.execution_authorized===false&&r?.installation_authorized===false&&r?.production_changed===false;
+function standingIdentity(value){
+ if(!value||!standingIds.every(k=>standingUUID.test(value[k]??''))||
+   !standingHashes.every(k=>standingHash.test(value[k]??''))||
+   !standingEvidence.test(value.evidence_fingerprint??''))return null;
+ return Object.freeze(Object.fromEntries(standingKeys.map(k=>[k,value[k]])));
+}
+
+export async function dispatchGovernedStandingCapabilityInquiry({schedule,readExactSchedule,publish}={}){
+ if(!standingUUID.test(schedule?.owner_id??'')||!standingUUID.test(schedule?.claim_id??'')||
+   !standingEvidence.test(schedule?.evidence_fingerprint??'')||
+   typeof readExactSchedule!=='function'||typeof publish!=='function')
+  throw Error('STANDING_INQUIRY_PUBLISH_SCOPE_REQUIRED');
+ const locator=Object.freeze({owner_id:schedule.owner_id,claim_id:schedule.claim_id,
+  evidence_fingerprint:schedule.evidence_fingerprint});
+ const current=await readExactSchedule(locator);
+ const identity=standingIdentity(current);
+ if(!identity||current.status!=='EXACT_STANDING_INQUIRY_DELIVERY_READY'||
+   !standingNoAuthority(current)||!Object.entries(locator).every(([k,v])=>identity[k]===v)||
+   (schedule.expected_event_id!=null&&identity.event_id!==schedule.expected_event_id))
+   return {status:'STANDING_INQUIRY_NOT_ADMITTED',execution_authorized:false};
+ const sent=await publish({...identity,kind:STANDING_INQUIRY_WAKE_KIND},{
+  idempotencyKey:'standing-inquiry:'+identity.event_id,retentionSeconds:86400
+ });
+ if(typeof sent?.messageId!=='string'||!sent.messageId)
+  throw Error('STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ return {status:'STANDING_INQUIRY_DELIVERY_ACCEPTED',event_id:identity.event_id,execution_authorized:false};
+}
+
+export async function routeGovernedStandingCapabilityInquiry({delivery,invokeLedger,run,workerLeaseId}={}){
+ const identity=standingIdentity(delivery);
+ if(!identity||delivery.kind!==STANDING_INQUIRY_WAKE_KIND||
+   Object.keys(delivery).length!==standingKeys.length+1||
+   !standingUUID.test(workerLeaseId??'')||typeof invokeLedger!=='function'||typeof run!=='function')
+  return {status:'STANDING_INQUIRY_DELIVERY_REJECTED',execution_authorized:false};
+ const scope=Object.freeze({...identity,worker_lease_id:workerLeaseId});
+ let held=false;
+ const broker=async(operation,fields)=>{
+  if(!['readback','claim','authorize','record'].includes(operation)||
+   !Object.entries(scope).every(([k,v])=>fields?.[k]===v))
+   throw Error('STANDING_INQUIRY_BROKER_SCOPE_MISMATCH');
+  const value=await invokeLedger(operation,fields);
+  if(value?.status==='EXACT_STANDING_INQUIRY_BUSY')throw Error(value.status);
+  if(value?.status==='EXACT_STANDING_INQUIRY_HELD'&&standingNoAuthority(value)&&
+    Object.entries(scope).every(([k,v])=>value[k]===v))held=true;
+  return value;
+ };
+ let result;
+ try{result=await run({scope,broker});}
+ catch(err){
+  if(held)return {status:'EXACT_STANDING_INQUIRY_HELD',execution_authorized:false};
+  throw err;
+ }
+ if(result?.status==='OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED'&&
+    standingHash.test(result.inquiry_receipt_sha256??'')&&standingNoAuthority(result))
+  return {status:result.status,execution_authorized:false};
+ if(result?.status==='EXACT_STANDING_INQUIRY_HELD'&&standingNoAuthority(result)&&held)
+  return {status:result.status,execution_authorized:false};
+ // An uncertain reply is not durable completion or a definitive denial.
+ // The authenticated queue may redeliver; the Ledger fences replay.
+ throw Error('STANDING_INQUIRY_RESULT_UNCONFIRMED');
+}
+
+export const STANDING_SCHEDULE_COMMIT_KIND='COMMIT_EXACT_STANDING_CAPABILITY_SCHEDULE';
+const standingCommitKeys=['owner_id','claim_id','evidence_fingerprint','intent_id'];
+function standingCommitIdentity(value){
+ if(!value||!['owner_id','claim_id','intent_id'].every(k=>standingUUID.test(value[k]??''))||
+   !standingEvidence.test(value.evidence_fingerprint??''))return null;
+ return Object.freeze(Object.fromEntries(standingCommitKeys.map(k=>[k,value[k]])));
+}
+
+export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish,stageOriginalParent}={}){
+ if(!proposal||(stageOriginalParent===undefined?typeof invokeIntent!=='function':typeof stageOriginalParent!=='function')||
+   typeof publish!=='function')throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
+ const locator=Object.freeze({owner_id:proposal.p_owner_id,claim_id:proposal.p_claim_id,
+  evidence_fingerprint:proposal.p_evidence_fingerprint});
+ // With a durable parent, staging and linking are a single Ledger write.
+ // Losing its reply must not strand an intent between two operations.
+ const staged=stageOriginalParent===undefined?
+  await invokeIntent('stage',{...locator,proposal}):await stageOriginalParent(proposal);
+ const identity=standingCommitIdentity(staged);
+ if(!identity||staged.status!==(stageOriginalParent===undefined?
+   'EXACT_STANDING_SCHEDULE_INTENT_STAGED':'EXACT_STANDING_SCHEDULE_PARENT_BOUND')||
+   !standingNoAuthority(staged)||!Object.entries(locator).every(([k,v])=>identity[k]===v))
+   return {status:'STANDING_SCHEDULE_INTENT_NOT_ADMITTED',execution_authorized:false};
+ return publishStandingScheduleIdentity(identity,publish);
+}
+
+async function publishStandingScheduleIdentity(identity,publish){
+ const queued=await publish({...identity,kind:STANDING_SCHEDULE_COMMIT_KIND},{
+  // Distinct from the downstream inquiry notice. Both identities are exact,
+  // stable across retries, and scoped to the same committed original.
+  idempotencyKey:'standing-schedule:'+identity.intent_id,retentionSeconds:86400
+ });
+ if(typeof queued?.messageId!=='string'||!queued.messageId)
+  throw Error('STANDING_SCHEDULE_INTENT_PUBLICATION_UNCONFIRMED');
+ return {status:'STANDING_SCHEDULE_COMMIT_ACCEPTED',intent_id:identity.intent_id,execution_authorized:false};
+}
+
+// The authenticated original business-observation delivery owns the retry
+// boundary until its exact, already-staged standing handoff is accepted.
+export async function recoverGovernedStandingScheduleParent({delivery,readExact,publish}={}){
+ if(delivery?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(delivery).length!==5||
+   !standingUUID.test(delivery.owner_id??'')||!standingUUID.test(delivery.event_id??'')||
+   !standingHash.test(delivery.evidence_receipt_sha256??'')||
+   typeof delivery.source_ref!=='string'||!/^provider:[a-z][a-z0-9-]{1,63}:/.test(delivery.source_ref)||
+   typeof readExact!=='function'||typeof publish!=='function')return null;
+ const bound=await readExact(delivery);
+ if(bound==null)return null;
+ const identity=standingCommitIdentity(bound);
+ if(!identity||bound.status!=='EXACT_STANDING_SCHEDULE_PARENT_BOUND'||!standingNoAuthority(bound)||
+   identity.owner_id!==delivery.owner_id||bound.parent_event_id!==delivery.event_id||
+   bound.parent_evidence_receipt_sha256!==delivery.evidence_receipt_sha256)
+   throw Error('STANDING_SCHEDULE_ORIGINAL_PARENT_UNCONFIRMED');
+ return publishStandingScheduleIdentity(identity,publish);
+}
+
+export async function routeGovernedStandingScheduleCommit({delivery,invokeIntent,publishInquiry}={}){
+ const scope=standingCommitIdentity(delivery);
+ if(!scope||delivery.kind!==STANDING_SCHEDULE_COMMIT_KIND||
+   Object.keys(delivery).length!==standingCommitKeys.length+1||
+   typeof invokeIntent!=='function'||typeof publishInquiry!=='function')
+   return {status:'STANDING_SCHEDULE_COMMIT_REJECTED',execution_authorized:false};
+ const result=await invokeIntent('commit',scope);
+ if(!standingNoAuthority(result))throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_INTENT_HELD')
+  return {status:result.status,execution_authorized:false};
+ if(!Object.entries(scope).every(([k,v])=>result[k]===v)||!standingUUID.test(result.event_id??''))
+  throw Error('STANDING_SCHEDULE_ORIGINAL_UNCONFIRMED');
+ if(result.status==='EXACT_STANDING_SCHEDULE_ALREADY_DELIVERED')
+  return {status:result.status,execution_authorized:false};
+ if(result.status!=='EXACT_STANDING_SCHEDULE_COMMITTED')
+  throw Error('STANDING_SCHEDULE_COMMIT_UNCONFIRMED');
+ // ACK the authenticated parent message only after the child queue accepts
+ // the exact pinned event. A crash here causes the parent to be redelivered;
+ // commit is read back for that exact intent, never a second schedule.
+ const sent=await publishInquiry({owner_id:scope.owner_id,claim_id:scope.claim_id,
+  evidence_fingerprint:scope.evidence_fingerprint,expected_event_id:result.event_id});
+ if(sent?.status!=='STANDING_INQUIRY_DELIVERY_ACCEPTED'||sent.event_id!==result.event_id||
+   sent.execution_authorized!==false)
+   throw Error('STANDING_INQUIRY_PUBLICATION_UNCONFIRMED');
+ return {status:sent.status,execution_authorized:false};
 }
