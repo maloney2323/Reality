@@ -83,6 +83,7 @@ export async function configureIsolatedExternalUniverse({
   const standingInquiry=standingByOwner.size?{
    admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
    invokeIntent,
+   readOriginalParent:delivery=>invokeLedger('standing_recover',delivery),
    publishInquiry:schedule=>publishStandingInquiry(schedule),
    async invokeLedger(phase,fields){
     const db=lookupStandingDb(fields.owner_id);
@@ -104,7 +105,16 @@ export async function configureIsolatedExternalUniverse({
     publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
    });
   };
-  const queueStandingSchedule=proposal=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+  const queueStandingSchedule=(proposal,{originalParent}={})=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+   ...(originalParent?{bindOriginalParent:async identity=>{
+    if(Object.keys(originalParent).length!==5||originalParent.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||
+     originalParent.owner_id!==identity.owner_id)return null;
+    const bound=await invokeLedger('standing_bind',{...originalParent,
+     claim_id:identity.claim_id,evidence_fingerprint:identity.evidence_fingerprint,intent_id:identity.intent_id});
+    if(bound?.parent_event_id!==originalParent.event_id||
+     bound?.parent_evidence_receipt_sha256!==originalParent.evidence_receipt_sha256)return null;
+    return bound;
+   }}:{}),
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
   return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,

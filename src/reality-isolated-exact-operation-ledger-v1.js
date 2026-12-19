@@ -22,10 +22,13 @@ export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=D
   const correction=payload?.kind==='VERIFIED_VERDICT_CORRECTION';
   const recheck=payload?.kind==='VERIFIER_RECHECK_CANDIDATE';
   const ready=phase==='recheck_ready';
+  const standing=phase==='standing_recover'||phase==='standing_bind';
   if(until<=now()||
     (recheck || ready ? config.publish_verifier_rechecks!==true ||
      (recheck? !recheckPhases.has(phase):payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION') :
-     !phases.has(phase)||(!correction&&payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'))||
+     standing?(system==='reality-release'||config.standing_capability_inquiry!==true||
+      payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION') :
+      !phases.has(phase)||(!correction&&payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'))||
     payload.owner_id!==owner||payload.source_ref!==source_ref||
     (correction?(payload.affected_event_id!==event||!uuid.test(payload.event_id??'')||
      !sha.test(payload.evidence_receipt_sha256??'')):(payload.event_id!==event||payload.evidence_receipt_sha256!==receipt)))return null;
