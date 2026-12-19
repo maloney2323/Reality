@@ -35,9 +35,11 @@ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-g
  REALITY_CHAT_RECEIPT_HMAC_KEY:'fixture-secret-used-only-for-tests',REALITY_UNIVERSE_PERSISTENCE_KEY:'fixture-only',
  REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,
  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url};
+const useExistingPreview=process.env.PPF_QUALIFY_EXISTING_PREVIEW==='1';
 const configured={REALITY_ISOLATE_GITHUB_DISCOVERY:'1',REALITY_ISOLATE_PPF_OPENAI_TRIAL:JSON.stringify({
- trial,owner,attestation:att,count_is_free:true
-}),REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:'sk-fixture_not_a_provider_key'};
+ trial,owner,attestation:att,count_is_free:true,
+ ...(useExistingPreview?{credential_source:'EXISTING_ISOLATED_PREVIEW',provider_project:'proj_fixture_isolate'}:{})
+}),[useExistingPreview?'REALITY_STANDALONE_OPENAI_API_KEY':'REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY']:'sk-fixture_not_a_provider_key'};
 const origin='https://consent-fixture.example';
 
 test('Actual signed-in Chat records exact separate consent and withdraws even after cap binding',async()=>{
