@@ -48,6 +48,7 @@ export async function configureIsolatedExternalUniverse({
   const auth=privateChatConfig(env);
   const byEvent=new Map();
   const standingByOwner=new Map();
+  const standingByEvent=new Map();
   // A later observation can reuse verified experience without rotating the
   // first observation out of the host. No notice can add or widen a binding.
   for(const exact of bindings){
@@ -58,9 +59,12 @@ export async function configureIsolatedExternalUniverse({
    const bound=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
    if(!bound)throw unavailable();
    byEvent.set(key,bound);
-   if(typeof exact.source_system==='string'&&exact.source_system!=='reality-release'&&exact.standing_capability_inquiry===true)
-    if(!standingByOwner.has(exact.owner)||standingByOwner.get(exact.owner).expires<Date.parse(exact.expires_at))
-     standingByOwner.set(exact.owner,{db,expires:Date.parse(exact.expires_at)});
+   if(typeof exact.source_system==='string'&&exact.source_system!=='reality-release'&&exact.standing_capability_inquiry===true){
+    const expires=Date.parse(exact.expires_at);
+    standingByEvent.set(key,{db,expires,source_ref:exact.source_ref,receipt:exact.receipt});
+    if(!standingByOwner.has(exact.owner)||standingByOwner.get(exact.owner).expires<expires)
+     standingByOwner.set(exact.owner,{db,expires});
+   }
   }
   const invokeLedger=(phase,payload)=>{
    if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
@@ -83,6 +87,7 @@ export async function configureIsolatedExternalUniverse({
   const standingInquiry=standingByOwner.size?{
    admitsOwner:owner=>Boolean(lookupStandingDb(owner)),
    invokeIntent,
+   readOriginalParent:delivery=>invokeLedger('standing_recover',delivery),
    publishInquiry:schedule=>publishStandingInquiry(schedule),
    async invokeLedger(phase,fields){
     const db=lookupStandingDb(fields.owner_id);
@@ -104,7 +109,20 @@ export async function configureIsolatedExternalUniverse({
     publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
    });
   };
-  const queueStandingSchedule=proposal=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+  const queueStandingSchedule=(proposal,{originalParent}={})=>queueGovernedStandingScheduleCommit({proposal,invokeIntent,
+   ...(originalParent?{stageOriginalParent:async exactProposal=>{
+    if(Object.keys(originalParent).length!==5||originalParent.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||
+     originalParent.owner_id!==exactProposal.p_owner_id)return null;
+    const binding=standingByEvent.get(originalParent.owner_id+':'+originalParent.event_id);
+    if(!binding||binding.expires<=now()||binding.source_ref!==originalParent.source_ref||
+     binding.receipt!==originalParent.evidence_receipt_sha256)return null;
+    const bound=await shiftRpc(binding.db,'reality_exact_standing_schedule_intent_v1',{
+     p_operation:'stage_bound',p_request:{...originalParent,proposal:exactProposal}
+    },{fetchImpl});
+    if(bound?.parent_event_id!==originalParent.event_id||
+     bound?.parent_evidence_receipt_sha256!==originalParent.evidence_receipt_sha256)return null;
+    return bound;
+   }}:{}),
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
   return {publishStandingInquiry,queueStandingSchedule,callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,standingInquiry,

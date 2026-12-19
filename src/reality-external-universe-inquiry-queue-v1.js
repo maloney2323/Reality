@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {EXTERNAL_OUTCOME_TOPIC} from './reality-independent-external-outcome-readback-v1.js';
-import {stimulateStandaloneUniverse,dispatchGovernedVerifierRechecks,routeGovernedVerifierRecheck,VERIFIER_RECHECK_WAKE_KIND,routeGovernedStandingCapabilityInquiry,STANDING_INQUIRY_WAKE_KIND,routeGovernedStandingScheduleCommit,STANDING_SCHEDULE_COMMIT_KIND} from './reality-governed-auto-trigger-v1.0.js';
+import {stimulateStandaloneUniverse,dispatchGovernedVerifierRechecks,routeGovernedVerifierRecheck,VERIFIER_RECHECK_WAKE_KIND,routeGovernedStandingCapabilityInquiry,STANDING_INQUIRY_WAKE_KIND,routeGovernedStandingScheduleCommit,STANDING_SCHEDULE_COMMIT_KIND,recoverGovernedStandingScheduleParent} from './reality-governed-auto-trigger-v1.0.js';
 
 export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidence-v1';
 
@@ -36,6 +36,9 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
      (correction&&!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(affected_event_id??''))||
      (!correction&&Object.hasOwn(delivery,'affected_event_id')))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
+  if(!correction&&typeof standingInquiry?.readOriginalParent==='function')
+   await recoverGovernedStandingScheduleParent({delivery:wake,readExact:standingInquiry.readOriginalParent,
+    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});
   const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
   return stimulateStandaloneUniverse({delivery:wake,now,review,selectEvidence,readFreshEvidence,
    claimExact:async scope=>{
