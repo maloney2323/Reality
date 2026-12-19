@@ -62,7 +62,7 @@ function fixture({gap=false}={}){
        reconsider_if:'A floor plan or an independent walk-through clarifies inbound access.',evidence_ids:['evidence_1'],temporal_links:[{from:'PRESENT',to:'FUTURE',
         assessment:'The proposed location may change how staff reach the printer.',evidence_ids:['evidence_1']}]}]}}:{
      reason:expected?'The planned check can inform when the handover begins.':'A Calendar move does not establish the outcome.',
-     evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]}},
+     evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]}}),
      check_basis:{value:'NO_MATERIAL_CHANGE',mode:'defer',next_step:'',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]},
      ...(expected?{forecast:{success_probability:0.7,expected_from:time(40000),expected_by:time(70000),
       decision_before:time(20000),decision_value:'Leave time to review the acceptance result.',
