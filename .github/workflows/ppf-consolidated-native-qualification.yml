@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f26e9641644d62d161e1d1ebe0ce7ad9619af7f1
+          ref: f3df1a3cd88e251388a381f2a2c75af3263d9a12
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "f26e9641644d62d161e1d1ebe0ce7ad9619af7f1"
+        run: test "$(git rev-parse HEAD)" = "f3df1a3cd88e251388a381f2a2c75af3263d9a12"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -106,6 +106,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-producer-v1.sql
           node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
           node --test test/reality-exact-signed-employee-inquiry-v1.test.js
+      - name: Verify exact historical source review through authenticated Reality Chat
+        run: node --test test/reality-ppf-historical-source-chat-review-v1.test.js test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-isolated-ppf-release-scope-v1.test.js
       - name: Verify existing exact scheduled evidence handoff without provider calls
         shell: bash
         run: |
@@ -216,7 +218,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f26e9641644d62d161e1d1ebe0ce7ad9619af7f1
+          ref: f3df1a3cd88e251388a381f2a2c75af3263d9a12
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
