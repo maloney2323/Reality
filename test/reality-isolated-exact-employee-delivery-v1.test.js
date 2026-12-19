@@ -138,3 +138,39 @@ test('actual isolated queue configuration reaches only the existing exact Ledger
  await assert.rejects(configureIsolatedExternalUniverse({...wiring,env:{...env,VERCEL_ENV:'production'}}),
   /NOT_CONFIGURED/);
 });
+
+test('authenticated employee ingress admits one durable parent and redelivery recovers the same child after a dropped send',async()=>{
+ const x=event(7);
+ const cap=hash('reality-employee-work:'+config.delivery_seed+':'+x.event_id);
+ let accepted=false, interrupt=true, brokerCalls=0;
+ const sends=[];
+ const queue={handleNodeCallback:fn=>fn,async send(topic,notice,options){
+  sends.push({notice,options});
+  if(notice.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&interrupt){
+   interrupt=false;throw Error('simulated dropped child queue acceptance');
+  }
+  return {messageId:'fixture-accepted'};
+ }};
+ const broker=bindIsolatedExactEmployeeDelivery({config,auth,db,queue,now:()=>at,async fetchImpl(endpoint,{body}){
+  assert.match(endpoint,/reality_isolated_exact_employee_publication_v1$/);
+  brokerCalls++;
+  const result=JSON.parse(body);
+  assert.equal(result.p_capability,cap);
+  assert.deepEqual(result.p_payload,x);
+  if(result.p_phase==='ack')accepted=true;
+  return {ok:true,json:async()=>({status:accepted?'EXACT_EMPLOYEE_EVENT_PUBLISHED':'EXACT_EMPLOYEE_EVENT_PENDING',
+   delivery:x,execution_authorized:false})};
+ }});
+ assert.equal(await broker.enqueue(x,'0'.repeat(64)),null);
+ assert.equal(brokerCalls,0);
+ assert.equal((await broker.enqueue(x,cap)).status,'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED');
+ assert.equal(sends[0].options.idempotencyKey,'employee-evidence-publication:'+x.event_id);
+ const worker=bindExternalUniverseEvidenceQueue({queue,invokeLedger:()=>assert.fail('publication is not a model call'),
+  publishEmployeeEvidence:broker.publish,now:()=>at});
+ await assert.rejects(worker(sends[0].notice,metadata),/dropped child queue acceptance/);
+ assert.equal(accepted,false);
+ assert.equal((await worker(sends[0].notice,metadata)).status,'EXACT_EMPLOYEE_EVENT_PUBLISHED');
+ assert.deepEqual(sends[1],sends[2]);
+ await worker(sends[0].notice,metadata);
+ assert.equal(sends.length,3);
+});

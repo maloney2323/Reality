@@ -1,9 +1,11 @@
-import {createHash} from 'node:crypto';
+import {createHash,timingSafeEqual} from 'node:crypto';
 import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const sha=/^sha256:[0-9a-f]{64}$/;
 const source=/^provider:reality-employee-work:[0-9a-f]{64}$/;
+export const EMPLOYEE_PUBLICATION_KIND='GOVERNED_EMPLOYEE_EVIDENCE_PUBLICATION';
+const topic='reality-universe-external-evidence-v1';
 const phases=new Set(['claim','read','record']);
 
 // The existing exact broker remains the authority. Deriving the delivery
@@ -15,12 +17,13 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
     !Number.isFinite(until)||until<=now()||db?.strictSecrets!==true||
     db.project!=='txqgqqievsttobujcsli'||db.url!==auth?.url||
     auth?.url!=='https://'+db.project+'.supabase.co'||!db.secretKey||typeof fetchImpl!=='function')return null;
+ const derive=event=>createHash('sha256').update('reality-employee-work:'+delivery_seed+':'+event).digest('hex');
  const invokeEmployee=(phase,payload)=>{
   if(until<=now()||(!phases.has(phase)&&!['publish','ack'].includes(phase))||payload?.owner_id!==owner||
     !source.test(payload?.source_ref??'')||!sha.test(payload?.evidence_receipt_sha256??''))return null;
   const event=payload.kind==='VERIFIED_VERDICT_CORRECTION'?payload.affected_event_id:payload.event_id;
   if(!uuid.test(event??''))return null;
-  const attestation=createHash('sha256').update('reality-employee-work:'+delivery_seed+':'+event).digest('hex');
+  const attestation=derive(event);
   if(phase==='publish'||phase==='ack'){
    if(payload.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||Object.keys(payload).length!==5)return null;
    return (async()=>{
@@ -46,7 +49,7 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
   if(!same(pending,notice))return null;
   if(pending.status==='EXACT_EMPLOYEE_EVENT_PUBLISHED')return pending;
   if(pending.status!=='EXACT_EMPLOYEE_EVENT_PENDING')return null;
-  const sent=await queue.send('reality-universe-external-evidence-v1',pending.delivery,{
+  const sent=await queue.send(topic,pending.delivery,{
    idempotencyKey:'external-universe-evidence:'+notice.event_id,retentionSeconds:86400
   });
   if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('EXACT_EMPLOYEE_PUBLICATION_UNCONFIRMED');
@@ -55,5 +58,19 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
    throw Error('EXACT_EMPLOYEE_PUBLICATION_ACK_UNCONFIRMED');
   return ack;
  };
- return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish});
+ const enqueue=typeof queue?.send!=='function'?null:async(notice,cap)=>{
+  if(notice?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||!uuid.test(notice.event_id??'')||
+   typeof cap!=='string'||!/^[a-f0-9]{64}$/.test(cap)||!timingSafeEqual(Buffer.from(cap,'hex'),Buffer.from(derive(notice.event_id),'hex')))
+   return null;
+  const pending=await invokeEmployee('publish',notice);
+  if(!same(pending,notice))return null;
+  if(pending.status==='EXACT_EMPLOYEE_EVENT_PENDING'){
+   const sent=await queue.send(topic,{...pending.delivery,kind:EMPLOYEE_PUBLICATION_KIND},{
+    idempotencyKey:'employee-evidence-publication:'+notice.event_id,retentionSeconds:86400
+   });
+   if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('EXACT_EMPLOYEE_PARENT_UNCONFIRMED');
+  }else if(pending.status!=='EXACT_EMPLOYEE_EVENT_PUBLISHED')return null;
+  return {status:'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED',execution_authorized:false};
+ };
+ return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue});
 }

@@ -52,12 +52,14 @@
    const githubEvidenceIntake=githubConfigured?bindIsolateGitHubDiscoveryIntake({trial,queue,fetchImpl,now,
     db:readDatabase({user_id:trial.owner,config:auth},env)}):undefined;
    if(githubConfigured&&!githubEvidenceIntake)throw unavailable();
-@@ -244,7 +257,7 @@
+@@ -244,8 +257,8 @@
     }}:{}),
     publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
    });
 -  return {publishStandingInquiry,queueStandingSchedule,...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-+  return {publishStandingInquiry,queueStandingSchedule,...(employee?{publishEmployeeEvidence:employee.publish}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-    callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,
+-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,
++  return {publishStandingInquiry,queueStandingSchedule,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
++   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,publishEmployeeEvidence:employee?.publish??undefined,
     judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
      (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
+    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
