@@ -6,550 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  qualify:
-    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: qualification-fixture-only
-          POSTGRES_DB: reality_consolidated_ppf_fixture
-        ports: [5432:5432]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 15
-    env:
-      PGHOST: 127.0.0.1
-      PGPORT: '5432'
-      PGUSER: postgres
-      PGPASSWORD: qualification-fixture-only
-      PGDATABASE: reality_consolidated_ppf_fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Run combined Calendar, forecast, correction and actual owner feed fixtures
-        if: ${{ !cancelled() }}
-        run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
-      - name: Verify disposable target and run combined native fixtures
-        if: ${{ !cancelled() }}
-        run: |
-          test "$PGHOST" = 127.0.0.1
-          test "$PGDATABASE" = reality_consolidated_ppf_fixture
-          createdb reality_exact_standing_inquiry_delivery
-          PGDATABASE=reality_exact_standing_inquiry_delivery psql -X -v ON_ERROR_STOP=1 -v standing_host_fixture=1 -f test/reality-exact-standing-capability-inquiry-broker-v1.sql
-          PGDATABASE=reality_exact_standing_inquiry_delivery node test/reality-exact-standing-capability-inquiry-delivery-v1.mjs
-      - name: Exercise the integrated trigger, verifier, cleaner and learning routes without providers
-        if: ${{ !cancelled() }}
-        run: |
-          node --test \
-            test/reality-exact-standing-capability-inquiry-v1.test.js \
-            test/reality-external-universe-inquiry-queue-v1.test.js \
-            test/reality-isolated-external-universe-host-v1.test.js \
-            test/reality-isolated-verified-correction-queue-v1.test.js \
-            test/reality-independent-verifier-recheck-v1.test.js \
-            test/reality-standalone-universe-wake-v1.test.js \
-            test/reality-governed-fragmented-signal-cleaner-v0.1.test.js \
-            test/reality-ppf-isolate-current-causal-basis.test.js \
-            test/reality-ppf-isolate-independent-readback.test.js \
-            test/reality-ppf-isolate-signal-learning-handoff.test.js
-      - name: Check existing Ledger and Continuity contracts
-        if: ${{ !cancelled() }}
-        run: |
-          node --test \
-            test/reality-operation-ledger-v1.0.test.js \
-            test/reality-governed-operation-proof-v1.0.test.js \
-            test/reality-universe-context-handoff-v1.0.test.js \
-            test/reality-native-universe-persistence-v1.0.test.js \
-            test/reality-continuity-seam-repair-v0.1.test.js
-
-      - name: Reconfirm the exact installation source before the broader Ledger gate
-        if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "aff8ec162fe39e677a55a9e2bff1f2fefb1ad241"
-      - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
-        if: ${{ !cancelled() }}
-        run: |
-          test "$PGHOST" = 127.0.0.1
-          test "$PGDATABASE" = reality_consolidated_ppf_fixture
-          createdb reality_exact_employee_inquiry_ledger_smoke
-          export PGDATABASE=reality_exact_employee_inquiry_ledger_smoke
-          psql -X -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE SCHEMA reality_internal;
-          DO $$ BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
-          END $$;
-          SQL
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
-          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
-          # Install the real event/subscription schema; their writers are outside this disposable test.
-          sed '/^CREATE OR REPLACE FUNCTION/,$d' supabase/migrations/20261123235957_final_loop_event_driven_resume_shadow_v1.sql | psql -X -v ON_ERROR_STOP=1
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-delegation-v1.sql
-          sed '/^CREATE OR REPLACE FUNCTION\|^create or replace function/,$d' supabase/migrations/20261104_governed_employee_shift_queue_v1.sql | psql -X -v ON_ERROR_STOP=1
-          sed '/^CREATE OR REPLACE FUNCTION\|^create or replace function/,$d' supabase/migrations/20261119040000_bounded_preview_shift_worker_wake.sql | psql -X -v ON_ERROR_STOP=1
-          sed '/^CREATE OR REPLACE FUNCTION\|^create or replace function/,$d' supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql | psql -X -v ON_ERROR_STOP=1
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-signed-delivery-v1.sql
-          psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-employee-inquiry-transport-fixture-v1.sql
-          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_qualifier_receipt_change_v1()/,/^REVOKE ALL ON FUNCTION reality_internal.on_final_loop_qualifier_receipt_change_v1/p' supabase/migrations/20261123235957_final_loop_event_driven_resume_shadow_v1.sql | psql -X -v ON_ERROR_STOP=1
-          psql -X -v ON_ERROR_STOP=1 -c 'CREATE TRIGGER reality_final_loop_resume_on_qualification_change_v1 AFTER UPDATE OF reconciliation_receipt_sha256 ON reality_internal.owner_continuity_qualification_routes_v1 FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_qualifier_receipt_change_v1();'
-          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-producer-v1.sql
-          node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
-          node --test test/reality-exact-signed-employee-inquiry-v1.test.js
-      - name: Verify prospective mixed-source Universe through the actual isolated host
-        if: ${{ !cancelled() }}
-        run: node --test test/reality-universe-prospective-host-routing-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
-      - name: Prove exact selected discovery explanation through existing authenticated Chat
-        if: ${{ !cancelled() }}
-        run: node --test test/reality-selected-discovery-chat-v1.test.js
-      - name: Exercise actual historical verifier host and exact Universe admission boundary
-        if: ${{ !cancelled() }}
-        run: node --test test/reality-ppf-historical-verifier-host-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
-      - name: Verify exact historical source review through authenticated Reality Chat
-        if: ${{ !cancelled() }}
-        run: node --test test/reality-ppf-historical-source-chat-review-v1.test.js test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-isolated-ppf-release-scope-v1.test.js
-      - name: Verify exact historical source grants and pre-outcome projection in separate disposable databases
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          test "$PGDATABASE" = reality_consolidated_ppf_fixture
-          createdb reality_ppf_history_isolate
-          createdb reality_ppf_history_benchmark
-          PGDATABASE=reality_ppf_history_isolate psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-historical-isolate-source-v1.pg.sql
-          PGDATABASE=reality_ppf_history_benchmark psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-historical-benchmark-source-v1.pg.sql
-          createdb reality_ppf_history_isolate_integration
-          createdb reality_ppf_history_benchmark_integration
-          PPF_HISTORICAL_NATIVE_FIXTURE=1 node --test test/reality-ppf-historical-source-chat-review-v1.test.js
-      - name: Verify existing exact scheduled evidence handoff without provider calls
-        shell: bash
-        run: |
-          awk '/^CREATE OR REPLACE FUNCTION (public.reality_claim_canonical_governed_wake_v1|reality_internal.notify_final_loop_governed_trigger_v1|reality_internal.on_final_loop_governed_wake_v1|reality_internal.canonical_worker_release_scope_current_v1)\(/{active=1} active{print} active && /^END \$function\$;/{active=0}' \
-            sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-effect-transport-functions.sql
-          awk '/^CREATE OR REPLACE FUNCTION public.reality_record_review_release_alias_observation_v1\(/{active=1} active{print} active && /^END \$fn\$;/{exit}' \
-            sql/reality-final-loop-source-admission-broker-v1.sql >/tmp/reality-effect-alias-observation.sql
-          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_maintenance_target_review_release_v1\(/{active=1} active{print} active && /^END \$review_release\$;/{exit}' \
-            sql/reality-exact-maintenance-install-target-review-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
-          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_saved_chat_ci_release_v1\(/{active=1} active{print} active && /^END \$qualified\$;/{exit}' \
-            sql/reality-exact-saved-chat-ci-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
-          js_result=0
-          node --test test/reality-exact-qualified-evidence-delivery-v1.test.js || js_result=$?
-          awk 'index($0,"create or replace function public.reality_record_qualified_employee_evidence_job_v1(")==1{active=1} active{print} active && index($0,"end $fn$;")==1{exit}' \
-            supabase/migrations/20261117_automatic_qualified_employee_evidence_work_v1.sql >/tmp/reality-scheduled-canonical-record.sql
-          test -s /tmp/reality-scheduled-canonical-record.sql
-          createdb reality_exact_scheduled_evidence
-          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
-            -f test/reality-exact-scheduled-evidence-broker-v1.sql
-          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
-            -f /tmp/reality-effect-transport-functions.sql \
-            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
-            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
-            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
-            -f sql/reality-exact-scheduled-evidence-wake-stage-v1.sql \
-            -f /tmp/reality-effect-alias-observation.sql \
-            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
-            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
-            -f test/reality-exact-scheduled-evidence-signed-transport-v1.sql
-          exit "$js_result"
-      - name: Run the unchanged employee inquiry worker tests
-        if: ${{ !cancelled() }}
-        run: node --test test/reality-dynamic-employee-inquiry-worker-v1.test.js
-      - name: Run the existing broader Ledger behavior gate on the pinned source
-        if: ${{ !cancelled() }}
-        id: node_tests
-        shell: bash
-        run: |
-          # The frozen #201 holdout imports a candidate staged by its dedicated
-          # workflow. Use the same checked-in fixture here without installing it
-          # into the application or changing the frozen assertions.
-          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
-          test ! -e "$candidate" && test ! -L "$candidate"
-          log="$(mktemp)"
-          trap 'rm -f -- "$candidate" "$log"' EXIT
-          mkdir -p "$(dirname "$candidate")"
-          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
-          result=0
-          # These exact candidate-only holdouts are immutable. The existing
-          # frozen-original workflow requires RED while this capability is
-          # deliberately absent. Prove that same missing-module result here;
-          # do not report the holdouts as passed or install a stand-in.
-          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
-          if [[ -e "$capability" || -L "$capability" ]]; then
-            npm test >"$log" 2>&1 || result=$?
-          else
-            holdouts=(
-              test/reality-business-value-execution-receipt-holdout-v1.test.js
-              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
-            )
-            for holdout in "${holdouts[@]}"; do
-              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
-                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
-              fi
-              cat "$log"
-              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
-              grep -Eq '^# fail 1$' "$log"
-              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
-            done
-            tests=()
-            for test_file in test/*.test.js; do
-              case "$test_file" in
-                "${holdouts[0]}"|"${holdouts[1]}") ;;
-                *) tests+=("$test_file") ;;
-              esac
-            done
-            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
-          fi
-          if [ "$result" -ne 0 ]; then
-            # Keep failure evidence accessible even when the full TAP output
-            # exceeds the job-log reader limit. Do not change any test or exit status.
-            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
-                 lines>0 { print substr($0,1,400); lines-- }
-                 /^# (tests|pass|fail|skipped) / { print }' "$log"
-            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
-              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
-            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
-          else
-            tail -n 12 "$log"
-          fi
-          exit "$result"
-
-  inquiry-record-transaction:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: inquiry-fixture-only
-          POSTGRES_DB: reality_employee_inquiry
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Qualify atomic owner objective and inquiry evidence recording
-        env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: inquiry-fixture-only
-          PGDATABASE: reality_employee_inquiry
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-owner-time-observations-v1.sql
-          mission_root="$(node --input-type=module -e "import {personalAccountMissionScope as scope} from './src/reality-personal-goal-readback-v0.1.js'; import {continuityUuidFromSource as id} from './src/reality-continuity-spine-v2.0.js'; console.log(id(scope({userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}).root));")"
-          psql -X -v ON_ERROR_STOP=1 -v mission_root="$mission_root" -f test/reality-employee-inquiry-atomic-objective-basis-v1.sql
-
-  installed-baseline-ledger:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: cbb90ec8e9925263aba20dafb2c8083ed29ab650
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Confirm the baseline is the exact hosted source
-        run: test "$(git rev-parse HEAD)" = "cbb90ec8e9925263aba20dafb2c8083ed29ab650"
-      - name: Run npm test
-        id: node_tests
-        shell: bash
-        run: |
-          # The frozen #201 holdout imports a candidate staged by its dedicated
-          # workflow. Use the same checked-in fixture here without installing it
-          # into the application or changing the frozen assertions.
-          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
-          test ! -e "$candidate" && test ! -L "$candidate"
-          log="$(mktemp)"
-          trap 'rm -f -- "$candidate" "$log"' EXIT
-          mkdir -p "$(dirname "$candidate")"
-          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
-          result=0
-          # These exact candidate-only holdouts are immutable. The existing
-          # frozen-original workflow requires RED while this capability is
-          # deliberately absent. Prove that same missing-module result here;
-          # do not report the holdouts as passed or install a stand-in.
-          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
-          if [[ -e "$capability" || -L "$capability" ]]; then
-            npm test >"$log" 2>&1 || result=$?
-          else
-            holdouts=(
-              test/reality-business-value-execution-receipt-holdout-v1.test.js
-              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
-            )
-            for holdout in "${holdouts[@]}"; do
-              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
-                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
-              fi
-              cat "$log"
-              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
-              grep -Eq '^# fail 1$' "$log"
-              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
-            done
-            tests=()
-            for test_file in test/*.test.js; do
-              case "$test_file" in
-                "${holdouts[0]}"|"${holdouts[1]}") ;;
-                *) tests+=("$test_file") ;;
-              esac
-            done
-            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
-          fi
-          if [ "$result" -ne 0 ]; then
-            # Keep failure evidence accessible even when the full TAP output
-            # exceeds the job-log reader limit. Do not change any test or exit status.
-            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
-                 lines>0 { print substr($0,1,400); lines-- }
-                 /^# (tests|pass|fail|skipped) / { print }' "$log"
-            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
-              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
-            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
-          else
-            tail -n 12 "$log"
-          fi
-          exit "$result"
-
-  pre-ppf-branch-ledger:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 6900befb79a547c2ad3e430e0e0a4d61095c8b6e
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Confirm the exact last-green pre-PPF revision
-        run: test "$(git rev-parse HEAD)" = "6900befb79a547c2ad3e430e0e0a4d61095c8b6e"
-      - name: Run npm test
-        id: node_tests
-        shell: bash
-        run: |
-          # The frozen #201 holdout imports a candidate staged by its dedicated
-          # workflow. Use the same checked-in fixture here without installing it
-          # into the application or changing the frozen assertions.
-          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
-          test ! -e "$candidate" && test ! -L "$candidate"
-          log="$(mktemp)"
-          trap 'rm -f -- "$candidate" "$log"' EXIT
-          mkdir -p "$(dirname "$candidate")"
-          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
-          result=0
-          # These exact candidate-only holdouts are immutable. The existing
-          # frozen-original workflow requires RED while this capability is
-          # deliberately absent. Prove that same missing-module result here;
-          # do not report the holdouts as passed or install a stand-in.
-          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
-          if [[ -e "$capability" || -L "$capability" ]]; then
-            npm test >"$log" 2>&1 || result=$?
-          else
-            holdouts=(
-              test/reality-business-value-execution-receipt-holdout-v1.test.js
-              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
-            )
-            for holdout in "${holdouts[@]}"; do
-              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
-                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
-              fi
-              cat "$log"
-              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
-              grep -Eq '^# fail 1$' "$log"
-              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
-            done
-            tests=()
-            for test_file in test/*.test.js; do
-              case "$test_file" in
-                "${holdouts[0]}"|"${holdouts[1]}") ;;
-                *) tests+=("$test_file") ;;
-              esac
-            done
-            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
-          fi
-          if [ "$result" -ne 0 ]; then
-            # Keep failure evidence accessible even when the full TAP output
-            # exceeds the job-log reader limit. Do not change any test or exit status.
-            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
-                 lines>0 { print substr($0,1,400); lines-- }
-                 /^# (tests|pass|fail|skipped) / { print }' "$log"
-            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
-              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
-            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
-          else
-            tail -n 12 "$log"
-          fi
-          exit "$result"
-
-  pre-ppf-green-merge-ledger:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: d7c03dfaf0edc2073e5781eb537b1a0c2e7fba38
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Confirm the exact last-green pre-PPF revision
-        run: test "$(git rev-parse HEAD)" = "d7c03dfaf0edc2073e5781eb537b1a0c2e7fba38"
-      - name: Run npm test
-        id: node_tests
-        shell: bash
-        run: |
-          # The frozen #201 holdout imports a candidate staged by its dedicated
-          # workflow. Use the same checked-in fixture here without installing it
-          # into the application or changing the frozen assertions.
-          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
-          test ! -e "$candidate" && test ! -L "$candidate"
-          log="$(mktemp)"
-          trap 'rm -f -- "$candidate" "$log"' EXIT
-          mkdir -p "$(dirname "$candidate")"
-          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
-          result=0
-          # These exact candidate-only holdouts are immutable. The existing
-          # frozen-original workflow requires RED while this capability is
-          # deliberately absent. Prove that same missing-module result here;
-          # do not report the holdouts as passed or install a stand-in.
-          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
-          if [[ -e "$capability" || -L "$capability" ]]; then
-            npm test >"$log" 2>&1 || result=$?
-          else
-            holdouts=(
-              test/reality-business-value-execution-receipt-holdout-v1.test.js
-              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
-            )
-            for holdout in "${holdouts[@]}"; do
-              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
-                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
-              fi
-              cat "$log"
-              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
-              grep -Eq '^# fail 1$' "$log"
-              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
-            done
-            tests=()
-            for test_file in test/*.test.js; do
-              case "$test_file" in
-                "${holdouts[0]}"|"${holdouts[1]}") ;;
-                *) tests+=("$test_file") ;;
-              esac
-            done
-            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
-          fi
-          if [ "$result" -ne 0 ]; then
-            # Keep failure evidence accessible even when the full TAP output
-            # exceeds the job-log reader limit. Do not change any test or exit status.
-            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
-                 lines>0 { print substr($0,1,400); lines-- }
-                 /^# (tests|pass|fail|skipped) / { print }' "$log"
-            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
-              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
-            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
-          else
-            tail -n 12 "$log"
-          fi
-          exit "$result"
-
-  qualify-passive-isolate-discovery-overlay:
-    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: qualification-fixture-only
-          POSTGRES_DB: reality_isolate_discovery_overlay_fixture
-        ports: [5432:5432]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 15
-    env:
-      PGHOST: 127.0.0.1
-      PGPORT: '5432'
-      PGUSER: postgres
-      PGPASSWORD: qualification-fixture-only
-      PGDATABASE: reality_isolate_discovery_overlay_fixture
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c
-          persist-credentials: false
-          fetch-depth: 3
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Pin the exact deployed-baseline-derived overlay
-        run: |
-          test "$(git rev-parse HEAD)" = "847799df1ef70a11e3526f4d56bf9f9c86c7ae0c"
-          test "$(git rev-parse HEAD^^)" = "cbb90ec8e9925263aba20dafb2c8083ed29ab650"
-          test "$(git rev-parse HEAD^)" = "212e5c180015c8e993539feaabc7b92f224a655d"
-          test "$PGHOST" = 127.0.0.1
-          test "$PGDATABASE" = reality_isolate_discovery_overlay_fixture
-      - name: Reconstruct exact installed discovery routines in disposable PostgreSQL and apply passive SQL
-        run: psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-discovery-chat-passive-baseline.pg.sql
-      - name: Prove disabled by default, objective-free evidence to owner Chat, revoked authority, and rollback
-        run: node --test test/reality-isolate-discovery-chat-passive-v1.mjs test/reality-selected-discovery-chat-v1.test.js
-  calendar-ordinary-ingress-regression:
-    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
-          persist-credentials: false
-          path: candidate
-      - uses: actions/checkout@v4
-        with:
-          ref: 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c
-          persist-credentials: false
-          path: installed
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Demonstrate the newly covered recovery scenarios against the installed source
-        run: |
-          test "$(git -C installed rev-parse HEAD)" = "847799df1ef70a11e3526f4d56bf9f9c86c7ae0c"
-          cp candidate/test/reality-calendar-evidence-queue-binding-v1.test.js installed/test/reality-calendar-evidence-queue-binding-v1.test.js
-          cd installed
-          if node --test --test-reporter=tap --test-name-pattern='actual ordinary Calendar HTTP ingress|ordinary Calendar ingress fails closed|authenticated durable expired-cursor hold' test/reality-calendar-evidence-queue-binding-v1.test.js > ../baseline.log 2>&1; then
-            cat ../baseline.log; echo 'Expected first-send, persistent outage and exact hold baseline failures'; exit 1
-          fi
-          cat ../baseline.log
-          grep -Eq '^not ok [0-9]+ - actual ordinary Calendar HTTP ingress' ../baseline.log
-          grep -Eq '^not ok [0-9]+ - ordinary Calendar ingress fails closed' ../baseline.log
-          grep -Eq '^not ok [0-9]+ - an authenticated durable expired-cursor hold' ../baseline.log
-      - name: Qualify ordinary ingress, exact retries, fail-closed bounds and objective-free Universe on the candidate
-        working-directory: candidate
-        run: |
-          test "$(git rev-parse HEAD)" = "aff8ec162fe39e677a55a9e2bff1f2fefb1ad241"
-          node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-calendar-exact-read-v1.test.js
-
   isolate-foundation-qualification:
     if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
     runs-on: ubuntu-latest
@@ -575,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63d8753da1381fe19f70787533a824c759e79963
+          ref: d48c85d943927dbf258e83bcab04e809d351c166
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -584,7 +40,7 @@ jobs:
       - name: Qualify exact application scope, first queue submission recovery and primary discovery during downstream outage
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "63d8753da1381fe19f70787533a824c759e79963"
+          test "$(git rev-parse HEAD)" = "d48c85d943927dbf258e83bcab04e809d351c166"
           node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
@@ -619,7 +75,153 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63d8753da1381fe19f70787533a824c759e79963
+          ref: d48c85d943927dbf258e83bcab04e809d351c166
           persist-credentials: false
       - name: Qualify native forecast, applicability, independent outcomes, exact recovery and cleaners together
         run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
+  exact-overlay-broader-ledger:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d48c85d943927dbf258e83bcab04e809d351c166
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm the candidate is the exact overlay source
+        run: test "$(git rev-parse HEAD)" = "d48c85d943927dbf258e83bcab04e809d351c166"
+      - name: Run npm test
+        id: node_tests
+        shell: bash
+        run: |
+          # The frozen #201 holdout imports a candidate staged by its dedicated
+          # workflow. Use the same checked-in fixture here without installing it
+          # into the application or changing the frozen assertions.
+          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
+          test ! -e "$candidate" && test ! -L "$candidate"
+          log="$(mktemp)"
+          trap 'rm -f -- "$candidate" "$log"' EXIT
+          mkdir -p "$(dirname "$candidate")"
+          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
+          result=0
+          # These exact candidate-only holdouts are immutable. The existing
+          # frozen-original workflow requires RED while this capability is
+          # deliberately absent. Prove that same missing-module result here;
+          # do not report the holdouts as passed or install a stand-in.
+          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
+          if [[ -e "$capability" || -L "$capability" ]]; then
+            npm test >"$log" 2>&1 || result=$?
+          else
+            holdouts=(
+              test/reality-business-value-execution-receipt-holdout-v1.test.js
+              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
+            )
+            for holdout in "${holdouts[@]}"; do
+              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
+                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
+              fi
+              cat "$log"
+              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
+              grep -Eq '^# fail 1$' "$log"
+              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
+            done
+            tests=()
+            for test_file in test/*.test.js; do
+              case "$test_file" in
+                "${holdouts[0]}"|"${holdouts[1]}") ;;
+                *) tests+=("$test_file") ;;
+              esac
+            done
+            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
+          fi
+          if [ "$result" -ne 0 ]; then
+            # Keep failure evidence accessible even when the full TAP output
+            # exceeds the job-log reader limit. Do not change any test or exit status.
+            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
+                 lines>0 { print substr($0,1,400); lines-- }
+                 /^# (tests|pass|fail|skipped) / { print }' "$log"
+            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
+              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
+            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          else
+            tail -n 12 "$log"
+          fi
+          exit "$result"
+
+  exact-847799d-overlay-control-ledger:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm the baseline is the exact hosted source
+        run: test "$(git rev-parse HEAD)" = "847799df1ef70a11e3526f4d56bf9f9c86c7ae0c"
+      - name: Run npm test
+        id: node_tests
+        shell: bash
+        run: |
+          # The frozen #201 holdout imports a candidate staged by its dedicated
+          # workflow. Use the same checked-in fixture here without installing it
+          # into the application or changing the frozen assertions.
+          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
+          test ! -e "$candidate" && test ! -L "$candidate"
+          log="$(mktemp)"
+          trap 'rm -f -- "$candidate" "$log"' EXIT
+          mkdir -p "$(dirname "$candidate")"
+          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
+          result=0
+          # These exact candidate-only holdouts are immutable. The existing
+          # frozen-original workflow requires RED while this capability is
+          # deliberately absent. Prove that same missing-module result here;
+          # do not report the holdouts as passed or install a stand-in.
+          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
+          if [[ -e "$capability" || -L "$capability" ]]; then
+            npm test >"$log" 2>&1 || result=$?
+          else
+            holdouts=(
+              test/reality-business-value-execution-receipt-holdout-v1.test.js
+              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
+            )
+            for holdout in "${holdouts[@]}"; do
+              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
+                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
+              fi
+              cat "$log"
+              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
+              grep -Eq '^# fail 1$' "$log"
+              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
+            done
+            tests=()
+            for test_file in test/*.test.js; do
+              case "$test_file" in
+                "${holdouts[0]}"|"${holdouts[1]}") ;;
+                *) tests+=("$test_file") ;;
+              esac
+            done
+            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
+          fi
+          if [ "$result" -ne 0 ]; then
+            # Keep failure evidence accessible even when the full TAP output
+            # exceeds the job-log reader limit. Do not change any test or exit status.
+            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
+                 lines>0 { print substr($0,1,400); lines-- }
+                 /^# (tests|pass|fail|skipped) / { print }' "$log"
+            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
+              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
+            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          else
+            tail -n 12 "$log"
+          fi
+          exit "$result"
+
