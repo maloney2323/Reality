@@ -497,7 +497,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 212e5c180015c8e993539feaabc7b92f224a655d
+          ref: 9debf5f4205ef6f33bca1d88755a82d3e1bf41ad
           persist-credentials: false
           fetch-depth: 2
       - uses: actions/setup-node@v4
@@ -505,11 +505,12 @@ jobs:
           node-version: '24'
       - name: Pin the exact deployed-baseline-derived overlay
         run: |
-          test "$(git rev-parse HEAD)" = "212e5c180015c8e993539feaabc7b92f224a655d"
-          test "$(git rev-parse HEAD^)" = "cbb90ec8e9925263aba20dafb2c8083ed29ab650"
+          test "$(git rev-parse HEAD)" = "9debf5f4205ef6f33bca1d88755a82d3e1bf41ad"
+          test "$(git rev-parse HEAD^^)" = "cbb90ec8e9925263aba20dafb2c8083ed29ab650"
+          test "$(git rev-parse HEAD^)" = "212e5c180015c8e993539feaabc7b92f224a655d"
           test "$PGHOST" = 127.0.0.1
           test "$PGDATABASE" = reality_isolate_discovery_overlay_fixture
       - name: Reconstruct exact installed discovery routines in disposable PostgreSQL and apply passive SQL
         run: psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-discovery-chat-passive-baseline.pg.sql
       - name: Prove disabled by default, objective-free evidence to owner Chat, revoked authority, and rollback
-        run: node --test test/reality-isolate-discovery-chat-passive-v1.mjs
+        run: node --test test/reality-isolate-discovery-chat-passive-v1.mjs test/reality-selected-discovery-chat-v1.test.js
