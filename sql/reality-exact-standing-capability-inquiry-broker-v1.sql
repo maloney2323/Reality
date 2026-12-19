@@ -496,6 +496,17 @@ alter table reality_internal.owner_capability_employee_schedule_v1
  add column if not exists exact_schedule_intent_expires_at timestamptz,
  add column if not exists exact_schedule_proposal jsonb;
 
+-- A previously accepted business delivery can be a retry anchor for one
+-- explicitly named staged intent. It supplies no schedule/model authority.
+ALTER TABLE reality_internal.owner_capability_employee_schedule_v1
+ ADD COLUMN IF NOT EXISTS standing_parent_event_id uuid,
+ ADD COLUMN IF NOT EXISTS standing_parent_receipt_sha256 text,
+ ADD COLUMN IF NOT EXISTS standing_parent_scope_revision text,
+ ADD COLUMN IF NOT EXISTS standing_parent_source_ref text;
+CREATE UNIQUE INDEX IF NOT EXISTS standing_schedule_one_per_parent_v1
+ ON reality_internal.owner_capability_employee_schedule_v1(standing_parent_event_id)
+ WHERE standing_parent_event_id IS NOT NULL;
+
 create or replace function public.reality_exact_standing_schedule_intent_v1(
  p_operation text,p_request jsonb)
 returns jsonb language plpgsql security invoker set search_path to '' as $fn$
@@ -510,6 +521,40 @@ declare
   'installation_authorized',false,'production_changed',false);
 begin
  if current_user<>'service_role' then raise exception 'EXACT_STANDING_INQUIRY_SERVICE_REQUIRED';end if;
+ IF p_operation='stage_bound' THEN
+  IF jsonb_typeof(p_request) IS DISTINCT FROM 'object'
+   OR pg_catalog.octet_length(p_request::text)>12000
+   OR p_request->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
+   OR (p_request - ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256','proposal'])<>'{}'::jsonb
+   OR coalesce(p_request->>'owner_id','') !~ v_uuid OR coalesce(p_request->>'event_id','') !~ v_uuid
+  THEN RETURN v_held;END IF;
+  v_status:=reality_internal.lock_exact_standing_parent_source_v1(p_request);
+  IF v_status IS NULL THEN RETURN v_held;END IF;
+  v_record:=p_request->'proposal';
+  BEGIN
+   v_result:=public.reality_exact_standing_schedule_intent_v1('stage',jsonb_build_object(
+    'owner_id',p_request->>'owner_id','claim_id',v_record->>'p_claim_id',
+    'evidence_fingerprint',v_record->>'p_evidence_fingerprint','proposal',v_record));
+   IF v_result->>'status' IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_INTENT_STAGED' THEN RETURN v_held;END IF;
+   UPDATE reality_internal.owner_capability_employee_schedule_v1
+   SET standing_parent_event_id=(p_request->>'event_id')::uuid,
+     standing_parent_receipt_sha256=p_request->>'evidence_receipt_sha256',
+     standing_parent_scope_revision=v_status,standing_parent_source_ref=p_request->>'source_ref'
+   WHERE owner_id=(v_result->>'owner_id')::uuid AND claim_id=(v_result->>'claim_id')::uuid
+    AND exact_schedule_intent_id=(v_result->>'intent_id')::uuid
+    AND ((phase='CLAIMED_FOR_ROLE_TRIAGE' AND standing_parent_event_id IS NULL)
+      OR (standing_parent_event_id=(p_request->>'event_id')::uuid
+       AND standing_parent_receipt_sha256=p_request->>'evidence_receipt_sha256'
+       AND standing_parent_scope_revision=v_status));
+   IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_STANDING_PARENT_SCOPE_MISMATCH';END IF;
+  EXCEPTION WHEN unique_violation THEN RETURN v_held;
+   WHEN raise_exception THEN
+    IF SQLERRM='EXACT_STANDING_PARENT_SCOPE_MISMATCH' THEN RETURN v_held;END IF;
+    RAISE;
+  END;
+  RETURN v_result||jsonb_build_object('status','EXACT_STANDING_SCHEDULE_PARENT_BOUND',
+    'parent_event_id',p_request->>'event_id','parent_evidence_receipt_sha256',p_request->>'evidence_receipt_sha256');
+ END IF;
  if pg_catalog.jsonb_typeof(p_request) is distinct from 'object'
   or pg_catalog.octet_length(p_request::text)>12000
   or coalesce(p_operation,'') not in ('stage','commit')
@@ -520,6 +565,17 @@ begin
  v_owner:=(p_request->>'owner_id')::uuid;
  v_claim:=(p_request->>'claim_id')::uuid;
  v_fp:=p_request->>'evidence_fingerprint';
+ IF p_operation='commit' THEN
+  -- Locate the associated source without locking the schedule first.
+  SELECT * INTO t FROM reality_internal.owner_capability_employee_schedule_v1
+  WHERE owner_id=v_owner AND claim_id=v_claim AND evidence_fingerprint=v_fp;
+  IF FOUND AND t.standing_parent_event_id IS NOT NULL THEN
+   v_status:=reality_internal.lock_exact_standing_parent_source_v1(jsonb_build_object(
+    'owner_id',v_owner,'event_id',t.standing_parent_event_id,
+    'source_ref',t.standing_parent_source_ref,'evidence_receipt_sha256',t.standing_parent_receipt_sha256));
+   IF v_status IS DISTINCT FROM t.standing_parent_scope_revision THEN RETURN v_held;END IF;
+  END IF;
+ END IF;
  select * into g from reality_internal.owner_routine_delegations_v1
   where owner_id=v_owner and enabled and scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
    and expires_at>clock_timestamp() for update;
@@ -527,6 +583,8 @@ begin
  select * into t from reality_internal.owner_capability_employee_schedule_v1
   where owner_id=v_owner and claim_id=v_claim and evidence_fingerprint=v_fp for update;
  if not found or g.activated_at>t.claimed_at or g.expires_at<=clock_timestamp()
+  or (p_operation='commit' and t.standing_parent_event_id is not null
+      and v_status is distinct from t.standing_parent_scope_revision)
  then return v_held;end if;
  if t.exact_schedule_intent_id is not null and
   (t.exact_schedule_intent_epoch is distinct from g.activated_at or
@@ -591,3 +649,61 @@ begin
 end $fn$;
 revoke all on function public.reality_exact_standing_schedule_intent_v1(text,jsonb) from public,anon,authenticated;
 grant execute on function public.reality_exact_standing_schedule_intent_v1(text,jsonb) to service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.exact_standing_business_parent_v1(
+ p_phase text,p_owner uuid,p_event uuid,p_receipt text,p_revision text,p_payload jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $parent$
+DECLARE
+ g reality_internal.owner_routine_delegations_v1%rowtype;
+ t reality_internal.owner_capability_employee_schedule_v1%rowtype;
+BEGIN
+ IF p_phase IS DISTINCT FROM 'standing_recover' THEN RETURN NULL;END IF;
+ -- The capability gateway has already locked the admitted business source.
+ SELECT * INTO g FROM reality_internal.owner_routine_delegations_v1
+ WHERE owner_id=p_owner AND enabled AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  AND expires_at>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO t FROM reality_internal.owner_capability_employee_schedule_v1
+  WHERE owner_id=p_owner AND standing_parent_event_id=p_event
+   AND standing_parent_receipt_sha256=p_receipt AND standing_parent_scope_revision=p_revision
+   AND exact_schedule_intent_epoch=g.activated_at AND exact_schedule_intent_expires_at=g.expires_at
+  FOR SHARE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF t.standing_parent_event_id IS DISTINCT FROM p_event
+  OR t.standing_parent_receipt_sha256 IS DISTINCT FROM p_receipt
+  OR t.standing_parent_scope_revision IS DISTINCT FROM p_revision
+  OR g.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('status','EXACT_STANDING_SCHEDULE_PARENT_BOUND',
+  'owner_id',p_owner,'parent_event_id',p_event,'parent_evidence_receipt_sha256',p_receipt,
+  'claim_id',t.claim_id,'evidence_fingerprint',t.evidence_fingerprint,
+  'intent_id',t.exact_schedule_intent_id,'verified_current_gap',false,
+  'original_job_created',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+END $parent$;
+REVOKE ALL ON FUNCTION reality_internal.exact_standing_business_parent_v1(text,uuid,uuid,text,text,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+
+-- Read-only helper, grants no authority. Do not require a source schema to
+-- load the independent broker fixture; relation resolution occurs on use.
+CREATE OR REPLACE FUNCTION reality_internal.lock_exact_standing_parent_source_v1(p_parent jsonb)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $scope$
+DECLARE v_revision text;
+BEGIN
+ SELECT s.scope_revision INTO v_revision
+ FROM reality_internal.external_observation_source_scope_v1 s
+ JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=s.event_id
+ WHERE s.event_id=(p_parent->>'event_id')::uuid AND s.owner_id=(p_parent->>'owner_id')::uuid
+  AND s.owner_id=e.owner_id AND s.source_system=e.source_provider
+  AND s.source_system NOT IN ('google-calendar','reality-release')
+  AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+  AND s.source_ref=p_parent->>'source_ref' AND s.source_ref=e.source_ref
+  AND s.evidence_receipt_sha256=p_parent->>'evidence_receipt_sha256'
+  AND s.evidence_receipt_sha256=e.evidence_receipt_sha256
+  AND s.business_delivery_capability_sha256 IS NOT NULL
+ FOR SHARE OF s;
+ RETURN v_revision;
+END $scope$;
+REVOKE ALL ON FUNCTION reality_internal.lock_exact_standing_parent_source_v1(jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.lock_exact_standing_parent_source_v1(jsonb) TO service_role;

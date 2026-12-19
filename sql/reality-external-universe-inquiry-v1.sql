@@ -2279,7 +2279,7 @@ DECLARE sought_event uuid; correction boolean; bound record; recheck boolean; re
 BEGIN
  IF coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
   OR coalesce(p_scope_revision,'') !~ '^sha256:[a-f0-9]{64}$'
-  OR coalesce(p_phase,'') NOT IN ('claim','read','record','recheck_ready','recheck_claim','recheck_read','recheck_record','recheck_check_ready')
+  OR coalesce(p_phase,'') NOT IN ('claim','read','record','recheck_ready','recheck_claim','recheck_read','recheck_record','recheck_check_ready','standing_recover')
   OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
   OR coalesce(p_payload->>'kind','') NOT IN ('EXTERNAL_BUSINESS_OBSERVATION','VERIFIED_VERDICT_CORRECTION','VERIFIER_RECHECK_CANDIDATE')
   OR coalesce(p_payload->>'event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
@@ -2312,6 +2312,21 @@ BEGIN
        ='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
  FOR SHARE OF s;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ IF p_phase IN ('standing_recover') THEN
+  IF p_payload->>'kind'<>'EXTERNAL_BUSINESS_OBSERVATION'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1 e
+    WHERE e.event_id=sought_event AND e.owner_id=bound.owner_id
+     AND e.source_provider NOT IN ('reality-release','google-calendar')
+     AND e.source_ref=p_payload->>'source_ref'
+     AND e.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256')
+   OR (p_payload - ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256',
+      'claim_id','intent_id','evidence_fingerprint'])<>'{}'::jsonb
+   OR (p_phase='standing_recover' AND
+    (p_payload ?| ARRAY['claim_id','intent_id','evidence_fingerprint']))
+  THEN RETURN NULL; END IF;
+  RETURN reality_internal.exact_standing_business_parent_v1(p_phase,bound.owner_id,sought_event,
+   p_payload->>'evidence_receipt_sha256',p_scope_revision,p_payload);
+ END IF;
  IF p_phase='recheck_ready' THEN
   SELECT coalesce(jsonb_agg(x.verdict_receipt_sha256 ORDER BY x.verdict_receipt_sha256),'[]'::jsonb)
   INTO ready FROM (
