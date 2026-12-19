@@ -1103,7 +1103,8 @@ export async function stimulateStandaloneUniverse({
   const reviewCurrent=async proposal=>{
    const beforeReview=await read(selected);
    if(!beforeReview||seal(beforeReview)!==basis)return {status:'BASIS_CHANGED'};
-   const result=await reviewDraft(structuredClone({scope,basis_sha256:basis,proposal,evidence:rows}));
+   const result=await reviewDraft(structuredClone({scope,basis_sha256:basis,proposal,evidence:rows}),
+    Object.freeze({...request,basis_sha256:basis}));
    if(!result||typeof result!=='object'||Array.isArray(result))return {status:'INVALID'};
    if(result.status==='RETAIN'||result.status==='UNCERTAIN')
     return Object.keys(result).length===1?result:{status:'INVALID'};

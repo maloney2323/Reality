@@ -730,6 +730,25 @@ async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,
 }
 
 
+// Candidate-only semantic comparison of an already-cleaned, exact inquiry.
+export async function reviewStandaloneUniverseDraft({evidence,proposal,model=DEFAULT_MODEL,apiKey,fetchImpl}={}){
+ const ids=Array.isArray(evidence)?evidence.map(row=>row?.id):null;
+ if(!Array.isArray(ids)||ids.length<1||ids.length>8||ids.some((id,i)=>id!=='evidence_'+(i+1))||
+    evidence.some(row=>typeof row.observation!=='string')||!proposal||typeof proposal!=='object'||
+    JSON.stringify({evidence,proposal}).length>26000)return null;
+ const result=await reviewBoundedData({model,apiKey,fetchImpl,name:'reality_universe_draft_signal_review',
+  instruction:'Assess the material inferences of this advisory against only the supplied evidence and its effective and known times. Treat reports, earlier advisories and non-occurrence as unverified unless independently established in the supplied evidence. Do not demand proof of possibilities clearly labeled as such. Choose OBJECT only for a substantive evidence-backed objection, and cite the exact evidence IDs that explain it; use the zero-based finding index, or null for an overall concern. Choose UNCERTAIN for a material ambiguity this evidence cannot resolve. Choose RETAIN if the advisory preserves scope and uncertainty and no material objection is supported. For RETAIN or UNCERTAIN leave the finding index null and the objection and cites empty. This is an advisory review, not independent verification. Do not authorize or perform any action.',
+  data:{evidence,proposal},timeoutMs:8000,maxOutputTokens:420,properties:{
+   status:{type:'string',enum:['RETAIN','OBJECT','UNCERTAIN']},
+   finding_index:{type:['integer','null']},objection:{type:'string'},
+   evidence_ids:{type:'array',items:{type:'string',enum:ids}}
+  }});
+ if(result?.status==='OBJECT')return result;
+ if(!['RETAIN','UNCERTAIN'].includes(result?.status)||result.finding_index!==null||
+    result.objection!==''||!Array.isArray(result.evidence_ids)||result.evidence_ids.length)return null;
+ return {status:result.status};
+}
+
 export async function reviewVerifierRecheck({packet,guidance,model=DEFAULT_MODEL,
  apiKey=process.env.OPENAI_API_KEY,fetchImpl}={}){
  if(!packet?.verdict || !Array.isArray(packet.signals) || !packet.signals.length ||

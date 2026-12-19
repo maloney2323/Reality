@@ -9,7 +9,7 @@ import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindCalendarEvidenceQueue,bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
 import {bindExternalUniverseEvidenceQueue,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from './reality-external-universe-inquiry-queue-v1.js';
-import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence,reviewVerifierRecheck} from './reality-model-gateway-v0.1.js';
+import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence,reviewVerifierRecheck,reviewStandaloneUniverseDraft} from './reality-model-gateway-v0.1.js';
 
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
@@ -148,10 +148,20 @@ export async function configureIsolatedExternalUniverse({
   const githubEvidenceIntake=githubConfigured?bindIsolateGitHubDiscoveryIntake({trial,queue,fetchImpl,now,
    db:readDatabase({user_id:trial.owner,config:auth},env)}):undefined;
   if(githubConfigured&&!githubEvidenceIntake)throw unavailable();
-  // No hosted API supplies a reviewer. A trusted provider-free injected
-  // reviewer can only consume an already-approved exact native allowance.
-  const draftReview=githubEvidenceIntake&&typeof draftReviewer==='function'?{
-   review:input=>input.scope.source_ref===GITHUB_COLLECTION?draftReviewer(input):{status:'RETAIN'},
+  // An opt-in reviewer uses the existing trial meter and can see only the
+  // admitted inquiry. The exact native allowance is checked before any review.
+  const hostedDraftReview=env.REALITY_ISOLATE_PPF_DRAFT_REVIEW==='1'&&Boolean(trialCalls);
+  const draftReview=githubEvidenceIntake&&(hostedDraftReview||typeof draftReviewer==='function')?{
+   review:async(input,request)=>{
+    if(input.scope.source_ref!==GITHUB_COLLECTION)return {status:'RETAIN'};
+    if(!hostedDraftReview)return draftReviewer(input);
+    const current=await githubEvidenceIntake.invokeLedger('reconsider_ready',request);
+    if(current?.status!=='UNIVERSE_DRAFT_REVIEW_CURRENT'||current.event_id!==request.event_id||
+       current.owner_id!==request.owner_id||current.claim_id!==request.claim_id||
+       current.basis_sha256!==request.basis_sha256||!(Date.parse(current.expires_at)>now()))
+     return {status:'RETAIN'};
+    return reviewStandaloneUniverseDraft({evidence:input.evidence,proposal:input.proposal,...trialCalls});
+   },
    claim:request=>githubEvidenceIntake.invokeLedger('reconsider_claim',request),
    current:async request=>{
     const value=await githubEvidenceIntake.invokeLedger('reconsider_current',request);

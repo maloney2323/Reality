@@ -41,7 +41,7 @@ CREATE FUNCTION reality_internal.ppf_draft_reconsideration_step_v1(
 DECLARE a reality_internal.ppf_draft_reconsideration_allowances_v1%rowtype;
  stamp timestamptz; lease_end timestamptz; proof text;
 BEGIN
- IF p_phase NOT IN ('claim','current','record','finalize') THEN RETURN NULL; END IF;
+ IF p_phase NOT IN ('claim','current','record','finalize','ready') THEN RETURN NULL; END IF;
  SELECT * INTO a FROM reality_internal.ppf_draft_reconsideration_allowances_v1 WHERE event_id=p_event FOR UPDATE;
  IF p_phase='record' AND (NOT FOUND OR a.consumed_at IS NULL) AND NOT (p?'draft_reconsideration') THEN
   RETURN '{"status":"PPF_ORIGINAL_RECORD_PERMITTED"}'::jsonb;
@@ -54,6 +54,14 @@ BEGIN
  stamp:=clock_timestamp();
  lease_end:=least(a.expires_at,p_claim_until,p_scope_until);
  IF a.approved_at>stamp OR lease_end<=stamp THEN RETURN NULL; END IF;
+ IF p_phase='ready' THEN
+  IF coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+   OR (a.consumed_at IS NOT NULL AND (a.claim_id IS DISTINCT FROM p_claim OR
+    a.snapshot_sha256 IS DISTINCT FROM p_snapshot OR a.basis_sha256 IS DISTINCT FROM p->>'basis_sha256'))
+   THEN RETURN NULL; END IF;
+  RETURN jsonb_build_object('status','UNIVERSE_DRAFT_REVIEW_CURRENT','claim_id',p_claim,
+   'basis_sha256',p->>'basis_sha256','expires_at',to_char(lease_end AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+ END IF;
  IF p_phase='claim' THEN
   IF a.consumed_at IS NOT NULL OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
    OR coalesce(p->>'rejection_sha256','') !~ '^sha256:[a-f0-9]{64}$'
@@ -105,9 +113,9 @@ BEGIN
  s:=replace(s,'common jsonb; snapshot jsonb;', 'common jsonb; draft_review jsonb; draft_delegation_expires timestamptz; snapshot jsonb;');
  s:=replace(s,'INTO remaining FROM reality_internal.owner_routine_delegations_v1 g',
   ',g.expires_at INTO remaining,draft_delegation_expires FROM reality_internal.owner_routine_delegations_v1 g');
- s:=replace(s,'''fresh_access'',''fresh_commit'') OR jsonb_typeof', '''fresh_access'',''fresh_commit'',''reconsider_claim'',''reconsider_current'') OR jsonb_typeof');
+ s:=replace(s,'''fresh_access'',''fresh_commit'') OR jsonb_typeof', '''fresh_access'',''fresh_commit'',''reconsider_claim'',''reconsider_current'',''reconsider_ready'') OR jsonb_typeof');
  s:=replace(s,$old$ IF p_phase IN ('fresh_reserve','fresh_current','fresh_access','fresh_commit') THEN$old$,$new$
- IF p_phase IN ('reconsider_claim','reconsider_current') THEN
+ IF p_phase IN ('reconsider_claim','reconsider_current','reconsider_ready') THEN
   IF anchor.source_provider<>'github-work' OR review.snapshot_sha256 IS DISTINCT FROM fingerprint THEN RETURN NULL; END IF;
   draft_review:=reality_internal.ppf_draft_reconsideration_step_v1(
    substring(p_phase from 12),p,id,anchor.owner_id,anchor.source_ref,anchor.evidence_receipt_sha256,
@@ -139,21 +147,21 @@ BEGIN
  oid_:='public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb)'::regprocedure;
  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=oid_) IS DISTINCT FROM 'db194ef5d274b9b8e36b93e9e006a96a'
  THEN RAISE EXCEPTION 'PPF_DRAFT_REVIEW_EXPECTED_BROKER_BODY'; END IF;
- s:=replace(pg_get_functiondef(oid_),'''recheck_check_ready'',''standing_recover'')','''recheck_check_ready'',''standing_recover'',''reconsider_claim'',''reconsider_current'')');
+ s:=replace(pg_get_functiondef(oid_),'''recheck_check_ready'',''standing_recover'')','''recheck_check_ready'',''standing_recover'',''reconsider_claim'',''reconsider_current'',''reconsider_ready'')');
  s:=replace(s,$old$ RETURN reality_internal.external_universe_inquiry_v1(p_phase,p_payload-'fresh_calendar_available');$old$,$new$
- IF p_phase IN ('reconsider_claim','reconsider_current') AND
+ IF p_phase IN ('reconsider_claim','reconsider_current','reconsider_ready') AND
    (p_payload->>'source_ref' IS DISTINCT FROM 'provider:github-work:maloney2323/Reality'
     OR p_payload->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION') THEN RETURN NULL; END IF;
  RETURN reality_internal.external_universe_inquiry_v1(p_phase,p_payload-'fresh_calendar_available');$new$);
- IF s NOT LIKE '%provider:github-work:maloney2323/Reality%' OR s NOT LIKE '%''standing_recover'',''reconsider_claim'',''reconsider_current''%'
+ IF s NOT LIKE '%provider:github-work:maloney2323/Reality%' OR s NOT LIKE '%''standing_recover'',''reconsider_claim'',''reconsider_current'',''reconsider_ready''%'
  THEN RAISE EXCEPTION 'PPF_DRAFT_REVIEW_BROKER_PATCH_NOT_APPLIED'; END IF;
  EXECUTE s;
 
  oid_:='public.reality_isolate_github_evidence_intake_v1(text,uuid,uuid,text,text,jsonb)'::regprocedure;
  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=oid_) IS DISTINCT FROM '745285f8985c41c0ab8c4ab2326c427c'
  THEN RAISE EXCEPTION 'PPF_DRAFT_REVIEW_EXPECTED_GITHUB_BODY'; END IF;
- s:=replace(pg_get_functiondef(oid_),'''claim'',''read'',''record'')','''claim'',''read'',''record'',''reconsider_claim'',''reconsider_current'')');
- IF s NOT LIKE '%p_phase IN (''claim'',''read'',''record'',''reconsider_claim'',''reconsider_current'')%'
+ s:=replace(pg_get_functiondef(oid_),'''claim'',''read'',''record'')','''claim'',''read'',''record'',''reconsider_claim'',''reconsider_current'',''reconsider_ready'')');
+ IF s NOT LIKE '%p_phase IN (''claim'',''read'',''record'',''reconsider_claim'',''reconsider_current'',''reconsider_ready'')%'
  THEN RAISE EXCEPTION 'PPF_DRAFT_REVIEW_GITHUB_PATCH_NOT_APPLIED'; END IF;
  EXECUTE s;
 END $patch$;
