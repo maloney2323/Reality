@@ -82,3 +82,78 @@ export async function readIsolatedPpfReleaseEvidenceScope({session,db,call,env=p
  },{timeoutMs:4000});
  return attachPpfReleaseSourceRecord(scope,record);
 }
+
+const historicalReviewId='PPF-SOURCES';
+const refSha=/^[a-f0-9]{40}$/;
+const proofSha=/^sha256:[a-f0-9]{64}$/;
+const exactWork=/^work:[a-f0-9]{32}$/;
+const repositoryName=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const numericProviderId=/^[1-9][0-9]{0,19}$/;
+const historicalHold=Object.freeze({
+ status:'EXACT_HISTORICAL_PPF_SOURCE_TRANSPORT_UNAVAILABLE',
+ owner_approval_ready:false,provider_read_authorized:false,source_read_authorized:false,
+ model_inquiry_authorized:false,execution_authorized:false,installation_authorized:false,
+ shift_started:false,production_changed:false,approval_recorded:false
+});
+
+// A private, server-staged review manifest describes an exact source pair.
+// It grants nothing. The review remains held because this isolate has no
+// approved transport for a historical obligation in the separate benchmark.
+export function readIsolatedPpfHistoricalSourceReview({session,env=process.env,now=Date.now}={}){
+ if(!rehearsalEnvironment({session,env})||
+    env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+    !env.VERCEL_DEPLOYMENT_ID||!refSha.test(env.VERCEL_GIT_COMMIT_SHA??'')||
+    env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)return null;
+ let m;
+ try{
+  const raw=env.REALITY_ISOLATE_PPF_HISTORICAL_SOURCE_REVIEW;
+  if(typeof raw!=='string'||raw.length>4096)return null;
+  m=JSON.parse(raw);
+ }catch{return null;}
+ const ledger=m?.ledger,git=m?.outcome;
+ const staged=Date.parse(m?.staged_at),expires=Date.parse(m?.review_expires_at),
+  obligation=Date.parse(ledger?.obligation_recorded_at),review=Date.parse(ledger?.source_review_recorded_at),
+  outcome=Date.parse(git?.earliest_outcome_at),stamp=now();
+ if(m?.schema!=='reality-ppf-historical-source-review-v1'||m.owner_id!==session.user_id||
+  m.preview_revision!==env.VERCEL_GIT_COMMIT_SHA||m.preview_deployment_id!==env.VERCEL_DEPLOYMENT_ID||
+  ![staged,expires,obligation,review,outcome,stamp].every(Number.isFinite)||
+  obligation>review||review>=outcome||outcome>staged||staged>stamp||expires<=stamp||
+  expires-staged>48*60*60*1000||ledger?.source_system!=='reality-continuity-ledger'||
+  ledger.project!=='continuity-benchmark'||!exactWork.test(ledger.original_work_id??'')||
+  !uuid.test(ledger.source_review_attempt_id??'')||!proofSha.test(ledger.source_proof_sha256??'')||
+  git?.source_system!=='github-actions'||!repositoryName.test(git.repository??'')||
+  typeof ledger.source_ref!=='string'||ledger.source_ref.length>300||
+  !ledger.source_ref.startsWith('https://github.com/'+git.repository+'/issues/')||
+  !numericProviderId.test(ledger.source_ref.slice(('https://github.com/'+git.repository+'/issues/').length))||
+  typeof git.run_id!=='string'||typeof git.job_id!=='string'||
+  !numericProviderId.test(git.run_id)||!numericProviderId.test(git.job_id)||
+  !Number.isSafeInteger(git.run_attempt)||git.run_attempt<1||
+  !refSha.test(git.revision??''))return null;
+ const ledgerScope=Object.freeze({
+  source_system:'reality-continuity-ledger',operation:'READ_PRE_OUTCOME_OBLIGATION_AND_SOURCE_REVIEW',
+  original_work_id:ledger.original_work_id,source_review_attempt_id:ledger.source_review_attempt_id,
+  source_proof_sha256:ledger.source_proof_sha256,source_ref:ledger.source_ref,
+  obligation_recorded_at:ledger.obligation_recorded_at,source_review_recorded_at:ledger.source_review_recorded_at,
+  may_read_settlement_as_original:false,may_replay_original:false
+ });
+ const outcomeScope=Object.freeze({
+  source_system:'github-actions',operation:'READ_EXACT_JOB_ACCEPTANCE',settlement_verified:false,repository:git.repository,
+  run_id:git.run_id,run_attempt:git.run_attempt,job_id:git.job_id,revision:git.revision
+ });
+ const scope_fingerprint='sha256:'+createHash('sha256').update(JSON.stringify([
+  'reality-ppf-historical-source-review-v1',historicalReviewId,session.user_id,
+  m.preview_revision,m.preview_deployment_id,m.staged_at,m.review_expires_at,ledgerScope,outcomeScope
+ ])).digest('hex');
+ return Object.freeze({...historicalHold,review_id:historicalReviewId,scope_fingerprint,
+  ledger_scope:ledgerScope,outcome_scope:outcomeScope,review_expires_at:m.review_expires_at});
+}
+
+export function holdIsolatedPpfHistoricalSourceConsent({session,body,env=process.env,now=Date.now}={}){
+ if(!body||Object.keys(body).sort().join(',')!=='action,scope_fingerprint'||
+  !['inspect','approve','read','revoke'].includes(body.action))return null;
+ const scope=readIsolatedPpfHistoricalSourceReview({session,env,now});
+ if(!scope||body.scope_fingerprint!==scope.scope_fingerprint)return null;
+ // Do not write a grant, dispatch either reader, or convert an attempted
+ // approval to a recorded authorization with incomplete source transport.
+ return Object.freeze({...historicalHold,review_id:scope.review_id,scope_fingerprint:scope.scope_fingerprint});
+}

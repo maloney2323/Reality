@@ -348,7 +348,26 @@ function textNode(tag,content,cls=''){
   return node;
 }
 async function showPpfEvidenceReview(){
- if(new URL(location.href).searchParams.get('ppf_release_review')!=='PPF-RELEASE-01')return;
+ const requestedReview=new URL(location.href).searchParams.get('ppf_release_review');
+ if(requestedReview==='PPF-SOURCES'){
+  try{
+   const {scope}=await json(API+'?scope_review=PPF-SOURCES');
+   if(scope?.review_id!=='PPF-SOURCES'||scope?.owner_approval_ready!==false||
+      scope?.status!=='EXACT_HISTORICAL_PPF_SOURCE_TRANSPORT_UNAVAILABLE')return;
+   const ledger=scope.ledger_scope,job=scope.outcome_scope;
+   const box=$('ppfReleaseEvidenceReview');
+   box.replaceChildren(textNode('h3','Exact PPF historical source review'),
+    textNode('p','Continuity Ledger: only the original obligation '+ledger.original_work_id+
+     ' and source review '+ledger.source_review_attempt_id+'. No settlement read or replay.'),
+    textNode('p','GitHub Actions: '+job.repository+' run '+job.run_id+', attempt '+job.run_attempt+
+     ', job '+job.job_id+', revision '+job.revision+'. Read CI acceptance only, not installation or settlement.'),
+    textNode('p','No approval is available. This isolate has no authorized connection to the historical Ledger record. No reads, grants, or work were started.'));
+   $('rileyConversationDisclosure').open=true;
+   box.hidden=false;
+  }catch{ /* An unavailable or unauthenticated review stays hidden. */ }
+  return;
+ }
+ if(requestedReview!=='PPF-RELEASE-01')return;
  const box=$('ppfReleaseEvidenceReview');
  const api=API+'?scope_consent=PPF-RELEASE-01';
  let fingerprint;
