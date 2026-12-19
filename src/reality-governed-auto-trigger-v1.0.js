@@ -860,6 +860,7 @@ export async function stimulateStandaloneUniverse({
       followUp?.source_ref!==option.source_ref)return null;
   }else if(followUp!=null||snapshot.selected_option_id!=null)return null;
   const refs=new Set(),at=now(),rows=[];
+  let anchorSignal=null;
   if(!Number.isFinite(at))return null;
   for(const [i,r] of [...snapshot.observations,...(option?[followUp]:[])].entries()){
    const known=typeof r?.known_at==='string'?Date.parse(r.known_at):NaN;
@@ -907,6 +908,7 @@ export async function stimulateStandaloneUniverse({
     if(typeof r.effective_at!=='string'||!Number.isFinite(Date.parse(r.effective_at)))return null;
     effective=r.effective_at;
    }
+   if(i===0)anchorSignal={intake_packet:clean.packet_id,intake_transformation:clean.transformation_receipt_id};
    refs.add(r.observation_receipt_sha256);
    rows.push({id:'evidence_'+(i+1),observation:JSON.stringify({
     source_ref:r.source_ref,receipt_sha256:r.observation_receipt_sha256,evidence_basis_sha256:r.evidence_basis_sha256,
@@ -968,7 +970,7 @@ export async function stimulateStandaloneUniverse({
     value:forecastOffer}],output:forecastOffer,outputSource:'OPERATIONAL_CONTINUITY_READBACK',
     outputRef:forecastOffer.offer_ref,observedAt:new Date(at).toISOString()});
   }
-  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis,forecastOffer};
+  return {rows,options,anchorSignal,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis,forecastOffer};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -1108,7 +1110,17 @@ export async function stimulateStandaloneUniverse({
    output:forecastProposal,outputSource:'MODEL_INVESTIGATION',outputRef:result.forecastOffer.offer_ref,
    observedAt:new Date(now()).toISOString()});
  }
+ // The outgoing advisory is separately inspected, not independently verified.
+ const advisorySignal=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?inspectInternalSignalTransfer({inputs:[
+  {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:{basis,
+   input_packet:result.anchorSignal.intake_packet,input_transformation:result.anchorSignal.intake_transformation}}],
+  output:decision,outputSource:'MODEL_INVESTIGATION',outputRef:scope.evidence_receipt_sha256,
+  observedAt:new Date(now()).toISOString()}):null;
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
+  ...(advisorySignal?{advisory_signal:{intake_packet:result.anchorSignal.intake_packet,
+   intake_transformation:result.anchorSignal.intake_transformation,output_packet:advisorySignal.output.packet_id,
+   output_transformation:advisorySignal.output.transformation_receipt_id,
+   output_sha256:advisorySignal.output.raw_content_digest}}:{}),
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
   ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),

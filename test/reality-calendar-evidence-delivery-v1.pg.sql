@@ -173,11 +173,26 @@ BEGIN
  IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','record',act) IS NOT NULL
  THEN RAISE EXCEPTION 'inquiry recorded after revocation'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+ act:=act||jsonb_build_object('advisory_signal',jsonb_build_object(
+  'intake_packet','rsp:'||repeat('a',32),'output_packet','rsp:'||repeat('b',32),
+  'intake_transformation','tr:'||repeat('c',32),'output_transformation','tr:'||repeat('d',32),
+  'output_sha256',act->>'decision_sha256'));
  inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
  IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
   OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'
   OR reality_internal.external_universe_inquiry_v1('claim',delivery) IS DISTINCT FROM inquiry
  THEN RAISE EXCEPTION 'advisory not committed or not recoverable'; END IF;
+ IF has_function_privilege('authenticated','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
+  OR has_function_privilege('anon','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
+  OR NOT has_function_privilege('service_role','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
+  OR (public.reality_read_owner_external_universe_advisories_v1(owner)#>>'{items,0,decision_receipt_sha256}')
+     IS DISTINCT FROM inquiry->>'decision_receipt_sha256'
+  OR public.reality_read_owner_external_universe_advisories_v1(gen_random_uuid())->'items'<>'[]'::jsonb
+ THEN RAISE EXCEPTION 'owner Chat projection lost exact receipt or crossed owner scope'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+ IF public.reality_read_owner_external_universe_advisories_v1(owner)->'items'<>'[]'::jsonb
+ THEN RAISE EXCEPTION 'owner Chat surfaced advice after grant revocation'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
  previous:=inquiry;
  PERFORM pg_catalog.pg_sleep(0.002);
  INSERT INTO reality_internal.external_business_observation_outbox_v1

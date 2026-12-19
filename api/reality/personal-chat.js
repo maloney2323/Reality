@@ -1,3 +1,4 @@
+import {readOwnerExternalUniverseAdvisories} from '../../src/reality-owner-external-universe-chat-v1.js';
 import {historicalPpfChatScopeDecision,historicalPpfBrokerGrantCheck} from '../../src/reality-isolated-ppf-historical-source-v1.js';
 import {checkIsolatedPublicPpfGitHubTransport,configureIsolatedIndependentOutcomeVerifier} from '../../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {handoffIsolatedPpfReleaseEvidence} from '../../src/reality-isolated-ppf-release-handoff-v1.js';
@@ -241,10 +242,14 @@ export default async function handler(req,res){
   }
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
-   const result=await readOwnerOperationalIncidentChatBriefing({session,db:resolvePrivateConversationDatabase(session)});
+   const db=resolvePrivateConversationDatabase(session);
+   const [result,advisories]=await Promise.all([readOwnerOperationalIncidentChatBriefing({session,db}),
+    req.headers?.['sec-fetch-site']==='cross-site'||Object.keys(req.query).some(k=>!['incident_readback','conversation_id'].includes(k))?
+     null:readOwnerExternalUniverseAdvisories({session,db})]);
    return res.status(200).json({
     ok:true,conversation_id:conversationId,
     operational_incidents_readback:result,
+    universe_discovery_readback:advisories,
     execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false
    });
