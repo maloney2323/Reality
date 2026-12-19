@@ -1,5 +1,5 @@
 import {bindIsolateGitHubDiscoveryIntake,GITHUB_COLLECTION} from './reality-isolate-github-discovery-intake-v1.js';
-import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from './reality-isolate-ppf-openai-trial-v1.js';
+import {bindPpfOpenAiTrial,readPpfOpenAiTrial,githubTrialSourceExclusive} from './reality-isolate-ppf-openai-trial-v1.js';
 import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
@@ -74,9 +74,10 @@ export async function configureIsolatedExternalUniverse({
 }={}){
  const unavailable=()=>Error('ISOLATED_EXTERNAL_UNIVERSE_NOT_CONFIGURED');
  const calendarIngress=mode==='calendar';
+ const githubConfigured=githubTrialSourceExclusive(env);
+ if(githubConfigured&&calendarIngress)throw unavailable();
  const trial=calendarIngress?null:readPpfOpenAiTrial(env);
- const githubConfigured=!calendarIngress&&env.REALITY_ISOLATE_GITHUB_DISCOVERY!==undefined;
- if(githubConfigured&&(env.REALITY_ISOLATE_GITHUB_DISCOVERY!=='1'||!trial))throw unavailable();
+ if(githubConfigured&&!trial)throw unavailable();
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||(!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();

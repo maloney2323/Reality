@@ -16,7 +16,20 @@ const fail=code=>{const error=new Error(code);error.status=503;return error;};
 export const ppfTrialConfigured=env=>env.REALITY_ISOLATE_PPF_OPENAI_TRIAL!==undefined||
  env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY!==undefined;
 
+export function githubTrialSourceExclusive(env=process.env){
+ if(env.REALITY_ISOLATE_GITHUB_DISCOVERY===undefined)return false;
+ if(env.REALITY_ISOLATE_GITHUB_DISCOVERY!=='1'||[
+  'REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY','REALITY_ISOLATE_CALENDAR_EXACT_ACCESS',
+  'REALITY_ISOLATE_CALENDAR_PAGE_ACCESS','REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION',
+  'REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION','REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER',
+  'REALITY_ISOLATE_PPF_RELEASE_CHAT_ATTESTATION','REALITY_ISOLATE_CEO_REVIEW_REHEARSAL'
+ ].some(name=>env[name]!==undefined))throw fail('PPF_GITHUB_TRIAL_REQUIRES_EXCLUSIVE_SOURCE');
+ return true;
+}
+
 export function readPpfOpenAiTrial(env=process.env){
+ const github=githubTrialSourceExclusive(env);
+ if(github&&!ppfTrialConfigured(env))throw fail('PPF_OPENAI_TRIAL_NOT_CONFIGURED');
  if(!ppfTrialConfigured(env))return null;
  let v;
  try{v=JSON.parse(env.REALITY_ISOLATE_PPF_OPENAI_TRIAL);}catch{throw fail('PPF_OPENAI_TRIAL_NOT_CONFIGURED');}

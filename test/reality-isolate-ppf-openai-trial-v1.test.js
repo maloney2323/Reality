@@ -71,3 +71,27 @@ test('lost reservation response and duplicate attempt fail closed; ambiguous gen
  assert.equal(g.calls.filter(x=>x===url).length,1);
  assert.equal(g.reservations.size,1);
 });
+
+test('active GitHub trial rejects simultaneous source bindings before any provider, Ledger, or queue read',async()=>{
+ const {configureIsolatedExternalUniverse}=await import('../src/reality-isolated-external-universe-host-v1.js');
+ const {configureIsolatedIndependentOutcomeVerifier,checkIsolatedPublicPpfGitHubTransport}=
+  await import('../src/reality-isolated-external-outcome-verifier-host-v1.js');
+ const active={...env,REALITY_ISOLATE_GITHUB_DISCOVERY:'1'};
+ const never=()=>assert.fail('No network lookup/queue is allowed in a conflicting trial');
+ for(const key of ['REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY','REALITY_ISOLATE_CALENDAR_EXACT_ACCESS',
+  'REALITY_ISOLATE_CALENDAR_PAGE_ACCESS','REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION',
+  'REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION','REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER',
+  'REALITY_ISOLATE_PPF_RELEASE_CHAT_ATTESTATION']) {
+  const conflict={...active,[key]:'{}'};
+  assert.throws(()=>readPpfOpenAiTrial(conflict),/REQUIRES_EXCLUSIVE_SOURCE/);
+  await assert.rejects(configureIsolatedExternalUniverse({env:conflict,fetchImpl:never,makeQueue:never,readDatabase:never}),
+   /REQUIRES_EXCLUSIVE_SOURCE/);
+  await assert.rejects(configureIsolatedExternalUniverse({mode:'calendar',env:conflict,fetchImpl:never,makeQueue:never,readDatabase:never}),
+   /REQUIRES_EXCLUSIVE_SOURCE/);
+ }
+ await assert.rejects(configureIsolatedExternalUniverse({mode:'calendar',env:active,fetchImpl:never,makeQueue:never,readDatabase:never}),
+  /NOT_CONFIGURED/);
+ await assert.rejects(configureIsolatedIndependentOutcomeVerifier({env:{...active,REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:'{}'},
+  fetchImpl:never,makeQueue:never,readDatabase:never}),/NOT_CONFIGURED/);
+ assert.equal(await checkIsolatedPublicPpfGitHubTransport({env:active,fetchImpl:never}),null);
+});

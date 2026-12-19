@@ -32,7 +32,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
  const owner=id(1),other=id(5),captureId=id(38),laterCapture=id(39),revokedCapture=id(40),midReadCapture=id(41),afterWithdrawal=id(42),sameWithdrawnCapture=id(43);
  const source=GITHUB_COLLECTION;
  const repoApi='https://api.github.com/repos/maloney2323/Reality',repoWeb='https://github.com/maloney2323/Reality';
- let version=1,sourceReads=0,loseInitialPublication=true,firstDecisionReceipt='';
+ let version=1,sourceReads=0,loseInitialPublication=true,firstDecisionReceipt='',withdrawnEvidenceReceipt='';
  const sends=[];
  let revokeDuringRead=false;
  const githubFixtures=(u,o)=>{
@@ -107,7 +107,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
     assert.match(JSON.stringify(data),/Inbound workflow note/);
     assert.match(JSON.stringify(data),/partial public window/);
     if(modelCalls===2){assert.match(JSON.stringify(data),/labels revised/);assert.ok(data.evidence.length>1);}
-    if(modelCalls===3){assert.match(JSON.stringify(data),/labels confirmed in staging/);assert.doesNotMatch(JSON.stringify(data),/labels revised/);assert.equal(data.evidence.length,2);}
+    if(modelCalls===3){assert.match(JSON.stringify(data),/labels confirmed in staging/);assert.doesNotMatch(JSON.stringify(data),/labels revised/);assert.equal(data.evidence.filter(x=>typeof x.source?.untrusted_observation==='string').length,2);assert.ok(withdrawnEvidenceReceipt);assert.ok(!JSON.stringify(data).includes(withdrawnEvidenceReceipt));}
     if(modelCalls===1) assert.doesNotMatch(JSON.stringify(data),/settlement|verified-receipt|POST_OUTCOME_FIXTURE/);
 
     return Response.json({status:'completed',output_text:JSON.stringify({
@@ -263,6 +263,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   const later=sends.at(-1).notice;
   assert.equal((await host.callback(later,meta)).status,'GITHUB_CAPTURE_PUBLISHED');
   const secondDelivery=sends.at(-1).notice;
+  withdrawnEvidenceReceipt=secondDelivery.evidence_receipt_sha256;
   const laterDecision=await host.callback(secondDelivery,meta);
   assert.equal(laterDecision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(laterDecision));
   assert.equal(sourceReads,6);assert.equal(modelCalls,2);

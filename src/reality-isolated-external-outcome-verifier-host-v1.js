@@ -40,7 +40,8 @@ const json=async(r,limit)=>{
 // never come from a notice, the model, Calendar or an observation.
 let publicProbe;
 export async function checkIsolatedPublicPpfGitHubTransport({env=process.env,fetchImpl=fetch,now=Date.now}={}){
- if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
+ if(env.REALITY_ISOLATE_GITHUB_DISCOVERY!==undefined||
+  env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
   env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)return null;
  if(!publicProbe||publicProbe.until<=now()){
@@ -53,7 +54,8 @@ export async function configureIsolatedIndependentOutcomeVerifier({
  env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,readDatabase=resolvePrivateConversationDatabase
 }={}){
  const unavailable=()=>Error('ISOLATED_EXTERNAL_OUTCOME_VERIFIER_NOT_CONFIGURED');
- if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
+ if(env.REALITY_ISOLATE_GITHUB_DISCOVERY!==undefined||
+    env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
  let configured;
