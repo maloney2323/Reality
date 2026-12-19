@@ -244,6 +244,8 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
   assert.match(initial.evidence_receipt_sha256,/^sha256:[a-f0-9]{64}$/);
   if(!native)assert.equal(initial.evidence_receipt_sha256,hash('d'));
   assert.equal(initial.settlement_verified,false);
+  assert.equal(initial.causal_judgment,'NOT_ESTABLISHED');
+  assert.equal(initial.eligible_learning,false);
   assert.doesNotMatch(JSON.stringify(initial),/github-actions|conclusion|outcome_check|settlement_payload|prewritten|NOT_VISIBLE/);
   assert.equal((await readHistoricalPpfLedgerEvidence({ownerId:other,scopeFingerprint:fp})).status,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');
   assert.equal((await readHistoricalPpfLedgerEvidence({ownerId:owner,scopeFingerprint:ghscope})).status,'HISTORICAL_LEDGER_EXACT_SCOPE_REQUIRED');

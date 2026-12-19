@@ -147,7 +147,8 @@ export async function readHistoricalPpfLedgerEvidence({
    return blocked('HISTORICAL_LEDGER_GRANT_NOT_CURRENT');
   return Object.freeze({...blocked(x.status),evidence_receipt_sha256:x.evidence_receipt_sha256,
    evidence:Object.freeze({...evidence}),performed_source_read:true,settlement_verified:false,
-   epistemic_status:'PRE_OUTCOME_RECORD_IDENTITY_ONLY'});
+   epistemic_status:'PRE_OUTCOME_RECORD_IDENTITY_ONLY',
+   causal_judgment:'NOT_ESTABLISHED',eligible_learning:false});
  }catch{return blocked('HISTORICAL_LEDGER_READ_UNAVAILABLE');}
 }
 

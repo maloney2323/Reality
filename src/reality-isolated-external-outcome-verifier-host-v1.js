@@ -153,10 +153,23 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
   expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json,historicalExact:cfg.historical_ppf_acceptance===true}):null;
  if(github&&!githubReader)throw unavailable();
+ const declaredHistorical=isDeclaredHistoricalPpfAcceptance({ownerId:owner,sourceRef:source_ref,env});
+ if(declaredHistorical!==(cfg.historical_ppf_acceptance===true))throw unavailable();
+ // The historical acceptance evidence is a read only of one job. No
+ // forecast, correction, or adaptive wakes inherit this narrow authority.
+ if(declaredHistorical&&(!githubReader||publicPpf||cfg.adaptive_rechecks===true||
+  cfg.publish_adaptive_followup===true||cfg.publish_correction_wakes===true||cfg.publish_forecast_rechecks===true))
+  throw unavailable();
+ const historical=declaredHistorical?
+  fenceHistoricalPpfAcceptance({ownerId:owner,sourceRef:source_ref,providerRead:githubReader,env,fetchImpl,now}):null;
+ const historicalLedger=declaredHistorical?
+  bindHistoricalPpfAcceptanceLedger({ownerId:owner,sourceRef:source_ref,env,now,fetchImpl}):null;
+ if(declaredHistorical&&(!historical||!historicalLedger))throw unavailable();
  const readers=new Map([[source_system,async scope=>{
   if(scope.owner_id!==owner||scope.target_observation_id!==target||scope.target_receipt_sha256!==receipt||
      scope.source_grant_id!==allowance||scope.source_system!==source_system||scope.source_ref!==source_ref||
      until<=now())return null;
+  if(historical)return historical(scope);
   if(githubReader)return githubReader(scope);
   const r=await fetchImpl(url.href,{
    method:'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
@@ -169,7 +182,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return json(r,8192);
  }]]);
  const bindRun=invoke=>bindLedgerIndependentExternalOutcomeReadback({ledger:bindLedger(invoke),sourceReaders:readers,now});
- const run=bindRun(call);
+ const run=bindRun(historicalLedger?(phase,payload)=>historicalLedger(phase,payload,{attestation,target,receipt}):call);
  const runAdaptive=cfg.adaptive_rechecks===true?async notice=>{
   const exact={owner_id:notice.owner_id,target_observation_id:notice.target_observation_id,
    target_receipt_sha256:notice.target_receipt_sha256};
