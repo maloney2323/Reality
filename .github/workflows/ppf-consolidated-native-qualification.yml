@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 58584885cd6408bc7187c82ca34fb842ee54896b
+          ref: 01be2f1ca146a096810dc6ff7e181d4ed5a39a74
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Qualify trial transport and existing provider-free controls
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "58584885cd6408bc7187c82ca34fb842ee54896b"
+          test "$(git rev-parse HEAD)" = "01be2f1ca146a096810dc6ff7e181d4ed5a39a74"
           node --test test/reality-isolate-ppf-openai-trial-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
@@ -51,3 +51,50 @@ jobs:
           git restore -- sql/reality-external-universe-inquiry-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-openai-trial-v1.sql
           node --test test/reality-isolate-ppf-openai-trial-runtime-v1.mjs
+
+  ppf-github-discovery-native:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: qualification-fixture-only
+          POSTGRES_DB: reality_isolate_discovery_overlay_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: qualification-fixture-only
+      PGDATABASE: reality_isolate_discovery_overlay_fixture
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 01be2f1ca146a096810dc6ff7e181d4ed5a39a74
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Qualify bounded GitHub adapter and shared model controls
+        if: ${{ !cancelled() }}
+        run: |
+          test "$(git rev-parse HEAD)" = "01be2f1ca146a096810dc6ff7e181d4ed5a39a74"
+          node --test test/reality-github-discovery-source-v1.test.js test/reality-isolate-ppf-openai-trial-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
+      - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
+        if: ${{ !cancelled() }}
+        run: |
+          git show 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c:sql/reality-external-universe-inquiry-v1.sql > /tmp/ppf-847799d-baseline.sql
+          cp /tmp/ppf-847799d-baseline.sql sql/reality-external-universe-inquiry-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-ppf-foundation-upgrade-v1.pg.sql
+          git restore -- sql/reality-external-universe-inquiry-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-openai-trial-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-github-discovery-intake-v1.sql
+          node --test test/reality-isolate-github-discovery-runtime-v1.mjs
