@@ -1,0 +1,18 @@
+name: Passive PPF evidence and learning
+on: push
+permissions:
+  contents: read
+jobs:
+  simulated-reasoning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Qualify signed evidence, contradictions, withdrawal and the shared meter
+        run: |
+          node --test test/reality-external-universe-inquiry-queue-v1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-isolate-ppf-openai-trial-v1.test.js
