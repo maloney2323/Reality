@@ -84,6 +84,36 @@ END $src$;
 REVOKE ALL ON FUNCTION reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Existing exact admissions can be combined only inside their explicitly
+-- shared scope. This is a stored observation, not a read grant or a verdict.
+CREATE OR REPLACE FUNCTION reality_internal.read_local_collective_observation_v1(
+ p_owner uuid,p_anchor uuid,p_anchor_receipt text,p_prior uuid,p_prior_receipt text
+) RETURNS uuid LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $collective$
+ SELECT e.event_id
+ FROM reality_internal.external_business_observation_outbox_v1 a
+ JOIN reality_internal.external_business_observation_outbox_v1 e
+   ON e.owner_id=a.owner_id AND e.event_id=p_prior AND e.evidence_receipt_sha256=p_prior_receipt
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   a.event_id,a.owner_id,a.evidence_receipt_sha256) a_scope ON true
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   e.event_id,e.owner_id,e.evidence_receipt_sha256) e_scope ON true
+ JOIN reality_internal.owner_routine_delegations_v1 d
+   ON d.owner_id=a.owner_id AND d.activated_at=a_scope.grant_activated_at
+   AND d.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+ WHERE a.owner_id=p_owner AND a.event_id=p_anchor AND a.evidence_receipt_sha256=p_anchor_receipt
+   AND e.event_id<>a.event_id AND e.evidence_receipt_sha256<>a.evidence_receipt_sha256
+   AND e.known_at<a.known_at AND a.known_at<=clock_timestamp()
+   AND a.source_provider<>'google-calendar' AND e.source_provider<>'google-calendar'
+   AND (a.source_provider,a.source_ref)<>(e.source_provider,e.source_ref)
+   AND e_scope.scope_id=a_scope.scope_id AND e_scope.scope_revision=a_scope.scope_revision
+   AND e_scope.grant_activated_at=a_scope.grant_activated_at
+   AND e.known_at>=e_scope.grant_activated_at AND a.known_at>=a_scope.grant_activated_at
+   AND d.enabled AND least(d.expires_at,a_scope.expires_at,e_scope.expires_at)>clock_timestamp()
+ FOR SHARE OF d NOWAIT
+$collective$;
+REVOKE ALL ON FUNCTION reality_internal.read_local_collective_observation_v1(uuid,uuid,text,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Exact target read for the independently controlled verifier. This is
 -- evidence about the observation, not authorization to query another source.
 CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verification_target_v1(
@@ -1421,8 +1451,8 @@ BEGIN
    OR review.grant_activated_at IS DISTINCT FROM w.grant_activated_at
   THEN RETURN NULL; END IF;
  requested_option:=(p ? 'evidence_option_id' OR p ? 'evidence_option_sha256');
- -- Bind to the same source history. Other calendars and sources need their
- -- own scoped read receipts; they are never inferred from this delivery.
+ -- Prior local records may accompany the anchor when already independently
+ -- admitted into its exact non-Calendar scope. This performs no provider I/O.
  SELECT jsonb_agg(jsonb_build_object('owner_id',o.owner_id,'source_ref',o.source_ref,
   'source_read_authorized',true,'observation_receipt_sha256',o.evidence_receipt_sha256,
   'evidence_basis_sha256',o.provider_revision_sha256,'observation',o.observation,
@@ -1431,11 +1461,15 @@ BEGIN
   ORDER BY o.known_at DESC,o.event_id) INTO snapshot
  FROM (SELECT e.* FROM reality_internal.external_business_observation_outbox_v1 e
   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) e_wake ON true
-  WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
+  WHERE e.owner_id=anchor.owner_id AND
+    ((e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider)
+     OR reality_internal.read_local_collective_observation_v1(anchor.owner_id,id,anchor.evidence_receipt_sha256,
+           e.event_id,e.evidence_receipt_sha256)=e.event_id)
    AND (e.event_id=id OR e.known_at<anchor.known_at)
    AND e_wake.scope_id=w.scope_id AND e_wake.scope_revision=w.scope_revision
      AND e_wake.grant_activated_at=w.grant_activated_at
    AND e.event_id IS DISTINCT FROM review.offered_event_id
+   AND (e.event_id=id OR e.evidence_receipt_sha256<>anchor.evidence_receipt_sha256)
   ORDER BY e.known_at DESC,e.event_id LIMIT CASE WHEN review.offer_fresh_read OR review.offered_event_id IS NOT NULL THEN 2 ELSE 4 END) o;
  IF review.offer_fresh_read THEN
   IF anchor.source_provider<>'google-calendar' OR w.calendar_connection_id IS NULL OR anchor.private_provider_event_id IS NULL THEN RETURN NULL; END IF;
