@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import chat from '../api/reality/personal-chat.js';
+import {githubOwnerTrialFirstPublish} from '../src/reality-isolate-github-trial-owner-consent-v1.js';
 import {establishVerifiedPasskeySession} from '../src/reality-private-chat-auth-v0.1.js';
 
 const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
@@ -52,6 +53,7 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
  file('sql/reality-isolate-ppf-openai-trial-v1.sql');
  file('sql/reality-isolate-github-discovery-intake-v1.sql');
  file('sql/reality-isolate-github-trial-owner-consent-v1.sql');
+ file('sql/reality-isolate-github-trial-first-publish-v1.sql');
  const originalFetch=globalThis.fetch,old=new Map([...Object.keys(env),...Object.keys(configured)].map(k=>[k,process.env[k]]));
  Object.assign(process.env,env);
  let routerCalls=0;
@@ -60,6 +62,11 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
   if(u===url+'/auth/v1/user'){
    const token=o.headers.authorization.split(' ')[1],raw=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString());
    return Response.json({id:raw.sub});
+  }
+  if(u===url+'/rest/v1/rpc/reality_isolate_github_trial_first_publish_v1'){
+   const a=JSON.parse(o.body);
+   return Response.json(JSON.parse(sql('SET ROLE service_role; SELECT public.reality_isolate_github_trial_first_publish_v1('+
+    [a.p_owner,a.p_deployment,a.p_trial,a.p_session_sha256,a.p_fingerprint,a.p_mode].map(lit).join(',')+')')||'null'));
   }
   assert.equal(u,url+'/rest/v1/rpc/reality_isolate_github_trial_owner_consent_v1');
   const args=JSON.parse(o.body);
@@ -118,11 +125,35 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
   sql('INSERT INTO '+intents+'(capture_id,trial_id,owner_id,scope_id,scope_revision,repository_id,delegation_activated_at,allowed_from,expires_at) VALUES('+
    [id(33),trial,owner,id(34),h('scope'),'1388852445'].map(lit).join(',')+
    ",clock_timestamp(),clock_timestamp(),clock_timestamp()+interval '5 minutes')");
+  sql('INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,scope,enabled,activated_at,expires_at) SELECT '+
+   "owner_id,'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',true,delegation_activated_at,expires_at FROM "+intents);
+  const readiness=await req(own);assert.equal(readiness.body.github_first_capture.status,'READY');
+  assert.equal(readiness.body.github_first_capture.capture_id,undefined);
+  assert.equal(sql('SELECT (startup_capture_id IS NULL) FROM '+table),'t');
+  const requests=[];
+  const launch=mode=>githubOwnerTrialFirstPublish({session:{user_id:owner,access_token:'header.'+
+    Buffer.from(JSON.stringify({sub:owner,session_id:id(8)})).toString('base64url')+'.fixture'},
+   db:{project,url,strictSecrets:true},fingerprint:reviewed.scope_fingerprint,mode,
+   call:async(_db,rpc,args)=>(await globalThis.fetch(url+'/rest/v1/rpc/'+rpc,{body:JSON.stringify(args)})).json(),
+   configureHost:async()=>({enqueueGitHubCapture:async locator=>{
+    requests.push(locator);if(requests.length===1)throw Error('fixture first acknowledgment lost');
+    return {status:'EXACT_GITHUB_CAPTURE_ENQUEUED'};
+   }})});
+  assert.equal((await launch('start')).status,'QUEUE_SEND_UNCONFIRMED');
+  assert.equal(sql('SELECT startup_capture_id FROM '+table),id(33));
+  assert.equal(sql('SELECT (startup_queued_at IS NULL) FROM '+table),'t');
+  assert.equal((await launch('start')).status,'QUEUED');
+  assert.deepEqual(requests,[id(33),id(33)]);
+  assert.equal((await launch('start')).status,'QUEUED');
+  assert.deepEqual(requests,[id(33),id(33)]);
   const res=await req(another);assert.equal(res.code,200);
+  assert.equal(res.body.github_first_capture,null);
   const revoked=await req(another,{action:'revoke',scope:res.body.github_trial_review.scope_fingerprint});
   assert.equal(revoked.code,200);assert.equal(revoked.body.github_trial_review.state,'REVOKED');
   assert.equal(sql('SELECT (revoked_at IS NOT NULL) FROM '+meter),'t');
   assert.equal(sql('SELECT (revoked_at IS NOT NULL) FROM '+intents),'t');
+  assert.equal(await launch('start'),null);
+  assert.deepEqual(requests,[id(33),id(33)]);
   assert.equal(sql('SELECT approval_receipt_sha256 FROM '+table),receipt);
   assert.equal((await req(own,{action:'approve',scope:reviewed.scope_fingerprint})).code,404);
   assert.match(psql('-c','UPDATE '+meter+' SET revoked_at=NULL').stderr,/Existing trial authority is immutable/);

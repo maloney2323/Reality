@@ -348,17 +348,20 @@
  const showGithubReview=async id=>{
   const current=()=>isSigned()&&isChat()&&!discovery.hidden&&id===window.realityActiveConversationId?.();
   const decode=async r=>{
-   const a=r.ok?(await r.json())?.github_trial_review:null;
+   const envelope=r.ok?await r.json():null;
+   const a=envelope?.github_trial_review;
    return a?.kind===githubTrial&&a.repository_id==='1388852445'&&a.repository==='maloney2323/Reality'&&
     a.model==='gpt-5.4-2026-03-05'&&a.maximum_usd==='1.00'&&
     /^sha256:[a-f0-9]{64}$/.test(a.scope_fingerprint??'')&&a.trial_started===false&&a.provider_called===false&&
-    a.installation_authorized===false&&['PENDING','APPROVED','REVOKED'].includes(a.state)?a:null;
+    a.installation_authorized===false&&['PENDING','APPROVED','REVOKED'].includes(a.state)?{...a,firstCapture:envelope.github_first_capture?.status}:null;
   };
   const render=a=>{
    if(!current())return;
    if(!a){githubReview.hidden=true;githubReview.replaceChildren();return;}
    const message=node('p','rx-owner-incidents-caption',
     a.state==='PENDING'?'Awaiting your decision.':a.state==='APPROVED'?
+    a.firstCapture==='QUEUED'?'First GitHub capture queued. Discovery is not confirmed yet.':
+    a.firstCapture==='READY'?'Consent recorded. Start below when you’re ready.':
     'Consent recorded. This did not start the trial.':'Consent withdrawn. It cannot start or continue this trial.');
    githubReview.replaceChildren(node('strong','','Approve the isolated GitHub discovery scope'),
     node('p','','Read only public issues and pull requests in maloney2323/Reality, up to 20 of each. Compact public excerpts and your optional follow-up on a saved finding may be sent to OpenAI gpt-5.4-2026-03-05. The shared limit for discovery and its Chat follow-up is $1 total, at most eight calls. No repository writes, private logs, other repositories, or shifts.'),
@@ -366,6 +369,27 @@
    githubReview.hidden=false;
    if(a.state==='PENDING')discovery.open=true;
    if(a.state==='REVOKED')return;
+   if(a.state==='APPROVED'&&a.firstCapture==='READY'){
+    const start=node('button','rx-owner-incidents-refresh','Start one GitHub discovery run');
+    start.type='button';
+    start.addEventListener('click',async()=>{
+     if(!current()||start.disabled)return;
+     start.disabled=true;
+     try{
+      const r=await fetch('/api/reality/personal-chat?github_trial_capture='+githubTrial,{
+       method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(9000),
+       headers:{'content-type':'application/json'},body:JSON.stringify({scope_fingerprint:a.scope_fingerprint})
+      });
+      const captured=(await r.json())?.capture;
+      if(!current())return;
+      if(!r.ok||captured?.status!=='QUEUED')throw Error('QUEUE_SEND_UNCONFIRMED');
+      render({...a,firstCapture:'QUEUED'});
+     }catch{
+      if(current())message.textContent='Queue delivery is unconfirmed. Retry checks the same exact capture, never creates another.';
+     }finally{start.disabled=false;}
+    });
+    githubReview.append(start);
+   }
    for(const action of a.state==='PENDING'?['approve','revoke']:['revoke']){
     const button=node('button','rx-owner-incidents-refresh',action==='approve'?'Approve this exact scope':a.state==='PENDING'?'Decline':'Withdraw consent');
     button.type='button';
@@ -382,6 +406,7 @@
       render(result);
       // Redraw the existing findings from Ledger after a successful withdrawal.
       if(action==='revoke')void update();
+      else void showGithubReview(id);
      }catch{
       if(current())message.textContent='The decision could not be confirmed. Reopen Reality Chat to recheck the exact scope.';
      }finally{button.disabled=false;}

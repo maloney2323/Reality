@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {PPF_TRIAL_MODEL} from './reality-isolate-ppf-openai-trial-v1.js';
+import {githubTrialSourceExclusive,readPpfOpenAiTrial,PPF_TRIAL_MODEL} from './reality-isolate-ppf-openai-trial-v1.js';
 export const GITHUB_OWNER_TRIAL_SCOPE='PPF-GITHUB-OWNER-TRIAL-01';
 const project='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
@@ -35,4 +35,39 @@ export async function githubOwnerTrialConsent({session,db,action,fingerprint=nul
   model:PPF_TRIAL_MODEL,maximum_usd:'1.00',scope_fingerprint:state.scope_fingerprint,
   expires_at:state.expires_at,state:state.state,approval_receipt:state.approval_receipt,
   trial_started:false,provider_called:false,installation_authorized:false});
+}
+
+// This explicit start is separate from consent. No locator comes from the browser.
+export async function githubOwnerTrialFirstPublish({session,db,fingerprint,mode,call,configureHost,
+ env=process.env}={}){
+ if(!['read','start'].includes(mode)||!sha.test(fingerprint??'')||
+  typeof call!=='function'||db?.project!==project||db.url!=='https://'+project+'.supabase.co'||
+  db.strictSecrets!==true||!uuid.test(session?.user_id??''))return null;
+ const boundSession=ownSessionDigest(session);
+ if(!boundSession)return null;
+ let trial;
+ try{
+  if(!githubTrialSourceExclusive(env))return null;
+  trial=readPpfOpenAiTrial(env);
+ }catch{return null;}
+ if(trial?.owner!==session.user_id)return null;
+ const resolve=phase=>call(db,'reality_isolate_github_trial_first_publish_v1',{
+  p_owner:session.user_id,p_deployment:trial.deployment,p_trial:trial.trial,
+  p_session_sha256:boundSession,p_fingerprint:fingerprint,p_mode:phase
+ },{timeoutMs:4000});
+ const reply=status=>Object.freeze({status,provider_called:false,installation_authorized:false});
+ const scoped=await resolve(mode);
+ if(scoped?.status==='QUEUED')return reply('QUEUED');
+ if(mode==='read')return scoped?.status==='READY'?reply('READY'):null;
+ if(scoped?.status!=='READY_FOR_SEND'||!uuid.test(scoped.capture_id??'')||
+  typeof configureHost!=='function')return null;
+ try{
+  const host=await configureHost({env});
+  const delivered=await host.enqueueGitHubCapture(scoped.capture_id);
+  if(delivered?.status!=='EXACT_GITHUB_CAPTURE_ENQUEUED')return reply('NOT_ADMITTED');
+  const committed=await resolve('confirm');
+  return reply(committed?.status==='QUEUED'?'QUEUED':'QUEUE_SEND_UNCONFIRMED');
+ }catch{
+  return reply('QUEUE_SEND_UNCONFIRMED');
+ }
 }

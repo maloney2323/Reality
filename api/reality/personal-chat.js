@@ -1,4 +1,4 @@
-import {githubOwnerTrialConsent,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
+import {githubOwnerTrialConsent,githubOwnerTrialFirstPublish,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from '../../src/reality-isolate-ppf-openai-trial-v1.js';
 import {prepareSavedWorkFollowUp} from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readOwnerExternalUniverseAdvisories,readExactSelectedDiscovery,discoveryQuestionRequestId,isDiscoveryQuestionRequestId} from '../../src/reality-owner-external-universe-chat-v1.js';
@@ -169,6 +169,21 @@ export default async function handler(req,res){
   if(!session)fail('CHAT_SIGN_IN_REQUIRED',401);
   // Exact private trial consent cannot start a worker, grant model calls, or fall through.
   // Handle it before the selected-Chat-only gate so a bound trial can still be revoked.
+  // Explicit owner launch of the exact private durable first capture. This path
+  // cannot create an approval, configure a provider, or accept a queue locator.
+  if(req.query?.github_trial_capture!==undefined){
+   if(req.query.github_trial_capture!==GITHUB_OWNER_TRIAL_SCOPE||Object.keys(req.query).length!==1||
+    req.method!=='POST'||!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
+    !/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')||
+    Object.keys(req.body||{}).sort().join(',')!=='scope_fingerprint')
+    fail('CHAT_GITHUB_FIRST_CAPTURE_UNAVAILABLE',404);
+   const capture=await githubOwnerTrialFirstPublish({session,db:resolvePrivateConversationDatabase(session),
+    fingerprint:req.body.scope_fingerprint,mode:'start',call:shiftRpc,
+    configureHost:async options=>(await import('../../src/reality-isolated-external-universe-host-v1.js')).configureIsolatedExternalUniverse(options)});
+   if(!capture)fail('CHAT_GITHUB_FIRST_CAPTURE_UNAVAILABLE',404);
+   return res.status(capture.status==='QUEUED'?200:capture.status==='QUEUE_SEND_UNCONFIRMED'?503:409)
+    .json({ok:capture.status==='QUEUED',capture});
+  }
   if(req.query?.github_trial_review!==undefined||req.query?.github_trial_consent!==undefined){
    const isReview=req.query.github_trial_review===GITHUB_OWNER_TRIAL_SCOPE&&req.method==='GET';
    const isConsent=req.query.github_trial_consent===GITHUB_OWNER_TRIAL_SCOPE&&req.method==='POST'&&
@@ -180,7 +195,10 @@ export default async function handler(req,res){
    const review=await githubOwnerTrialConsent({session,db:resolvePrivateConversationDatabase(session),
     action:isReview?'read':req.body.action,fingerprint:isReview?null:req.body.scope_fingerprint,call:shiftRpc});
    if(!review)fail('CHAT_GITHUB_OWNER_TRIAL_CONSENT_UNAVAILABLE',404);
-   return res.status(200).json({ok:true,github_trial_review:review});
+   const capture=isReview&&review.state==='APPROVED'?await githubOwnerTrialFirstPublish({
+    session,db:resolvePrivateConversationDatabase(session),fingerprint:review.scope_fingerprint,mode:'read',call:shiftRpc
+   }).catch(()=>null):null;
+   return res.status(200).json({ok:true,github_trial_review:review,github_first_capture:capture});
   }
   const ppfTrial=readPpfOpenAiTrial();
   const githubTrialOnly=process.env.REALITY_ISOLATE_GITHUB_DISCOVERY==='1';
