@@ -497,7 +497,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9debf5f4205ef6f33bca1d88755a82d3e1bf41ad
+          ref: 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c
           persist-credentials: false
           fetch-depth: 3
       - uses: actions/setup-node@v4
@@ -505,7 +505,7 @@ jobs:
           node-version: '24'
       - name: Pin the exact deployed-baseline-derived overlay
         run: |
-          test "$(git rev-parse HEAD)" = "9debf5f4205ef6f33bca1d88755a82d3e1bf41ad"
+          test "$(git rev-parse HEAD)" = "847799df1ef70a11e3526f4d56bf9f9c86c7ae0c"
           test "$(git rev-parse HEAD^^)" = "cbb90ec8e9925263aba20dafb2c8083ed29ab650"
           test "$(git rev-parse HEAD^)" = "212e5c180015c8e993539feaabc7b92f224a655d"
           test "$PGHOST" = 127.0.0.1
