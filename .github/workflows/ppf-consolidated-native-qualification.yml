@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f46fa598dd00952f815f8db2b69f006a49ede415
+          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "f46fa598dd00952f815f8db2b69f006a49ede415"
+        run: test "$(git rev-parse HEAD)" = "aff8ec162fe39e677a55a9e2bff1f2fefb1ad241"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f46fa598dd00952f815f8db2b69f006a49ede415
+          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -514,3 +514,38 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-discovery-chat-passive-baseline.pg.sql
       - name: Prove disabled by default, objective-free evidence to owner Chat, revoked authority, and rollback
         run: node --test test/reality-isolate-discovery-chat-passive-v1.mjs test/reality-selected-discovery-chat-v1.test.js
+  calendar-ordinary-ingress-regression:
+    if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aff8ec162fe39e677a55a9e2bff1f2fefb1ad241
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: 847799df1ef70a11e3526f4d56bf9f9c86c7ae0c
+          persist-credentials: false
+          path: installed
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Demonstrate the newly covered recovery scenarios against the installed source
+        run: |
+          test "$(git -C installed rev-parse HEAD)" = "847799df1ef70a11e3526f4d56bf9f9c86c7ae0c"
+          cp candidate/test/reality-calendar-evidence-queue-binding-v1.test.js installed/test/reality-calendar-evidence-queue-binding-v1.test.js
+          cd installed
+          if node --test --test-reporter=tap --test-name-pattern='actual ordinary Calendar HTTP ingress|ordinary Calendar ingress fails closed|authenticated durable expired-cursor hold' test/reality-calendar-evidence-queue-binding-v1.test.js > ../baseline.log 2>&1; then
+            cat ../baseline.log; echo 'Expected first-send, persistent outage and exact hold baseline failures'; exit 1
+          fi
+          cat ../baseline.log
+          grep -Eq '^not ok [0-9]+ - actual ordinary Calendar HTTP ingress' ../baseline.log
+          grep -Eq '^not ok [0-9]+ - ordinary Calendar ingress fails closed' ../baseline.log
+          grep -Eq '^not ok [0-9]+ - an authenticated durable expired-cursor hold' ../baseline.log
+      - name: Qualify ordinary ingress, exact retries, fail-closed bounds and objective-free Universe on the candidate
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "aff8ec162fe39e677a55a9e2bff1f2fefb1ad241"
+          node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-calendar-exact-read-v1.test.js
