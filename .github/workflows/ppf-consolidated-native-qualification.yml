@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7d343849980b7f68a9c3631333c4e9c2b3d15028
+          ref: e461c488bc26561296dcaa02e1c33f4cc412a527
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Qualify exact application scope, first queue submission recovery and primary discovery during downstream outage
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "7d343849980b7f68a9c3631333c4e9c2b3d15028"
+          test "$(git rev-parse HEAD)" = "e461c488bc26561296dcaa02e1c33f4cc412a527"
           node --test test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7d343849980b7f68a9c3631333c4e9c2b3d15028
+          ref: e461c488bc26561296dcaa02e1c33f4cc412a527
           persist-credentials: false
       - name: Qualify native forecast, applicability, independent outcomes, exact recovery and cleaners together
         run: psql -X -v ON_ERROR_STOP=1 -v ppf_shared_transaction=1 -f test/reality-calendar-evidence-delivery-v1.pg.sql
@@ -86,14 +86,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7d343849980b7f68a9c3631333c4e9c2b3d15028
+          ref: e461c488bc26561296dcaa02e1c33f4cc412a527
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Confirm the candidate is the exact overlay source
-        run: test "$(git rev-parse HEAD)" = "7d343849980b7f68a9c3631333c4e9c2b3d15028"
+        run: test "$(git rev-parse HEAD)" = "e461c488bc26561296dcaa02e1c33f4cc412a527"
       - name: Run npm test
         id: node_tests
         shell: bash
