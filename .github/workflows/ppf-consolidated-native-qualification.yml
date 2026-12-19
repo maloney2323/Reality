@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dd4d1516d769f2cab6b88dd6d1c9472787a80c9d
+          ref: 4d1716767a020d24fabd476922da39a41abdcfd9
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "dd4d1516d769f2cab6b88dd6d1c9472787a80c9d"
+        run: test "$(git rev-parse HEAD)" = "4d1716767a020d24fabd476922da39a41abdcfd9"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -106,6 +106,33 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-producer-v1.sql
           node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
           node --test test/reality-exact-signed-employee-inquiry-v1.test.js
+      - name: Verify existing exact scheduled evidence handoff without provider calls
+        shell: bash
+        run: |
+            sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-effect-transport-functions.sql
+          awk '/^CREATE OR REPLACE FUNCTION public.reality_record_review_release_alias_observation_v1\(/{active=1} active{print} active && /^END \$fn\$;/{exit}' \
+            sql/reality-final-loop-source-admission-broker-v1.sql >/tmp/reality-effect-alias-observation.sql
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_maintenance_target_review_release_v1\(/{active=1} active{print} active && /^END \$review_release\$;/{exit}' \
+            sql/reality-exact-maintenance-install-target-review-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_exact_saved_chat_ci_release_v1\(/{active=1} active{print} active && /^END \$qualified\$;/{exit}' \
+            sql/reality-exact-saved-chat-ci-wake-v1.sql >>/tmp/reality-effect-transport-functions.sql
+          node --test test/reality-exact-qualified-evidence-delivery-v1.test.js
+          awk 'index($0,"create or replace function public.reality_record_qualified_employee_evidence_job_v1(")==1{active=1} active{print} active && index($0,"end $fn$;")==1{exit}' \
+            supabase/migrations/20261117_automatic_qualified_employee_evidence_work_v1.sql >/tmp/reality-scheduled-canonical-record.sql
+          test -s /tmp/reality-scheduled-canonical-record.sql
+          createdb reality_exact_scheduled_evidence
+          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-scheduled-evidence-broker-v1.sql
+          PGDATABASE=reality_exact_scheduled_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-effect-transport-functions.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-stage-v1.sql \
+            -f /tmp/reality-effect-alias-observation.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
+            -f sql/reality-exact-scheduled-evidence-wake-connection-v1.sql \
+            -f test/reality-exact-scheduled-evidence-signed-transport-v1.sql
       - name: Run the unchanged employee inquiry worker tests
         if: ${{ !cancelled() }}
         run: node --test test/reality-dynamic-employee-inquiry-worker-v1.test.js
@@ -186,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dd4d1516d769f2cab6b88dd6d1c9472787a80c9d
+          ref: 4d1716767a020d24fabd476922da39a41abdcfd9
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
