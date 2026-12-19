@@ -126,6 +126,11 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   }};
  globalThis.fetch=async(u,o)=>{
   if(u===url+'/auth/v1/user')return Response.json({id:o.headers.authorization.endsWith('foreign')?other:owner});
+  if(u===url+'/rest/v1/rpc/reality_isolate_github_trial_owner_consent_v1'){
+   const a=JSON.parse(o.body),lit=x=>x===null?'NULL':quote(x);
+   return Response.json(rpc('public.reality_isolate_github_trial_owner_consent_v1('+
+    [a.p_owner,a.p_deployment,a.p_session_sha256,a.p_action,a.p_fingerprint].map(lit).join(',')+')'));
+  }
   if(u===url+'/rest/v1/rpc/reality_read_owner_external_universe_advisories_v1'){
    receiptReads++;
    return Response.json(rpc('public.reality_read_owner_external_universe_advisories_v1('+quote(JSON.parse(o.body).p_owner_id)+')'));
@@ -184,7 +189,9 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   await assert.rejects(configureIsolatedExternalUniverse(cfg),/NOT_CONFIGURED/);
   const cookie=async tag=>{
    const r=apiResponse();
-   await establishVerifiedPasskeySession(r,{access_token:'synthetic-session-access-'+tag,
+   const identity=tag==='foreign'?other:owner;
+   const blob=Buffer.from(JSON.stringify({sub:identity,session_id:id(tag==='foreign'?84:85)})).toString('base64url');
+   await establishVerifiedPasskeySession(r,{access_token:'synthetic.'+blob+'.'+tag,
     refresh_token:'synthetic-session-refresh-'+tag,expires_in:3600});
    return r.headers['Set-Cookie'].split(';')[0];
   };
@@ -199,9 +206,23 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   const rev=h('a'),now="date_trunc('second',clock_timestamp())";
   sql("INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at) VALUES("+
    quote(owner)+",true,"+now+"-interval '10 seconds',"+now+"+interval '10 minutes');"+
-   'INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at) VALUES ('+
+   "INSERT INTO reality_internal.isolate_github_trial_owner_reviews_v1(trial_id,owner_id,deployment_id,review_from,expires_at) VALUES("+
+   [trialId,owner,env.VERCEL_DEPLOYMENT_ID].map(quote).join(',')+",clock_timestamp(),clock_timestamp()+interval '10 minutes');");
+  const consent=async(action,scope)=>{
+   const response=apiResponse();
+   await chat({method:action?'POST':'GET',headers:{cookie:token,origin:'https://isolate.test',host:'isolate.test','content-type':'application/json'},
+    query:{[action?'github_trial_consent':'github_trial_review']:'PPF-GITHUB-OWNER-TRIAL-01'},
+    ...(action?{body:{action,scope_fingerprint:scope}}:{})},response);
+   assert.equal(response.code,200,JSON.stringify(response.data));return response.data.github_trial_review;
+  };
+  const review=await consent();assert.equal(review.state,'PENDING');
+  assert.equal(sql("SELECT count(*) FROM reality_internal.isolate_ppf_openai_trial_v1"),'0');
+  assert.equal(sourceReads,0);
+  const approved=await consent('approve',review.scope_fingerprint);
+  assert.equal(approved.state,'APPROVED');assert.match(approved.approval_receipt,/^sha256:/);
+  sql('INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at) SELECT '+
    [trialId,owner,env.VERCEL_DEPLOYMENT_ID,'sha256:'+createHash('sha256').update(trialAttestation).digest('hex')].map(quote).join(',')+
-   ",clock_timestamp(),clock_timestamp()+interval '10 minutes');");
+   ',approved_at,expires_at FROM reality_internal.isolate_github_trial_owner_reviews_v1 WHERE trial_id='+quote(trialId));
   const seed=(capture,revoked=false)=>sql("INSERT INTO reality_internal.isolate_github_evidence_capture_intents_v1(capture_id,trial_id,owner_id,scope_id,scope_revision,repository_id,delegation_activated_at,allowed_from,expires_at,revoked_at) SELECT "+
    [capture,trialId,owner,id(59),rev,'1388852445'].map(quote).join(',')+
    ",activated_at,clock_timestamp(),clock_timestamp()+interval '8 minutes',"+(revoked?'clock_timestamp()':'NULL')+
@@ -305,7 +326,8 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   await assert.rejects(host.callback(midway,meta),/BOUNDED_GITHUB_DISCOVERY_SOURCE_UNAVAILABLE/);
   assert.equal(sourceReads,13);
   assert.equal(sql('SELECT (event_id IS NULL) FROM reality_internal.isolate_github_evidence_capture_intents_v1 WHERE capture_id='+quote(midReadCapture)),'t');
-  sql("UPDATE reality_internal.isolate_ppf_openai_trial_v1 SET revoked_at=clock_timestamp()");
+  assert.equal((await consent('revoke',review.scope_fingerprint)).state,'REVOKED');
+  assert.deepEqual((await read(token)).data.universe_discovery_readback.items,[]);
   assert.equal((await host.callback(later,meta)).status,'EXACT_GITHUB_CAPTURE_NOT_ADMITTED');
   assert.equal(sourceReads,13);
  }finally{

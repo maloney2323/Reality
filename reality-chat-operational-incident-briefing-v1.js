@@ -56,7 +56,9 @@
  const discoveryHeading=node('summary','','Universe · Questions and opportunities');
  const discoveryItems=node('div','rx-owner-incidents-items');
  let seenDiscovery='';
- discovery.append(discoveryHeading,discoveryItems);
+ const githubReview=node('article','rx-owner-incident');
+ githubReview.hidden=true;
+ discovery.append(discoveryHeading,discoveryItems,githubReview);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
  progressCard.setAttribute('aria-label','Reality maintenance shift update');
@@ -147,7 +149,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){githubReview.hidden=true;githubReview.replaceChildren();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -342,6 +344,58 @@
    'Read-only source deliverable. Not a code installation or settled customer job.'));
   return article;
  };
+ const githubTrial='PPF-GITHUB-OWNER-TRIAL-01';
+ const showGithubReview=async id=>{
+  const current=()=>isSigned()&&isChat()&&!discovery.hidden&&id===window.realityActiveConversationId?.();
+  const decode=async r=>{
+   const a=r.ok?(await r.json())?.github_trial_review:null;
+   return a?.kind===githubTrial&&a.repository_id==='1388852445'&&a.repository==='maloney2323/Reality'&&
+    a.model==='gpt-5.4-2026-03-05'&&a.maximum_usd==='1.00'&&
+    /^sha256:[a-f0-9]{64}$/.test(a.scope_fingerprint??'')&&a.trial_started===false&&a.provider_called===false&&
+    a.installation_authorized===false&&['PENDING','APPROVED','REVOKED'].includes(a.state)?a:null;
+  };
+  const render=a=>{
+   if(!current())return;
+   if(!a){githubReview.hidden=true;githubReview.replaceChildren();return;}
+   const message=node('p','rx-owner-incidents-caption',
+    a.state==='PENDING'?'Awaiting your decision.':a.state==='APPROVED'?
+    'Consent recorded. This did not start the trial.':'Consent withdrawn. It cannot start or continue this trial.');
+   githubReview.replaceChildren(node('strong','','Approve the isolated GitHub discovery scope'),
+    node('p','','Read only public issues and pull requests in maloney2323/Reality, up to 20 of each. Compact public excerpts and your optional follow-up on a saved finding may be sent to OpenAI gpt-5.4-2026-03-05. The shared limit for discovery and its Chat follow-up is $1 total, at most eight calls. No repository writes, private logs, other repositories, or shifts.'),
+    node('p','rx-owner-incidents-caption','Expires '+when(a.expires_at)+'. This does not install or activate anything.'),message);
+   githubReview.hidden=false;
+   if(a.state==='PENDING')discovery.open=true;
+   if(a.state==='REVOKED')return;
+   for(const action of a.state==='PENDING'?['approve','revoke']:['revoke']){
+    const button=node('button','rx-owner-incidents-refresh',action==='approve'?'Approve this exact scope':a.state==='PENDING'?'Decline':'Withdraw consent');
+    button.type='button';
+    button.addEventListener('click',async()=>{
+     if(!current()||button.disabled)return;
+     button.disabled=true;
+     try{
+      const r=await fetch('/api/reality/personal-chat?github_trial_consent='+githubTrial,{
+       method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000),
+       headers:{'content-type':'application/json'},body:JSON.stringify({action,scope_fingerprint:a.scope_fingerprint})
+      });
+      const result=await decode(r);
+      if(!result)throw Error('CONNECTION_UNCONFIRMED');
+      render(result);
+      // Redraw the existing findings from Ledger after a successful withdrawal.
+      if(action==='revoke')void update();
+     }catch{
+      if(current())message.textContent='The decision could not be confirmed. Reopen Reality Chat to recheck the exact scope.';
+     }finally{button.disabled=false;}
+    });
+    githubReview.append(button);
+   }
+  };
+  try{
+   const r=await fetch('/api/reality/personal-chat?github_trial_review='+githubTrial,{
+    method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)
+   });
+   render(await decode(r));
+  }catch{if(current()){githubReview.hidden=true;githubReview.replaceChildren();}}
+ };
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
@@ -517,6 +571,7 @@
     seenDiscovery=fingerprint;
     discovery.hidden=false;
     if(discovery.parentNode!==thread)thread.append(discovery);
+    void showGithubReview(id);
    }
    const feed=data?.operational_incidents_readback;
    if(!result.ok||data.ok!==true||

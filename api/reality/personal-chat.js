@@ -1,3 +1,4 @@
+import {githubOwnerTrialConsent,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from '../../src/reality-isolate-ppf-openai-trial-v1.js';
 import {prepareSavedWorkFollowUp} from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readOwnerExternalUniverseAdvisories,readExactSelectedDiscovery,discoveryQuestionRequestId,isDiscoveryQuestionRequestId} from '../../src/reality-owner-external-universe-chat-v1.js';
@@ -166,6 +167,21 @@ export default async function handler(req,res){
   if(req.method==='POST')assertSameOrigin(req);
   const session=await authenticatedChatSession(req,res);
   if(!session)fail('CHAT_SIGN_IN_REQUIRED',401);
+  // Exact private trial consent cannot start a worker, grant model calls, or fall through.
+  // Handle it before the selected-Chat-only gate so a bound trial can still be revoked.
+  if(req.query?.github_trial_review!==undefined||req.query?.github_trial_consent!==undefined){
+   const isReview=req.query.github_trial_review===GITHUB_OWNER_TRIAL_SCOPE&&req.method==='GET';
+   const isConsent=req.query.github_trial_consent===GITHUB_OWNER_TRIAL_SCOPE&&req.method==='POST'&&
+    !!req.headers?.origin&&/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')&&
+    Object.keys(req.body||{}).sort().join(',')==='action,scope_fingerprint'&&
+    ['approve','revoke'].includes(req.body.action);
+   if(Object.keys(req.query).length!==1||(!isReview&&!isConsent))
+    fail('CHAT_GITHUB_OWNER_TRIAL_CONSENT_UNAVAILABLE',404);
+   const review=await githubOwnerTrialConsent({session,db:resolvePrivateConversationDatabase(session),
+    action:isReview?'read':req.body.action,fingerprint:isReview?null:req.body.scope_fingerprint,call:shiftRpc});
+   if(!review)fail('CHAT_GITHUB_OWNER_TRIAL_CONSENT_UNAVAILABLE',404);
+   return res.status(200).json({ok:true,github_trial_review:review});
+  }
   const ppfTrial=readPpfOpenAiTrial();
   const trialFields=['conversation_id','request_id','discovery_question','message','saved_work_advisory',
    'approved_fresh_read_id','universe_fresh_evidence_approval'];
