@@ -1,4 +1,5 @@
 import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+export const EXTERNAL_OUTCOME_TOPIC='reality-universe-independent-outcome-v1';
 // Runs only inside the existing independently controlled Verifier. The
 // caller provides a private Ledger connection and approved source bindings.
 // There is intentionally no HTTP handler for a model, webhook or browser.
@@ -11,6 +12,7 @@ const time=v=>typeof v==='string'?Date.parse(v):NaN;
 const matches=(r,s,keys)=>keys.every(k=>r?.[k]===s[k]);
 const confined=r=>r?.read_only===true&&r.execution_authorized===false;
 const held=status=>Object.freeze({status,execution_authorized:false});
+const unresolvedReasons=new Set(['SOURCE_PENDING','SOURCE_INCONCLUSIVE','SOURCE_RECORD_AMBIGUOUS']);
 
 export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,recordUnderAllowance,readPriorOutcome,now=Date.now}={}){
  const atomicWrite=typeof recordUnderAllowance==='function'&&withLockedAllowance===undefined;
@@ -56,10 +58,32 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
     return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',verification_id:prior.verification_id,
      receipt_sha256:prior.receipt_sha256,recovered:true,execution_authorized:false});
    }
+   if(prior?.status==='EXTERNAL_OUTCOME_VERDICT_SUPERSEDED'&&confined(prior)&&
+      matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_VERDICT_SUPERSEDED');
    if(prior?.status!=='EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'||!confined(prior)||
       !matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_NOT_OPEN_FOR_VERIFICATION');
   }
   const proof=await readers.get(exact.source_system)(exact);
+  // An authenticated source may return a bounded reason it could not
+  // establish the claim. It is not evidence of success, failure or absence.
+  if(proof?.schema==='reality-independent-source-assessment-v1'){
+   if(!confined(proof)||!matches(proof,exact,[...fields,...sourceFields])||
+      !unresolvedReasons.has(proof.reason)||!Number.isFinite(time(proof.assessed_at))||
+      time(proof.assessed_at)<time(target.target_known_at)||time(proof.assessed_at)>now())
+    return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+   const current=await readCurrentAllowance(scope);
+   const freshTarget=await readTarget(scope);
+   if(!currentTarget(freshTarget)||!matches(freshTarget,target,[
+      'target_claim_sha256','target_source_system','target_source_ref','target_known_at'])||
+      !authorized(current)||!matches(current,exact,sourceFields)||current.expires_at!==allowance.expires_at)
+    return held('EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
+   const assessment=Object.freeze({...held('EXTERNAL_OUTCOME_NOT_ESTABLISHED'),reason:proof.reason});
+   inspectInternalSignalTransfer({inputs:[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:{
+    target_receipt_sha256:scope.target_receipt_sha256,source_ref:proof.source_ref,
+    assessed_at:proof.assessed_at,reason:proof.reason}}],output:assessment,
+    outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:scope.target_receipt_sha256,observedAt:proof.assessed_at});
+   return assessment;
+  }
   // A reported event, future expectation, unavailable source, or mere
   // same-provider echo cannot produce an independently checked outcome.
   if(!confined(proof)||!matches(proof,exact,[...fields,...sourceFields])||
@@ -68,13 +92,15 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
      !sha.test(proof.source_receipt_sha256??'')||proof.source_receipt_sha256===scope.target_receipt_sha256||
      !Number.isFinite(time(proof.verified_at))||time(proof.verified_at)<time(target.target_known_at)||
      time(proof.verified_at)>now()||
-     (proof.actual_event_at!==undefined&&(!Number.isFinite(time(proof.actual_event_at))||
-      time(proof.actual_event_at)>time(proof.verified_at))))return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
+     (Object.hasOwn(proof,'actual_event_at')&&
+      (exact.source_system!=='github-actions'||typeof proof.actual_event_at!=='string'||
+       !Number.isFinite(time(proof.actual_event_at))||time(proof.actual_event_at)>time(proof.verified_at))))
+   return held('EXTERNAL_OUTCOME_NOT_ESTABLISHED');
   const proposed=Object.freeze({
    schema:proof.schema,...scope,target_claim_sha256:exact.target_claim_sha256,
    source_system:exact.source_system,source_ref:exact.source_ref,
-   source_receipt_sha256:proof.source_receipt_sha256,
-   ...(proof.actual_event_at===undefined?{}:{actual_event_at:proof.actual_event_at}),verified_at:proof.verified_at,outcome_check:proof.outcome_check,
+   source_receipt_sha256:proof.source_receipt_sha256,verified_at:proof.verified_at,outcome_check:proof.outcome_check,
+   ...(proof.actual_event_at===undefined?{}:{actual_event_at:proof.actual_event_at}),
    read_only:true,source_read_authorized:true,execution_authorized:false
   });
   const inputs=[{source:'PROVIDER_OBSERVATION',sourceRef:exact.source_ref,value:proposed},
@@ -103,13 +129,16 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
    receipt.schema!=='reality-independent-external-outcome-readback-v1'||
    !uuid.test(receipt.verification_id??'')||!sha.test(receipt.receipt_sha256??'')||
    receipt.disposition!==(proposed.outcome_check==='MATCH'?'CONFIRMED':'DISPROVEN')||
-   time(receipt.verified_at)!==time(proposed.verified_at))
+   time(receipt.verified_at)!==time(proposed.verified_at)||
+   (proposed.actual_event_at===undefined?receipt.actual_event_at!=null:
+    time(receipt.actual_event_at)!==time(proposed.actual_event_at)))
    return held('EXTERNAL_OUTCOME_VERIFICATION_NOT_RECORDED');
   // Inspect the exact independently written finding, not inferred success
   // from a model. The private receipt remains the authority on disposition.
   inspectInternalSignalTransfer({inputs,output:{verification_id:receipt.verification_id,
    receipt_sha256:receipt.receipt_sha256,disposition:receipt.disposition,verified_at:receipt.verified_at,
-   source_receipt_sha256:receipt.source_receipt_sha256,execution_authorized:false},
+   source_receipt_sha256:receipt.source_receipt_sha256,execution_authorized:false,
+   ...(receipt.actual_event_at==null?{}:{actual_event_at:receipt.actual_event_at})},
    outputSource:'OPERATIONAL_CONTINUITY_READBACK',outputRef:receipt.receipt_sha256,observedAt:proof.verified_at});
   return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',
    verification_id:receipt.verification_id,receipt_sha256:receipt.receipt_sha256,
