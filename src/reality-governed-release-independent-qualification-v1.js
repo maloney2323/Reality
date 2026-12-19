@@ -935,6 +935,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   runtime_same_shift_verified:true,independent_qualification_branch_verified:true,independent_gateway_ci_verified:true,
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
 ,
+  ...(scheduledEvidence?{...schedulePins,scheduled_evidence_read_only:true,independent_scheduled_evidence_delivery_ci_verified:true,
+   scheduled_evidence_delivery_ci_run_id:admissionId}:{}),
   ...(recoveryScope?{...recoveryScope,exact_runtime_database_contract_verified:true,
    independent_recovery_shared_continuity_ci_verified:true,recovery_shared_continuity_ci_run_id:admissionId}:{}),
   ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:reviewArtifact,
