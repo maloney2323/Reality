@@ -1,0 +1,27 @@
+name: Universe collective evidence (disposable PostgreSQL)
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-test-only
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise the exact candidate SQL on a fresh database
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$CONTAINER" mkdir -p /tmp/qualification
+          docker cp sql "$CONTAINER:/tmp/qualification/sql"
+          docker cp supabase "$CONTAINER:/tmp/qualification/supabase"
+          docker cp test "$CONTAINER:/tmp/qualification/test"
+          docker exec "$CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/qualification/test/reality-calendar-evidence-delivery-v1.pg.sql
