@@ -76,3 +76,4 @@ jobs:
           cat /tmp/collective-baseline.log
           grep -q 'one exact collective follow-up was not reserved' /tmp/collective-baseline.log
           psql -X -v ON_ERROR_STOP=1 -v apply_collective_patch=true -f test/reality-isolate-ppf-collective-adaptive-read-v1.pg.sql
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-employee-evidence-inquiry-v1.pg.sql
