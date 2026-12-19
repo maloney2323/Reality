@@ -2,6 +2,8 @@ import test from 'node:test';
 import chat from '../api/reality/personal-chat.js';
 import {establishVerifiedPasskeySession} from '../src/reality-private-chat-auth-v0.1.js';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {configureIsolatedExternalUniverse} from '../src/reality-isolated-external-universe-host-v1.js';
 import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe-inquiry-queue-v1.js';
 
@@ -57,7 +59,8 @@ function fixture({gap=false}={}){
      ...(gap?{reason:'The workspace change might reduce walking during packing; the supplied plan does not establish inbound access.',
       evidence_ids:['evidence_1'],materiality:{significance:'SUPPORTED_OPERATIONAL_IMPLICATION',findings:[{
        kind:'MATERIAL_UNCERTAINTY',finding:'Could packing use the nearer printer without making it harder for inbound staff to print?',
-       reconsider_if:'A floor plan or an independent walk-through clarifies inbound access.',evidence_ids:['evidence_1'],temporal_links:[]}]}}:{
+       reconsider_if:'A floor plan or an independent walk-through clarifies inbound access.',evidence_ids:['evidence_1'],temporal_links:[{from:'PRESENT',to:'FUTURE',
+        assessment:'The proposed location may change how staff reach the printer.',evidence_ids:['evidence_1']}]}]}}:{
      reason:expected?'The planned check can inform when the handover begins.':'A Calendar move does not establish the outcome.',
      evidence_ids:['evidence_1'],materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]}},
      check_basis:{value:'NO_MATERIAL_CHANGE',mode:'defer',next_step:'',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]},
@@ -215,15 +218,17 @@ test('objective-free intake saves a conditional present-evidence gap and authent
   };
   const owner=await cookie('owner'),other=await cookie('foreign');
   const denied=await request(null);assert.equal(denied.code,401);
-  const result=(await request(owner)).data.universe_discovery_readback;
+  const payload=(await request(owner)).data;
+  const result=payload.universe_discovery_readback;
   assert.equal(result.items.length,1);assert.equal(result.independently_verified,false);
   assert.equal(result.absence_established,false);assert.equal(result.execution_authorized,false);
   assert.match(result.items[0].findings[0].finding,/Could packing/);
   assert.equal(result.items[0].evidence_receipt_sha256,calendar.evidence_receipt_sha256);
   assert.equal(result.items[0].question_or_suggestion,null);
+  await assertDiscoveryVisibleInExistingChat(payload);
   assert.equal((await request(other)).data.universe_discovery_readback.items.length,0);
-  assert.equal((await request(other,{owner_id:calendar.owner_id})).data.universe_discovery_readback,null);
-  assert.equal((await request(owner,{}, {'sec-fetch-site':'cross-site'})).data.universe_discovery_readback,null);
+  assert.equal((await request(other,{owner_id:calendar.owner_id})).data.universe_discovery_readback??null,null);
+  assert.equal((await request(owner,{}, {'sec-fetch-site':'cross-site'})).data.universe_discovery_readback??null,null);
   current=false;
   const superseded=(await request(owner)).data.universe_discovery_readback;
   assert.deepEqual(superseded.items,[]);assert.equal(superseded.absence_established,false);
@@ -234,3 +239,37 @@ test('objective-free intake saves a conditional present-evidence gap and authent
   for(const [k,v]of old){if(v===undefined)delete process.env[k];else process.env[k]=v;}
  }
 });
+
+async function assertDiscoveryVisibleInExistingChat(payload){
+ const ids=new Map(),events=new Map(),mutations=[];
+ const node=()=>({children:[],style:{},hidden:false,open:false,textContent:'',
+  append(...xs){for(const x of xs){x.parentNode=this;this.children.push(x);}},
+  replaceChildren(...xs){this.children=[];this.append(...xs);},
+  prepend(...xs){this.append(...xs);},
+  set id(v){ids.set(v,this);},
+  setAttribute(){},addEventListener(){},
+  insertBefore(x){this.append(x);}});
+ const shell=node(),ready=node(),thread=node();ready.id='privateReady';thread.id='privateTranscript';
+ shell.append(thread);ready.style.display='block';
+ let failed=false;
+ const existing=readFileSync(new URL('../reality-chat-operational-incident-briefing-v1.js',import.meta.url),'utf8');
+ runInNewContext(existing,{
+  window:{location:{pathname:'/chat'},realityActiveConversationId:()=>id(12),addEventListener:(k,f)=>events.set(k,f)},
+  document:{getElementById:k=>ids.get(k),createElement:node,body:{dataset:{realityRoute:'chat'}},
+   visibilityState:'visible',addEventListener(){}},
+  MutationObserver:class { constructor(f){mutations.push(f);} observe(){} },
+  AbortSignal, fetch:async u=>u.includes('incident_readback')?
+   (failed?Response.json({}, {status:503}):Response.json(payload)):Response.json({}, {status:503})
+ });
+ const wait=()=>new Promise(resolve=>setImmediate(resolve));
+ await wait();
+ const card=ids.get('realityOwnerUniverseDiscovery');
+ const all=n=>[n.textContent,...n.children.flatMap(all)].join(' ');
+ assert.equal(card.parentNode,thread);assert.equal(card.hidden,false);assert.equal(card.open,true);
+ assert.match(all(card),/Unverified suggestion/);
+ assert.match(all(card),/Could packing/);
+ assert.match(all(card),/may change how staff reach the printer/);
+ failed=true;events.get('reality:saved-chat-readback')();await wait();
+ assert.equal(card.hidden,true);assert.doesNotMatch(all(card),/Could packing/);
+ ready.style.display='none';mutations.forEach(fn=>fn());assert.equal(card.hidden,true);
+}

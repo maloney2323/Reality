@@ -55,6 +55,7 @@
  discovery.hidden=true;
  const discoveryHeading=node('summary','','Universe · Questions and opportunities');
  const discoveryItems=node('div','rx-owner-incidents-items');
+ let seenDiscovery='';
  discovery.append(discoveryHeading,discoveryItems);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
@@ -146,7 +147,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -344,6 +345,7 @@
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
+  discovery.hidden=true;discoveryItems.replaceChildren();
   try{
    const id=window.realityActiveConversationId?.();
    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id||''))
@@ -370,12 +372,19 @@
        const card=node('article','rx-owner-incident');
        card.append(node('strong','','Unverified suggestion'),node('p','',item.question_or_suggestion||'No additional action suggested.'),
         node('p','',item.reason),node('p','rx-owner-incidents-caption',
-         'Triggering source: '+item.source_ref+' · Evidence: '+item.evidence_receipt_sha256));
-       for(const f of item.findings||[])card.append(node('p','',f.finding+' Revisit if: '+f.reconsider_if));
+         'Triggering source: '+item.source_ref+' · Observed '+when(item.known_at)+' · Evidence: '+item.evidence_receipt_sha256));
+       for(const f of item.findings||[]){
+        card.append(node('p','',f.finding+' Revisit if: '+f.reconsider_if));
+        for(const link of f.temporal_links||[])card.append(node('p','rx-owner-incidents-caption',link.assessment));
+       }
        discoveryItems.append(card);
       }
       if(!proof.items.length)discoveryItems.append(node('p','','No advisory in this limited readback.'));
     }
+    const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
+    if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;
+    if(!fingerprint)discovery.open=false;
+    seenDiscovery=fingerprint;
     discovery.hidden=false;
     if(discovery.parentNode!==thread)thread.append(discovery);
    }

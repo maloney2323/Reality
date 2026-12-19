@@ -243,9 +243,12 @@ export default async function handler(req,res){
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
    const db=resolvePrivateConversationDatabase(session);
-   const [result,advisories]=await Promise.all([readOwnerOperationalIncidentChatBriefing({session,db}),
+   const [incident,discovery]=await Promise.allSettled([readOwnerOperationalIncidentChatBriefing({session,db}),
     req.headers?.['sec-fetch-site']==='cross-site'||Object.keys(req.query).some(k=>!['incident_readback','conversation_id'].includes(k))?
      null:readOwnerExternalUniverseAdvisories({session,db})]);
+   const advisories=discovery.status==='fulfilled'?discovery.value:null;
+   if(incident.status==='rejected'&&!advisories)throw incident.reason;
+   const result=incident.status==='fulfilled'?incident.value:null;
    return res.status(200).json({
     ok:true,conversation_id:conversationId,
     operational_incidents_readback:result,
