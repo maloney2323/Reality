@@ -591,12 +591,7 @@ begin
    WHERE owner_id=v_owner AND enabled AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
     AND expires_at>clock_timestamp() FOR UPDATE;
   IF NOT FOUND THEN RETURN v_result;END IF;
-  SELECT * INTO t FROM reality_internal.owner_capability_employee_schedule_v1
-   WHERE owner_id=v_owner AND claim_id=v_claim AND evidence_fingerprint=v_fp
-    AND phase='CLAIMED_FOR_ROLE_TRIAGE' AND exact_schedule_intent_id IS NULL
-    AND standing_parent_event_id IS NULL AND standing_parent_triage_reserved_at IS NULL
-    AND claimed_at>=g.activated_at FOR UPDATE;
-  IF NOT FOUND THEN RETURN v_result;END IF;
+  IF (CASE WHEN g.daily_date=current_date THEN g.daily_reserved ELSE 0 END)>=g.max_daily_inquiries THEN RETURN v_result;END IF;
   v_record:=public.reality_read_owner_capability_gap_feed_v1(v_owner);
   IF v_record->>'status' IS DISTINCT FROM 'OWNER_GAP_INTAKE_RECONCILED'
    OR v_record->>'ok' IS DISTINCT FROM 'true' OR v_record->>'read_only' IS DISTINCT FROM 'true'
@@ -604,21 +599,32 @@ begin
    OR v_record->>'production_changed' IS DISTINCT FROM 'false'
    OR jsonb_typeof(v_record->'items') IS DISTINCT FROM 'array'
   THEN RETURN v_result; END IF;
+  IF jsonb_array_length(v_record->'items')>20 THEN RETURN v_result; END IF;
   SELECT item INTO v_evidence FROM jsonb_array_elements(v_record->'items') item
-   WHERE item->>'key'=t.capability_key AND item->>'title'=t.source_title
-    AND item->>'source_url'=t.source_url
+   WHERE length(item->>'key') BETWEEN 3 AND 180 AND length(item->>'title') BETWEEN 8 AND 240
+    AND item->>'source_url' ~ '^https://'
+    AND item->>'kind' IN ('RESEARCH_OPPORTUNITY','INDEPENDENTLY_TESTED_CANDIDATE','FROZEN_UNBOUND_SOURCE','VERIFIED_SOURCE_CANDIDATE')
     AND item->>'verified_missing_capability'='false' AND item->>'executable_job'='false'
     AND item->>'installation_authorized'='false'
     AND encode(sha256(convert_to(item::text,'UTF8')),'hex')=v_fp LIMIT 1;
   IF NOT FOUND OR g.expires_at<=clock_timestamp() THEN RETURN v_result;END IF;
   BEGIN
-   UPDATE reality_internal.owner_capability_employee_schedule_v1
-    SET standing_parent_event_id=(p_request->>'event_id')::uuid,
-     standing_parent_receipt_sha256=p_request->>'evidence_receipt_sha256',
-     standing_parent_source_ref=p_request->>'source_ref',
-     standing_parent_scope_revision=v_parent_scope->>'scope_revision',
-     standing_parent_triage_reserved_at=clock_timestamp()
-    WHERE owner_id=v_owner AND claim_id=v_claim;
+   INSERT INTO reality_internal.owner_capability_employee_schedule_v1(
+     owner_id,claim_id,capability_key,evidence_fingerprint,source_title,source_url,
+     source_last_seen_at,priority,capability_kind,standing_parent_event_id,
+     standing_parent_receipt_sha256,standing_parent_source_ref,standing_parent_scope_revision,standing_parent_triage_reserved_at)
+   VALUES(v_owner,v_claim,v_evidence->>'key',v_fp,v_evidence->>'title',v_evidence->>'source_url',
+    CASE WHEN (v_evidence->>'last_seen_at') ~ '^20[0-9]{2}-'
+      THEN (v_evidence->>'last_seen_at')::timestamptz ELSE NULL END,
+    CASE WHEN (v_evidence->>'priority') ~ '^[0-9]{1,2}$'
+      THEN least((v_evidence->>'priority')::integer,10) ELSE 9 END,
+    v_evidence->>'kind',(p_request->>'event_id')::uuid,p_request->>'evidence_receipt_sha256',
+    p_request->>'source_ref',v_parent_scope->>'scope_revision',clock_timestamp())
+   RETURNING * INTO t;
+   UPDATE reality_internal.owner_routine_delegations_v1
+   SET daily_reserved=CASE WHEN daily_date=current_date THEN daily_reserved+1 ELSE 1 END,
+     daily_date=current_date,last_reserved_at=clock_timestamp(),updated_at=clock_timestamp()
+   WHERE owner_id=v_owner;
   EXCEPTION WHEN unique_violation THEN RETURN v_result; END;
   RETURN v_result||jsonb_build_object('status','STANDING_CAPABILITY_ROLE_TRIAGE_CLAIMED',
    'owner_id',v_owner,'claim_id',v_claim,'evidence_fingerprint',v_fp,'capability_key',t.capability_key,

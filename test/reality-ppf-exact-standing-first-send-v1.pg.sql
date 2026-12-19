@@ -25,10 +25,7 @@ begin
  PERFORM public.reality_set_owner_routine_delegation_v1(own,true);
  item:=public.reality_read_owner_capability_gap_feed_v1(own)->'items'->0;
  fp:=encode(sha256(convert_to(item::text,'UTF8')),'hex');
- INSERT INTO reality_internal.owner_capability_employee_schedule_v1
-  (owner_id,capability_key,evidence_fingerprint,source_title,source_url,priority,capability_kind)
- VALUES(own,item->>'key',fp,item->>'title',item->>'source_url',2,'RESEARCH_OPPORTUNITY')
- RETURNING claim_id INTO row_claim;
+ row_claim:=gen_random_uuid();
  item:=public.reality_read_owner_capability_gap_feed_v1(own)->'items'->1;
  fp_other:=encode(sha256(convert_to(item::text,'UTF8')),'hex');
  INSERT INTO reality_internal.owner_capability_employee_schedule_v1
@@ -58,6 +55,17 @@ begin
   'scope_revision',scope_rev,'evidence_receipt_sha256',alt_receipt))->>'status'
     IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
  THEN RAISE EXCEPTION 'wrong scope, unpinned original, or wrong receipt authorized a model pass'; END IF;
+ EXECUTE 'RESET ROLE';
+ UPDATE reality_internal.external_observation_source_scope_v1
+ SET standing_capability_claim_id=row_claim_other,standing_capability_evidence_fingerprint=fp_other
+ WHERE event_id=eid_other;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ IF public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object(
+  'scope_revision',scope_rev,'event_id',eid_other,'evidence_receipt_sha256',alt_receipt))->>'status'
+    IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
+ OR (SELECT standing_parent_event_id FROM reality_internal.owner_capability_employee_schedule_v1
+      WHERE claim_id=row_claim_other) IS NOT NULL
+ THEN RAISE EXCEPTION 'an authorized exact source adopted a potentially in-flight legacy row'; END IF;
  r:=public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev));
  IF r->>'status' IS DISTINCT FROM 'STANDING_CAPABILITY_ROLE_TRIAGE_CLAIMED'
   OR r->>'claim_id' IS DISTINCT FROM row_claim::text OR r->>'model_triage_authorized' IS DISTINCT FROM 'true'
@@ -66,6 +74,10 @@ begin
   OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev))->>'status'
      IS DISTINCT FROM 'NO_NEW_STANDING_CAPABILITY_REQUIRING_ROLE_TRIAGE'
  THEN RAISE EXCEPTION 'native source reservation substituted or repeated the exact model pass: %',r;END IF;
+ IF (SELECT g.daily_reserved FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=own)
+     IS DISTINCT FROM 1
+  OR (SELECT g.last_reserved_at FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=own) IS NULL
+ THEN RAISE EXCEPTION 'fresh triage, conflicting legacy claim, and retry should consume exactly one owner allowance'; END IF;
  IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL THEN
   RAISE EXCEPTION 'pre-model reservation alone exposed a publishable intent';
  END IF;
