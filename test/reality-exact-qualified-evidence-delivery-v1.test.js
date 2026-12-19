@@ -179,3 +179,14 @@ test('scheduled release qualification permits only an exact read-only preflight 
  await assert.rejects(shiftRpc(db,'reality_activate_arbitrary_scheduled_evidence_v1',args,{fetchImpl}),/SHIFT_RPC_NOT_ALLOWLISTED/);
  assert.equal(calls,1);
 });
+
+// The canonical-only policy is part of qualification, not a deployment switch.
+test('scheduled evidence qualification withholds noncanonical releases before provider access',async()=>{
+ const release=await import('../src/reality-governed-release-independent-qualification-v1.js');
+ const qualify=release.qualifyCurrentIsolatedSignedWorkerRelease;
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EXECUTE_EXACT_SCHEDULED_EVIDENCE_ONLY'};
+ const result=await qualify({env,dbProject:'fixture',db:{project:'fixture',strictSecrets:true},
+  fetchImpl:async()=>assert.fail('Isolated release tried to access a provider')});
+ assert.equal(result.status,'EXACT_SCHEDULED_EVIDENCE_RELEASE_PINS_UNVERIFIED');
+});
