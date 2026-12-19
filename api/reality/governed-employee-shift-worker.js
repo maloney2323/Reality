@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import {shiftDatabase, shiftRpc, isShiftDatabaseTransportUnreachable} from '../../src/reality-governed-shift-boundary-v1.js';
 import {advanceQualifiedLargeParentAdmission} from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
+import {EXACT_SCHEDULED_EVIDENCE,deliverCanonicalExactScheduledEvidence}
+ from '../../src/reality-exact-scheduled-evidence-delivery-v1.js';
 import {deliverSignedEmployeeInquiry} from '../../src/reality-exact-employee-inquiry-delivery-v1.js';
 // The same named contracts now enter through Universe, without changing the
 // signed execution or independent settlement implementation.
@@ -201,7 +203,7 @@ export default async function handler(req,res){
   if(governedWakeScope&&canonicalEventRuntime&&governedWakeScope.kind!=='EMPLOYEE_INQUIRY'){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
-    p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
+    p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==EXACT_SCHEDULED_EVIDENCE?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
     p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId});
    canonicalWakeClaim=receipt;
    if(governedWakeScope.kind==='SOURCE_ADMISSION'){
@@ -254,6 +256,26 @@ export default async function handler(req,res){
     recovered_from_ledger:inquiry.recovered_from_ledger===true,
     original_job_completed:false,execution_authorized:false,installation_authorized:false,
     replay_authorized:false,production_changed:false,new_shift_started:false});
+  }
+  if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===EXACT_SCHEDULED_EVIDENCE){
+   workerStage='EXACT_SIGNED_SCHEDULED_EVIDENCE';
+   if(!canonicalEventRuntime||claimedEvidenceCapability||claimedParentStage||claimedSourceAdmission)
+    throw Error('EXACT_SCHEDULED_EVIDENCE_CANONICAL_LANE_UNVERIFIED');
+   const evidence=await deliverCanonicalExactScheduledEvidence({
+    db,delivery:governedWakeScope,claim:canonicalWakeClaim,
+    workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId
+   });
+   if(!['EXECUTABLE_SOURCE_EVIDENCE_PACK_SUBMITTED','EXACT_EVIDENCE_DELIVERABLE_READBACK'].includes(evidence.status))
+    throw Error(evidence.status);
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:evidence.status
+   });
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+    throw Error('EXACT_SCHEDULED_EVIDENCE_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))
+    throw Error('EXACT_SCHEDULED_EVIDENCE_CLOSEOUT_UNVERIFIED');
+   return res.status(202).json({...evidence,execution_authorized:false,original_job_completed:false});
   }
   // One evidence-selected capability, one shared trusted lifecycle. The
   // signed claim determines which adapter runs; ordinary worker effects are
