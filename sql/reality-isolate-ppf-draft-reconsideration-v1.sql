@@ -96,10 +96,10 @@ REVOKE ALL ON FUNCTION reality_internal.ppf_draft_reconsideration_step_v1(text,j
 -- Upgrade exactly the installed routine fingerprints. No old text is removed
 -- other than constant exact replacements; catalog mismatch rolls back all.
 DO $patch$
-DECLARE s text; oid_ oid; old_phase text;
+DECLARE s text; oid_ oid;
 BEGIN
  oid_:='reality_internal.external_universe_inquiry_v1(text,jsonb)'::regprocedure;
- IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=oid_) IS DISTINCT FROM '55af7a093671a2e83d31551deeee2916'
+ IF (SELECT md5(prosrc) FROM pg_proc WHERE oid=oid_) IS DISTINCT FROM '0331db6a157b37f08ba3db35273a1f7d'
  THEN RAISE EXCEPTION 'PPF_DRAFT_REVIEW_EXPECTED_INQUIRY_BODY'; END IF;
  s:=pg_get_functiondef(oid_);
  s:=replace(s,'common jsonb; snapshot jsonb;', 'common jsonb; draft_review jsonb; draft_delegation_expires timestamptz; snapshot jsonb;');
