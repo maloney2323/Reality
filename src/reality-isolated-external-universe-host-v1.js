@@ -70,7 +70,7 @@ const calendarSource=source=>typeof source==='string'&&/^provider:google-calenda
 // Isolate-only, pre-authorized transport. Ingress and readers have separate
 // bindings; neither configures a watch, creates consent, or approves work.
 export async function configureIsolatedExternalUniverse({
- mode='universe',env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,readDatabase=resolvePrivateConversationDatabase
+ mode='universe',env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,draftReviewer,readDatabase=resolvePrivateConversationDatabase
 }={}){
  const unavailable=()=>Error('ISOLATED_EXTERNAL_UNIVERSE_NOT_CONFIGURED');
  const calendarIngress=mode==='calendar';
@@ -148,6 +148,19 @@ export async function configureIsolatedExternalUniverse({
   const githubEvidenceIntake=githubConfigured?bindIsolateGitHubDiscoveryIntake({trial,queue,fetchImpl,now,
    db:readDatabase({user_id:trial.owner,config:auth},env)}):undefined;
   if(githubConfigured&&!githubEvidenceIntake)throw unavailable();
+  // No hosted API supplies a reviewer. A trusted provider-free injected
+  // reviewer can only consume an already-approved exact native allowance.
+  const draftReview=githubEvidenceIntake&&typeof draftReviewer==='function'?{
+   review:input=>input.scope.source_ref===GITHUB_COLLECTION?draftReviewer(input):{status:'RETAIN'},
+   claim:request=>githubEvidenceIntake.invokeLedger('reconsider_claim',request),
+   current:async request=>{
+    const value=await githubEvidenceIntake.invokeLedger('reconsider_current',request);
+    return value?.status==='UNIVERSE_RECONSIDERATION_CURRENT'&&value.owner_id===request.owner_id&&
+     value.event_id===request.event_id&&value.claim_id===request.claim_id&&value.basis_sha256===request.basis_sha256&&
+     value.rejection_sha256===request.rejection_sha256&&value.objection_sha256===request.objection_sha256&&
+     value.reconsideration_receipt_sha256===request.reconsideration_receipt_sha256;
+   }
+  }:undefined;
   const lookupStandingDb=owner=>{
    const binding=standingByOwner.get(owner);
    return binding&&binding.expires>now()?binding.db:undefined;
@@ -222,7 +235,7 @@ export async function configureIsolatedExternalUniverse({
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
   return {publishStandingInquiry,queueStandingSchedule,...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),

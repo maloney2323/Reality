@@ -12,6 +12,7 @@ import {EXTERNAL_UNIVERSE_EVIDENCE_TOPIC} from '../src/reality-external-universe
 
 import {GITHUB_CAPTURE_KIND,GITHUB_COLLECTION} from '../src/reality-isolate-github-discovery-intake-v1.js';
 
+const durableDraft=process.env.PPF_DURABLE_DRAFT_FIXTURE==='1';
 const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
 const id=n=>'a0000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const h=c=>'sha256:'+c.repeat(64);
@@ -61,7 +62,8 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:'sk-fixture_not_a_provider_key'};
  const old=new Map([...Object.keys(env),...Object.keys(trialEnv),'REALITY_ISOLATE_GITHUB_DISCOVERY'].map(k=>[k,process.env[k]])),fetchBefore=globalThis.fetch;
  Object.assign(process.env,env);
- let modelCalls=0,receiptReads=0,explanations=0;
+ let modelCalls=0,draftCalls=0,durableClaims=0,receiptReads=0,explanations=0;
+ let challengedAnchor=null;
  const providerUrl='https://api.openai.com/v1/responses',supabaseMeter=url+'/rest/v1/rpc/reality_isolate_reserve_ppf_openai_trial_v1';
  const countRequests=[];
  const meterRpc=o=>{
@@ -82,7 +84,9 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   assert.equal(service_tier,'default');assert.equal(store,false);assert.deepEqual(prompt,countRequests.shift());
   return data;
  };
- const cfg={env,makeQueue:()=>({handleNodeCallback:f=>f,send:async(topic,notice,options)=>{
+ const cfg={env,...(durableDraft?{draftReviewer:({scope,proposal})=>scope.event_id!==challengedAnchor||
+  proposal.reason.includes('independent dispatch proof')?{status:'RETAIN'}:{status:'OBJECT',finding_index:null,
+   evidence_ids:['evidence_1'],objection:'The sources report packing-label work, not completion of any dispatch.'}}:{}),makeQueue:()=>({handleNodeCallback:f=>f,send:async(topic,notice,options)=>{
   assert.equal(topic,EXTERNAL_UNIVERSE_EVIDENCE_TOPIC);sends.push({notice,options});
   if(notice.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&loseInitialPublication){loseInitialPublication=false;throw Error('fixture first send lost');}
   return {messageId:'fixture-only'};
@@ -93,13 +97,26 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
    if(u===supabaseMeter)return meterRpc(o);
    if(u===url+'/rest/v1/rpc/reality_isolate_github_evidence_intake_v1'){
     const a=JSON.parse(o.body);
-    return Response.json(rpc('public.reality_isolate_github_evidence_intake_v1('+
-     [a.p_capability,a.p_trial,a.p_owner,a.p_deployment,a.p_phase].map(quote).join(',')+','+j(a.p_payload)+')'));
+    const call=payload=>rpc('public.reality_isolate_github_evidence_intake_v1('+
+     [a.p_capability,a.p_trial,a.p_owner,a.p_deployment,a.p_phase].map(quote).join(',')+','+j(payload)+')');
+    if(durableDraft&&a.p_phase==='record'&&a.p_payload?.draft_reconsideration){
+     const {draft_reconsideration,...noProof}=a.p_payload;
+     assert.equal(call(noProof),null,'Claimed revision cannot record without exact proof');
+    }
+    const result=call(a.p_payload);
+    if(durableDraft&&a.p_phase==='reconsider_claim'){
+     assert.equal(result?.status,'UNIVERSE_RECONSIDERATION_CLAIMED');durableClaims++;
+     assert.equal(call(a.p_payload),null,'One allowance cannot be claimed twice');
+    }
+    if(durableDraft&&a.p_phase==='reconsider_current')assert.equal(call({...a.p_payload,basis_sha256:h('f')}),null);
+    return Response.json(result);
    }
    if(u===providerUrl+'/input_tokens')return count(o);
    if(u===providerUrl){
-    modelCalls++;
     const request=generation(o),data=JSON.parse(request.input[1].content);
+    const revision=Boolean(data.rejected_attempt);
+    if(revision){draftCalls++;assert.deepEqual(data.rejected_attempt.evidence_ids,['evidence_1']);}
+    else modelCalls++;
     assert.equal(request.store,false);
     assert.equal(Object.hasOwn(data,'objective'),false);
     assert.equal(Object.hasOwn(data,'forecast_offer'),false);
@@ -111,7 +128,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
     if(modelCalls===1) assert.doesNotMatch(JSON.stringify(data),/settlement|verified-receipt|POST_OUTCOME_FIXTURE/);
 
     return Response.json({status:'completed',output_text:JSON.stringify({
-     reason:'Packing may walk less; the supplied plan does not establish inbound access.',
+     reason:revision?'Packing changes are reported, but independent dispatch proof is still unavailable.':'Packing may walk less; the supplied plan does not establish inbound access.',
      evidence_ids:['evidence_1'],materiality:{significance:'SUPPORTED_OPERATIONAL_IMPLICATION',findings:[{
       kind:'MATERIAL_UNCERTAINTY',finding:'Could packing use the nearer printer without making inbound access harder?',
       reconsider_if:'A floor plan or a walk-through clarifies inbound access.',evidence_ids:['evidence_1'],temporal_links:[{
@@ -247,11 +264,21 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   assert.equal(sourceReads,3);
   assert.deepEqual(sends.at(-1),failedSend);
   const delivery=sends.at(-1).notice;
+  if(durableDraft){
+   challengedAnchor=delivery.event_id;
+   sql('INSERT INTO reality_internal.ppf_draft_reconsideration_allowances_v1(event_id,owner_id,source_ref,source_receipt_sha256,scope_id,scope_revision,grant_activated_at,approved_at,expires_at) SELECT event_id,owner_id,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,clock_timestamp(),least(expires_at,clock_timestamp()+interval \'5 minutes\') FROM reality_internal.external_observation_source_scope_v1 WHERE event_id='+quote(delivery.event_id));
+  }
   const decision=await host.callback(delivery,meta);
   assert.equal(decision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(decision));
   firstDecisionReceipt=decision.decision_receipt_sha256;
   assert.equal((await host.callback(delivery,meta)).recovered,true);
   assert.equal(modelCalls,1);
+  if(durableDraft){
+   assert.equal(draftCalls,1);assert.equal(durableClaims,1);
+   assert.match(sql("SELECT receipt#>>'{decision,reason}' FROM reality_internal.external_universe_inquiry_v1 WHERE event_id="+quote(delivery.event_id)),/independent dispatch proof/);
+   const joined=sql('SELECT (r.receipt->>\'reconsideration_receipt_sha256\'=a.reconsideration_receipt_sha256 AND r.receipt->>\'decision_sha256\'=a.finalized_decision_sha256 AND a.finalized_at IS NOT NULL) FROM reality_internal.external_universe_inquiry_v1 r JOIN reality_internal.ppf_draft_reconsideration_allowances_v1 a USING(event_id) WHERE r.event_id='+quote(delivery.event_id));
+   assert.equal(joined,'t');
+  }
   const reply=await read(token);
   assert.equal(reply.code,200,JSON.stringify({error:reply.data?.error,receiptReads}));
   assert.equal(reply.data.universe_discovery_readback.items.length,1);
@@ -278,7 +305,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   assert.equal(explained.code,200,JSON.stringify(explained.data));
   assert.equal(explained.data.selected_discovery_receipt_sha256,firstDecisionReceipt);
   assert.equal(explanations,1);
-  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),'2');
+  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),String(2+Number(durableDraft)));
   version=2;
   assert.equal((await host.enqueueGitHubCapture(laterCapture)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
   const later=sends.at(-1).notice;
@@ -288,7 +315,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   const laterDecision=await host.callback(secondDelivery,meta);
   assert.equal(laterDecision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(laterDecision));
   assert.equal(sourceReads,6);assert.equal(modelCalls,2);
-  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),'3');
+  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),String(3+Number(durableDraft)));
   assert.equal(sql("select count(*) from reality_internal.external_universe_verified_readback_v1"),'0');
   assert.equal(sql("select (min(known_at)>max(effective_at)) from reality_internal.external_business_observation_outbox_v1 where source_provider='github-work'"),'t');
   const cardReceipt=laterDecision.decision_receipt_sha256;
@@ -319,7 +346,7 @@ test('GitHub public collection reaches objective-free Universe, signed-in Realit
   const newDecision=await host.callback(sends.at(-1).notice,meta);
   assert.equal(newDecision.status,'UNIVERSE_WAKE_DECISION_RECORDED',JSON.stringify(newDecision));
   assert.equal(modelCalls,3); assert.equal(sourceReads,12);
-  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),'4');
+  assert.equal(sql("select reserved_calls from reality_internal.isolate_ppf_openai_trial_v1"),String(4+Number(durableDraft)));
   assert.equal((await host.enqueueGitHubCapture(midReadCapture)).status,'EXACT_GITHUB_CAPTURE_ENQUEUED');
   const midway=sends.at(-1).notice;
   revokeDuringRead=true;

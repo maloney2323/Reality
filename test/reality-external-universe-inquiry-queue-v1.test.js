@@ -325,3 +325,69 @@ test('local admitted observations and independent lessons remain distinct across
   assert.equal(result.execution_authorized,false);
  }
 });
+
+test('one substantive objection can revise an exact draft only with a separate current exact allowance',async()=>{
+ for(const scenario of ['retain','revise','unbound','no allowance','revoked','withdrawn after revision','unresolved']){
+  const draft={mode:'defer',reason:'The currently observed timing leaves dispatch uncertain.',
+   next_step:'',evidence_ids:['evidence_1']};
+  const revised={...draft,reason:'The recorded move is known; dispatch completion remains unverified.'};
+  let prepared=0,revisionClaims=0,judgments=0,records=0,active=true;
+  const objection={status:'OBJECT',finding_index:null,objection:'A changed installation time does not prove dispatch completion.',
+   evidence_ids:[scenario==='unbound'?'invented_evidence':'evidence_1']};
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at),
+   draftReview:{
+    review:async ({proposal,evidence})=>{
+     assert.equal(evidence.length,1);judgments++;
+     if(scenario==='retain'||(prepared===2&&['revise','withdrawn after revision'].includes(scenario))){
+      assert.equal(proposal.reason,(prepared===2?revised:draft).reason);return {status:'RETAIN'};
+     }
+     return objection;
+    },
+    current:async()=>!(scenario==='withdrawn after revision'&&prepared===2),
+    claim:async request=>{
+     revisionClaims++;
+     assert.match(request.objection_sha256,/^sha256:[a-f0-9]{64}$/);
+     if(scenario==='no allowance')return null;
+     if(scenario==='revoked')active=false;
+     return {...common, status:'UNIVERSE_RECONSIDERATION_CLAIMED',
+      model_inquiry_authorized:true,basis_sha256:request.basis_sha256,rejection_sha256:request.rejection_sha256,
+      objection_sha256:request.objection_sha256,reconsideration_receipt_sha256:sha('a'),expires_at:'2026-03-02T00:05:00.000Z'};
+    }
+   },
+   async invokeLedger(phase,request){
+    if(phase==='claim')return {...common,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};
+    if(phase==='read')return active?{...common,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+     observations:[{owner_id:delivery.owner_id,source_ref:delivery.source_ref,source_read_authorized:true,
+      observation_receipt_sha256:delivery.evidence_receipt_sha256,evidence_basis_sha256:sha('c'),known_at:at,
+      effective_at:'2026-03-03T14:00:00.000Z',observation:'Installation moved to Tuesday.'}]}:null;
+    assert.equal(phase,'record');records++;
+    const decision=JSON.parse(request.decision_text);
+    assert.equal(decision.reason,(scenario==='revise'?revised:draft).reason);
+    if(scenario==='revise')assert.equal(request.draft_reconsideration.receipt_sha256,sha('a'));
+    else assert.equal(request.draft_reconsideration,undefined);
+    return {...common,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('d'),decision,
+     ...(request.draft_reconsideration?{reconsideration_receipt_sha256:request.draft_reconsideration.receipt_sha256}:{})};
+   },
+   async review({reconsideration}){
+    prepared++;
+    if(!reconsideration)return draft;
+    assert.equal(prepared,2);
+    assert.equal(reconsideration.deficiency,'SUBSTANTIVE_EVIDENCE_OBJECTION');
+    assert.deepEqual(reconsideration.evidence_ids,['evidence_1']);
+    assert.equal(JSON.parse(reconsideration.rejected_answer).reason,draft.reason);
+    return revised;
+   }
+  });
+  const result=await handler(delivery,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  const statuses={retain:'UNIVERSE_WAKE_DECISION_RECORDED',revise:'UNIVERSE_WAKE_DECISION_RECORDED',
+   unbound:'UNIVERSE_DRAFT_REVIEW_UNAVAILABLE','no allowance':'UNIVERSE_DRAFT_REVISION_NOT_AUTHORIZED',
+   revoked:'UNIVERSE_WAKE_BASIS_CHANGED','withdrawn after revision':'UNIVERSE_WAKE_BASIS_CHANGED',unresolved:'UNIVERSE_DRAFT_REVIEW_UNCERTAIN'};
+  assert.equal(result.status,statuses[scenario],scenario);
+  assert.equal(records,Number(['retain','revise'].includes(scenario)),scenario);
+  assert.equal(prepared,['revise','unresolved','withdrawn after revision'].includes(scenario)?2:1,scenario);
+  assert.equal(judgments,prepared,scenario);
+  assert.equal(revisionClaims,Number(!['retain','unbound'].includes(scenario)),scenario);
+ }
+});

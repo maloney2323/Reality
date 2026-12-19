@@ -38,6 +38,8 @@ import {readVerifiedNative263TemporalForChat}
  from '../../src/reality-native263-temporal-chat-context-v1.js';
 import {readVerifiedOwnerCompletedWorkForChat}
  from '../../src/reality-owner-completed-work-chat-context-v1.js';
+import {readOwnerShiftFinalValueReceipts,projectOwnerEconomicEvidenceForChat}
+ from '../../src/reality-owner-shift-final-value-readback-v1.js';
 import {buildRealityProposedEmployeeRoleDiscussionContext}
  from '../../src/reality-employee-identity-roster-v1.js';
 import {readVerifiedIndependentWorkerForChat}
@@ -836,10 +838,14 @@ export default async function handler(req,res){
   const requestsOperatingPlan=requestsEmployeeOperatingPlan(text);
   const wantsContext=!routineSocial&&!designDiscussion&&(requestsOperatingPlan||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text)||
    (/\b(it|that|this|they|them)\b/i.test(text)&&recent.some(t=>t.role==='user'&&needsRealityCapabilityInspection(t.text,[]))));
+  // Keep the operational routing intact. Ordinary substantive turns can
+  // receive bounded economic coverage, without a phrase whitelist or raw ledger.
+  const considersEconomicEvidence=!routineSocial&&!designDiscussion&&!workInstruction;
+  const considersOwnerContext=wantsContext||considersEconomicEvidence;
   const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
-  const contextReaders=[
+  const operationalReaders=[
    ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)||isMaintenanceNextStepFollowUp(text)?[{
     id:'maintenance_progress',timeoutMs:6800,
     read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
@@ -929,12 +935,26 @@ export default async function handler(req,res){
        (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
         v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null},
   ];
-  if(wantsContext&&isolated)activity('SCOPED_UNIVERSE_READ');
-  const ctx=wantsContext&&isolated?await collectOptionalChatEvidence(contextReaders,{
-   timeoutMs:comprehensiveRead?evidenceBudgetMs:1800
-  }):{values:Object.fromEntries(contextReaders.map(e=>[e.id,e.fallback])),
-   unavailable:wantsContext?['owner_context']:[],
-   status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'};
+  if(considersOwnerContext&&isolated)activity('SCOPED_UNIVERSE_READ');
+  const contextReaders=operationalReaders;
+  const [operationalContext,economicContext]=await Promise.all([
+   wantsContext&&isolated?collectOptionalChatEvidence(contextReaders,{
+    timeoutMs:comprehensiveRead?evidenceBudgetMs:1800
+   }):{values:Object.fromEntries(contextReaders.map(e=>[e.id,e.fallback])),
+    unavailable:wantsContext?['owner_context']:[],
+    status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'},
+   considersEconomicEvidence&&isolated?collectOptionalChatEvidence([{
+    id:'owner_economic_coverage',read:async()=>
+     projectOwnerEconomicEvidenceForChat(await readOwnerShiftFinalValueReceipts({session,db:isolated})),
+    validate:Array.isArray,fallback:[]
+   }],{timeoutMs:1800}):null
+  ]);
+  const ctx=economicContext?{...operationalContext,
+   values:{...operationalContext.values,...economicContext.values},
+   unavailable:[...operationalContext.unavailable,...economicContext.unavailable],
+   status:operationalContext.unavailable.length||economicContext.unavailable.length?
+    'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'OPTIONAL_EVIDENCE_READBACKS_VERIFIED'
+  }:operationalContext;
   optionalContextWaitMs=Date.now()-contextStarted;
   if(comprehensiveRead)console.info('REALITY_CHAT_UNIVERSE_READBACK',ctx.status,
    'unavailable_sources',ctx.unavailable.join(','),'elapsed_ms',optionalContextWaitMs);
@@ -1022,7 +1042,9 @@ export default async function handler(req,res){
    time:ownerTime,
    requireSharedGuard:process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'
   });
-  const ownerCurrentUniverseObservations=wantsContext?[
+  const ownerCurrentUniverseObservations=considersOwnerContext?[
+   ...(ctx.values.owner_economic_coverage??[]),
+   ...(wantsContext?[
    ...native263TemporalObservations,...ownerCompletedWorkObservations,
    ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
@@ -1037,6 +1059,7 @@ export default async function handler(req,res){
    ...incidentChatUniverseObservations(operationalIncidentsReadback),
    ...originalWorkObservation(ownerOriginalWork),
    ...reconciliationObservation,...weeklyQueueObservation(ownerWeeklyQueue)
+   ]:[])
   ].slice(0,90):[];
   const ownerUniverse=makeOwnerUniverseReadModel({observations:ownerCurrentUniverseObservations,
    reconciledOriginals,continuityHistory:ctx.values.durable_universe??null});
@@ -1089,7 +1112,7 @@ export default async function handler(req,res){
     publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
       isStandalonePublicResearchCandidate(text),
     model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
-    ownerContext:wantsContext?Universe.projectOwnerConversationContext({
+    ownerContext:considersOwnerContext?Universe.projectOwnerConversationContext({
      projection:ownerUniverse,conversationGoal,shift,handoff:currentHandoff,
      selfVisibilityObservations,ownerTime:t,finalLoopObservations:scopedReturn,
      mission,incidents:operationalIncidentsReadback,

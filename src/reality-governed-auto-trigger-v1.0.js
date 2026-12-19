@@ -776,7 +776,7 @@ export async function readExactUniverseInquiryEvidence({
 }
 
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,readFreshEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,recheckReconsideration,reviewDraft,review,selectEvidence,readFreshEvidence,now=Date.now
 }={}){
  const hold=status=>Object.freeze({status,execution_authorized:false});
  const keys=['event_id','owner_id','kind','source_ref','evidence_receipt_sha256'];
@@ -1060,9 +1060,11 @@ export async function stimulateStandaloneUniverse({
       decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;
   return decision;
  };
+ let structuralRepairAttempted=false,durableDraftReview=null;
  const output=await reasoner(structuredClone(context));
  let decision=check(output);
  if(!decision&&output&&claimReconsideration){
+  structuralRepairAttempted=true;
   // The private adapter must atomically consume one separate correction allowance for this
   // event, lease and basis. It must not mint an allowance on delivery or retry.
   const rejected=JSON.stringify(output);
@@ -1094,6 +1096,64 @@ export async function stimulateStandaloneUniverse({
   }
  }
  if(!decision)return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ if(reviewDraft!==undefined){
+  if(typeof reviewDraft!=='function'||!output||decision===null)return hold('UNIVERSE_DRAFT_REVIEW_UNAVAILABLE');
+  // An installed typed reviewer is a private provider-free callback, not
+  // a browser/model result. This hook grants neither a new read nor spend.
+  const reviewCurrent=async proposal=>{
+   const beforeReview=await read(selected);
+   if(!beforeReview||seal(beforeReview)!==basis)return {status:'BASIS_CHANGED'};
+   const result=await reviewDraft(structuredClone({scope,basis_sha256:basis,proposal,evidence:rows}));
+   if(!result||typeof result!=='object'||Array.isArray(result))return {status:'INVALID'};
+   if(result.status==='RETAIN'||result.status==='UNCERTAIN')
+    return Object.keys(result).length===1?result:{status:'INVALID'};
+   if(result.status!=='OBJECT'||Object.keys(result).sort().join(',')!=='evidence_ids,finding_index,objection,status'||
+      !(result.finding_index===null||(Number.isSafeInteger(result.finding_index)&&result.finding_index>=0&&
+         result.finding_index<(proposal.findings?.length??0)))||
+      !bounded(result.objection,380)||!Array.isArray(result.evidence_ids)||result.evidence_ids.length<1||
+      result.evidence_ids.length>4||new Set(result.evidence_ids).size!==result.evidence_ids.length||
+      !result.evidence_ids.every(validId))return {status:'INVALID'};
+   return result;
+  };
+  const objection=await reviewCurrent(decision);
+  if(objection.status==='BASIS_CHANGED')return hold('UNIVERSE_WAKE_BASIS_CHANGED');
+  if(objection.status==='INVALID')return hold('UNIVERSE_DRAFT_REVIEW_UNAVAILABLE');
+  if(objection.status==='UNCERTAIN')return hold('UNIVERSE_DRAFT_REVIEW_UNCERTAIN');
+  if(objection.status==='OBJECT'){
+   // Never use both textual-repair and substantive-review allowances or
+   // broaden selected evidence. A separate exact allowance is mandatory.
+   if(structuralRepairAttempted||typeof claimReconsideration!=='function'||typeof recheckReconsideration!=='function')return hold('UNIVERSE_DRAFT_REVISION_NOT_AUTHORIZED');
+   const draftSha=digest(output),objectionSha=digest(objection);
+   const fresh=await read(selected);
+   if(!fresh||seal(fresh)!==basis)return hold('UNIVERSE_WAKE_BASIS_CHANGED');
+   const held=await claimReconsideration(Object.freeze({...request,basis_sha256:basis,
+    rejection_sha256: draftSha,objection_sha256:objectionSha}));
+   if(!matches(held)||!confined(held)||held.status!=='UNIVERSE_RECONSIDERATION_CLAIMED'||
+      held.model_inquiry_authorized!==true||held.claim_id!==request.claim_id||
+      held.basis_sha256!==basis||held.rejection_sha256!==draftSha||held.objection_sha256!==objectionSha||
+      !signedShiftSHA.test(held.reconsideration_receipt_sha256??'')||
+      !Number.isFinite(iso(held.expires_at))||iso(held.expires_at)<=now())
+    return hold('UNIVERSE_DRAFT_REVISION_NOT_AUTHORIZED');
+   const separateStillCurrent=async()=>iso(held.expires_at)>now()&&
+    await recheckReconsideration(Object.freeze({...request,basis_sha256:basis,
+     rejection_sha256:draftSha,objection_sha256:objectionSha,reconsideration_receipt_sha256:held.reconsideration_receipt_sha256}))===true;
+   const current=await read(selected);
+   if(!current||seal(current)!==basis||!await separateStillCurrent())return hold('UNIVERSE_WAKE_BASIS_CHANGED');
+   const rejected=JSON.stringify(output);
+   if(rejected.length>6000)return hold('UNIVERSE_DRAFT_REVIEW_UNAVAILABLE');
+   const corrected=await reasoner({...structuredClone(context),reconsideration:{
+    deficiency:'SUBSTANTIVE_EVIDENCE_OBJECTION',rejected_answer:rejected,objection:objection.objection,
+    finding_index:objection.finding_index,evidence_ids:[...objection.evidence_ids]}});
+   const proposed=check(corrected);
+   if(!proposed)return hold('UNIVERSE_DRAFT_REVISION_UNVERIFIED');
+   const judgment=await reviewCurrent(proposed);
+   if(judgment.status==='BASIS_CHANGED'||!await separateStillCurrent())return hold('UNIVERSE_WAKE_BASIS_CHANGED');
+   if(judgment.status!=='RETAIN')return hold('UNIVERSE_DRAFT_REVIEW_UNCERTAIN');
+   decision=proposed;
+   durableDraftReview=Object.freeze({receipt_sha256:held.reconsideration_receipt_sha256,
+    draft_sha256:draftSha,objection_sha256:objectionSha});
+  }
+ }
  const current=await read(selected);
  if(!current||seal(current)!==basis)return hold('UNIVERSE_WAKE_BASIS_CHANGED');
  // This adapter must recheck current grant, evidence and lease AT recording.
@@ -1112,6 +1172,7 @@ export async function stimulateStandaloneUniverse({
   output:decision,outputSource:'MODEL_INVESTIGATION',outputRef:scope.evidence_receipt_sha256,
   observedAt:new Date(now()).toISOString()}):null;
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
+  ...(durableDraftReview?{draft_reconsideration:durableDraftReview}:{}),
   ...(advisorySignal?{advisory_signal:{intake_packet:result.anchorSignal.intake_packet,
    intake_transformation:result.anchorSignal.intake_transformation,output_packet:advisorySignal.output.packet_id,
    output_transformation:advisorySignal.output.transformation_receipt_id,
@@ -1122,7 +1183,8 @@ export async function stimulateStandaloneUniverse({
   decision_sha256:digest(decision),decision,
   ...(forecastProposal?{forecast_proposal:forecastProposal}:{})}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
-    receipt.decision_sha256!==digest(decision)||(forecastProposal?receipt.forecast_id!==request.claim_id:receipt.forecast_id!=null)||
+    receipt.decision_sha256!==digest(decision)||
+    (durableDraftReview&&(receipt.reconsideration_receipt_sha256!==durableDraftReview.receipt_sha256))||(forecastProposal?receipt.forecast_id!==request.claim_id:receipt.forecast_id!=null)||
      (receipt.prior_advisory_receipt_sha256??null)!==result.priorReceipt)
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});

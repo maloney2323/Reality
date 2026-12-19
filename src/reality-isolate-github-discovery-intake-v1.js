@@ -96,6 +96,6 @@ export function bindIsolateGitHubDiscoveryIntake({trial,db,queue,fetchImpl=fetch
    return hold(ack.status);
   },
   invokeLedger:(phase,scope)=>scope?.source_ref===GITHUB_COLLECTION&&
-    ['claim','read','record'].includes(phase)?invoke(phase,scope):null
+    ['claim','read','record','reconsider_claim','reconsider_current'].includes(phase)?invoke(phase,scope):null
  });
 }

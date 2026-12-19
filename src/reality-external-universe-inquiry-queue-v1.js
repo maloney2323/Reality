@@ -7,7 +7,7 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,now=Date.now}={}){
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
@@ -40,6 +40,7 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
   const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
   const advisory=await stimulateStandaloneUniverse({delivery:wake,now,review,selectEvidence,readFreshEvidence,
+   ...(draftReview?{reviewDraft:draftReview.review,claimReconsideration:draftReview.claim,recheckReconsideration:draftReview.current}:{}),
    claimExact:async scope=>{
     const receipt=await invoke('claim',scope);
     if(receipt?.status==='UNIVERSE_EXTERNAL_INQUIRY_BUSY')throw Error(receipt.status);
