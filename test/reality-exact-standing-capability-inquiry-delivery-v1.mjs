@@ -23,7 +23,7 @@ const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
 const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
  VERCEL_DEPLOYMENT_ID:'fixture',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
  REALITY_PERSONAL_CHAT_SUPABASE_URL:url,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_fixture',
- REALITY_CHAT_RECEIPT_HMAC_KEY:'synthetic-fixture-seal',OPENAI_API_KEY:'not-a-real-openai-key-for-fixture',
+ REALITY_CHAT_RECEIPT_HMAC_KEY:'synthetic-fixture-seal',REALITY_STANDALONE_OPENAI_API_KEY:'not-a-real-openai-key-for-fixture',
  REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION:JSON.stringify({owner,event:higherPriority.event_id,
   attestation:'a'.repeat(64),source_system:'fixture-business',source_ref:'provider:fixture-business:observation',
   receipt:sha('b'),scope_revision:sha('c'),expires_at:'2026-12-19T00:00:00Z',standing_capability_inquiry:true})};
