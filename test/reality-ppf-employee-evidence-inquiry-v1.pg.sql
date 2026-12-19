@@ -136,4 +136,5 @@ BEGIN
  THEN RAISE EXCEPTION 'decision did not bind the exact receipt or duplicate delivery reran it'; END IF;
 END $test$;
 \ir reality-ppf-employee-change-filter-v1.pg.sql
+\ir reality-ppf-employee-material-revision-v1.pg.sql
 ROLLBACK;
