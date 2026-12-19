@@ -44,6 +44,7 @@ jobs:
           PGDATABASE=reality_exact_standing_inquiry_delivery psql -X -v ON_ERROR_STOP=1 -v standing_host_fixture=1 -f test/reality-exact-standing-capability-inquiry-broker-v1.sql
           PGDATABASE=reality_exact_standing_inquiry_delivery node test/reality-exact-standing-capability-inquiry-delivery-v1.mjs
       - name: Exercise the integrated trigger, verifier, cleaner and learning routes without providers
+        if: ${{ !cancelled() }}
         run: |
           node --test \
             test/reality-exact-standing-capability-inquiry-v1.test.js \
