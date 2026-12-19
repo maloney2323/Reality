@@ -2,9 +2,14 @@
 -- Reconstruct cbb90ec8 + installed passive 847799d, then the newer
 -- exact read-only live routine/constraint metadata captured before staging.
 \ir reality-isolate-discovery-chat-passive-baseline.pg.sql
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY);
+CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,payload jsonb);
+CREATE TABLE reality_internal.goal_publication_epochs(user_id uuid,conversation_id uuid);
 \ir ../supabase/migrations/20261101_genuine_capability_queue_v1.sql
 \ir ../supabase/migrations/20261101_genuine_exact_owner_preview_approval_v1.sql
 \ir ../supabase/migrations/20261101_genuine_approval_service_privileges_v1.sql
+ALTER TABLE reality_internal.genuine_preview_install_approvals_v1 ADD COLUMN install_branch text;
 \ir ../supabase/migrations/20261102_genuine_signed_model_correction_candidate_supersession_v1.sql
 CREATE TABLE reality_internal.external_outcome_source_allowance_v1(
  source_grant_id uuid NOT NULL,
@@ -84,6 +89,103 @@ CREATE TABLE reality_internal.owner_capability_employee_schedule_v1(
 ALTER TABLE reality_internal.owner_capability_employee_schedule_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.owner_capability_employee_schedule_v1 FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT,INSERT,UPDATE ON TABLE reality_internal.owner_capability_employee_schedule_v1 TO service_role;
+-- A release source seen during approval preparation is historical evidence,
+-- not an admitted observation, authorization, verification result, or wake.
+CREATE TABLE IF NOT EXISTS reality_internal.isolate_ppf_release_source_review_v1 (
+ review_id text PRIMARY KEY CHECK (review_id = 'PPF-RELEASE-01'),
+ owner_binding_sha256 text NOT NULL CHECK (owner_binding_sha256 ~ '^[a-f0-9]{64}$'),
+ deployment_id text NOT NULL CHECK (deployment_id ~ '^dpl_[A-Za-z0-9]{16,48}$'),
+ revision text NOT NULL CHECK (revision ~ '^[a-f0-9]{40}$'),
+ ready_at timestamptz NOT NULL,
+ read_at timestamptz NOT NULL CHECK (read_at >= ready_at),
+ run_id text NOT NULL CHECK (run_id ~ '^[1-9][0-9]{0,14}$'),
+ run_attempt integer NOT NULL CHECK (run_attempt BETWEEN 1 AND 100000),
+ job_id text NOT NULL CHECK (job_id ~ '^[1-9][0-9]{0,14}$')
+);
+ALTER TABLE reality_internal.isolate_ppf_release_source_review_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.isolate_ppf_release_source_review_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_read_isolate_ppf_release_source_review_v1(p_owner uuid,p_review text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $review$
+ SELECT jsonb_build_object(
+  'status','PPF_RELEASE_SOURCE_RECORD_PENDING_APPROVAL_WIRING',
+  'review_id',s.review_id,'source_system','vercel-deployment','deployment_id',s.deployment_id,
+  'revision',s.revision,'provider_state','READY','ready_at',s.ready_at,'read_at',s.read_at,
+  'verifier_source_system','github-actions','repository','maloney2323/Reality',
+  'run_id',s.run_id,'run_attempt',s.run_attempt,'job_id',s.job_id,
+  'scope_fingerprint','sha256:'||encode(sha256(convert_to(jsonb_build_array(
+   'ppf-release-source-review-v1',s.review_id,s.owner_binding_sha256,s.deployment_id,s.revision,
+   extract(epoch from s.ready_at),extract(epoch from s.read_at),'maloney2323/Reality',
+   s.run_id,s.run_attempt,s.job_id)::text,'UTF8')),'hex'),
+  'read_only',true,'source_read_authorized',false,'owner_approval_ready',false,
+  'shift_started',false,'model_inquiry_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false)
+ FROM reality_internal.isolate_ppf_release_source_review_v1 s
+ WHERE s.review_id=p_review AND s.read_at<=statement_timestamp()
+  AND s.owner_binding_sha256=encode(sha256(convert_to('reality:rlt-01:scope-owner:v1|'||p_owner::text,'UTF8')),'hex')
+$review$;
+REVOKE ALL ON FUNCTION public.reality_read_isolate_ppf_release_source_review_v1(uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_isolate_ppf_release_source_review_v1(uuid,text) TO service_role;
+
+CREATE TABLE reality_internal.isolate_ppf_release_consent_v1 (
+  scope_fingerprint text PRIMARY KEY CHECK (scope_fingerprint ~ '^sha256:[a-f0-9]{64}$'),
+  owner_id uuid NOT NULL REFERENCES auth.users(id),
+  review_id text NOT NULL REFERENCES reality_internal.isolate_ppf_release_source_review_v1(review_id),
+  approved_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > approved_at),
+  revoked_at timestamptz CHECK (revoked_at >= approved_at)
+);
+ALTER TABLE reality_internal.isolate_ppf_release_consent_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.isolate_ppf_release_consent_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+
+CREATE OR REPLACE FUNCTION reality_internal.read_isolate_ppf_release_verifier_source_v1(p_owner uuid, p_event uuid, p_receipt text, p_scope_fingerprint text)
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+ target reality_internal.external_business_observation_outbox_v1%ROWTYPE;
+ proposal reality_internal.isolate_ppf_release_source_review_v1%ROWTYPE;
+ approved reality_internal.isolate_ppf_release_consent_v1%ROWTYPE;
+ review jsonb;
+BEGIN
+ SELECT * INTO target FROM reality_internal.external_business_observation_outbox_v1
+  WHERE event_id=p_event AND owner_id=p_owner AND evidence_receipt_sha256=p_receipt
+    AND source_provider='reality-release' AND provider_revision_sha256=p_scope_fingerprint;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ -- The publisher must have bound the same reviewed revision and this
+ -- specific observation. A canceled source cannot be authorized by consent.
+ PERFORM 1 FROM reality_internal.external_observation_source_scope_v1
+  WHERE event_id=p_event AND owner_id=p_owner AND source_system='reality-release'
+   AND source_ref=target.source_ref AND evidence_receipt_sha256=p_receipt
+   AND scope_revision=p_scope_fingerprint AND revoked_at IS NULL AND expires_at>clock_timestamp()
+  FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO proposal FROM reality_internal.isolate_ppf_release_source_review_v1
+  WHERE review_id='PPF-RELEASE-01' FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ review:=public.reality_read_isolate_ppf_release_source_review_v1(p_owner,proposal.review_id);
+ IF (review->>'scope_fingerprint') IS DISTINCT FROM p_scope_fingerprint
+   OR target.source_ref IS DISTINCT FROM
+      'provider:reality-release:ppf-release-01:'||proposal.deployment_id
+   OR target.observation IS DISTINCT FROM
+      format('GitHub Actions job %s in run %s attempt %s passed for revision %s.',
+       proposal.job_id,proposal.run_id,proposal.run_attempt,proposal.revision)
+ THEN RETURN NULL; END IF;
+ SELECT * INTO approved FROM reality_internal.isolate_ppf_release_consent_v1
+  WHERE owner_id=p_owner AND review_id=proposal.review_id AND scope_fingerprint=p_scope_fingerprint
+    AND revoked_at IS NULL AND expires_at>clock_timestamp()
+  FOR SHARE;
+ IF NOT FOUND OR target.known_at<approved.approved_at OR target.known_at>clock_timestamp()
+ THEN RETURN NULL; END IF;
+ RETURN concat('provider:github-actions:',review->>'repository',':',proposal.run_id,':',
+  proposal.run_attempt,':',proposal.job_id,':',proposal.revision);
+END;
+$function$
+;
+REVOKE ALL ON FUNCTION reality_internal.read_isolate_ppf_release_verifier_source_v1(uuid,uuid,text,text) FROM public,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_isolate_exact_release_observation_v1(p_capability text, p_scope_revision text, p_phase text, p_payload jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql

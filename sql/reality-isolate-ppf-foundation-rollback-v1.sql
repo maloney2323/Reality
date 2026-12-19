@@ -2,7 +2,8 @@
 -- relation; reverse active trigger/entry changes and restore prior routines.
 BEGIN;
 DO $check_rollback$ BEGIN
- IF EXISTS(SELECT FROM reality_internal.owner_routine_delegations_v1 WHERE enabled AND expires_at>clock_timestamp())
+ IF EXISTS(SELECT FROM reality_internal.isolate_ppf_release_consent_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
+ OR EXISTS(SELECT FROM reality_internal.owner_routine_delegations_v1 WHERE enabled AND expires_at>clock_timestamp())
  OR EXISTS(SELECT FROM reality_internal.calendar_evidence_watch_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
  OR EXISTS(SELECT FROM reality_internal.external_observation_source_scope_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
  OR EXISTS(SELECT FROM reality_internal.external_outcome_source_allowance_v1 WHERE revoked_at IS NULL AND expires_at>clock_timestamp())
@@ -658,14 +659,19 @@ END $replace_guard$),
  FROM reality_internal.external_business_observation_outbox_v1 a
  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
    a.event_id,a.owner_id,a.evidence_receipt_sha256) w ON true
- JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=a.owner_id
-  AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
  WHERE a.owner_id=p_owner AND a.event_id=p_event AND a.evidence_receipt_sha256=p_receipt
   AND a.known_at<=pg_catalog.clock_timestamp()
   AND pg_catalog.length(pg_catalog.btrim(a.observation)) BETWEEN 1 AND 500
-  AND pg_catalog.length(a.observation)<=500 AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp()
+  AND pg_catalog.length(a.observation)<=500
   AND w.expires_at>pg_catalog.clock_timestamp()
- FOR SHARE OF g NOWAIT
+  AND CASE WHEN pg_catalog.starts_with(a.source_ref,'provider:reality-release:ppf-release-01:') THEN
+   reality_internal.read_isolate_ppf_release_verifier_source_v1(
+     a.owner_id,a.event_id,a.evidence_receipt_sha256,w.scope_revision) IS NOT NULL
+  ELSE EXISTS (
+   SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=a.owner_id
+    AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp() FOR SHARE OF g NOWAIT
+  ) END
 $replace_guard$),
  ('reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)',$replace_guard$
 DECLARE
@@ -709,10 +715,19 @@ BEGIN
  SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
   a.event_id,a.owner_id,a.evidence_receipt_sha256);
  IF NOT FOUND OR w.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
- PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
- WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
-  AND activated_at=w.grant_activated_at AND expires_at>pg_catalog.clock_timestamp() FOR SHARE;
- IF NOT FOUND THEN RETURN NULL; END IF;
+ IF pg_catalog.starts_with(a.source_ref,'provider:reality-release:ppf-release-01:') THEN
+  IF (p_proof->>'source_system') IS DISTINCT FROM 'github-actions'
+   OR reality_internal.read_isolate_ppf_release_verifier_source_v1(
+     p_owner,p_event,a.evidence_receipt_sha256,w.scope_revision) IS DISTINCT FROM (p_proof->>'source_ref')
+   OR reality_internal.read_exact_external_outcome_allowance_v1(
+     p_owner,p_event,a.evidence_receipt_sha256) IS NULL
+  THEN RETURN NULL; END IF;
+ ELSE
+  PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
+  WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
+   AND activated_at=w.grant_activated_at AND expires_at>pg_catalog.clock_timestamp() FOR SHARE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+ END IF;
 
  o:=jsonb_build_object('owner_id',p_owner,'source_ref',a.source_ref,'observation_id',p_event,
   'receipt_sha256',a.evidence_receipt_sha256,'claim',a.observation,
@@ -738,10 +753,15 @@ BEGIN
  RETURN saved;
 END $replace_guard$),
  ('reality_internal.read_exact_external_outcome_allowance_v1(uuid,uuid,text)',$replace_guard$
-DECLARE target jsonb; matched jsonb;
+DECLARE target jsonb; matched jsonb; exact_ref text;
 BEGIN
  target:=reality_internal.read_external_outcome_verification_target_v1(p_owner,p_event,p_receipt);
  IF target IS NULL THEN RETURN NULL; END IF;
+ IF starts_with(target->>'target_source_ref','provider:reality-release:ppf-release-01:') THEN
+  SELECT reality_internal.read_isolate_ppf_release_verifier_source_v1(p_owner,p_event,p_receipt,s.scope_revision)
+   INTO exact_ref FROM reality_internal.read_external_observation_source_scope_v1(p_event,p_owner,p_receipt) s;
+  IF exact_ref IS NULL THEN RETURN NULL; END IF;
+ END IF;
  -- Ambiguous active allowances do not let the verifier choose a source.
  SELECT CASE WHEN count(*)=1 THEN (jsonb_agg(a.item)->0) END INTO matched
  FROM (SELECT jsonb_build_object('owner_id',g.owner_id,'target_observation_id',g.target_observation_id,
@@ -753,6 +773,7 @@ BEGIN
   WHERE g.owner_id=p_owner AND g.target_observation_id=p_event AND g.target_receipt_sha256=p_receipt
    AND g.target_claim_sha256=target->>'target_claim_sha256' AND g.source_system<>target->>'target_source_system'
    AND g.source_ref<>target->>'target_source_ref' AND g.revalidation_of_receipt_sha256 IS NULL AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+   AND (exact_ref IS NULL OR (g.source_system='github-actions' AND g.source_ref=exact_ref))
   LIMIT 2 FOR SHARE OF g NOWAIT) a;
  RETURN matched;
 END $replace_guard$),
@@ -1364,10 +1385,12 @@ BEGIN
 END $replace_guard$),
  ('public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)',$replace_guard$
 DECLARE binding reality_internal.isolate_external_outcome_verifier_v1%rowtype; a jsonb;
+ scope_rev text; returned jsonb; hold_basis jsonb; sealed_hold jsonb;
+ consent reality_internal.isolate_ppf_release_consent_v1%ROWTYPE;
 BEGIN
  IF p_owner IS NULL OR p_target IS NULL OR coalesce(p_receipt,'') !~ '^sha256:[0-9a-f]{64}$'
   OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
-  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','dispatch','ack',
+  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','dispatch','ack','ppf_experience','ppf_reconsideration',
     'forecast_recheck_ready','adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
   OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  SELECT * INTO binding FROM reality_internal.isolate_external_outcome_verifier_v1
@@ -1399,6 +1422,42 @@ BEGIN
   RETURN reality_internal.read_ppf_forecast_recheck_delivery_v1(p_owner,p_target,p_payload->>'receipt_sha256');
  ELSIF p_phase='replay' AND p_payload=a THEN
   RETURN reality_internal.read_external_outcome_verifier_replay_v1(p_owner,p_target,p_receipt,a);
+ ELSIF p_phase IN ('ppf_experience','ppf_reconsideration') AND
+       p_payload=jsonb_build_object('verification_id',p_payload->'verification_id','receipt_sha256',p_payload->'receipt_sha256') THEN
+  SELECT w.scope_revision INTO scope_rev FROM reality_internal.read_external_observation_source_scope_v1(
+    p_target,p_owner,p_receipt) w WHERE w.scope_id=binding.source_grant_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT x.item INTO returned FROM jsonb_array_elements(reality_internal.read_ppf_verified_experiences_v1(
+    p_owner,clock_timestamp(),binding.source_grant_id,scope_rev,NULL,NULL,'reality-release')) x(item)
+  WHERE x.item->'verification'->>'verification_id'=p_payload->>'verification_id'
+    AND x.item->'verification'->>'receipt_sha256'=p_payload->>'receipt_sha256';
+  IF p_phase='ppf_experience' THEN RETURN returned; END IF;
+  -- Only the existing independent, committed DISPROVEN receipt can trigger
+  -- this native PPF hold. An observed pass cannot open governed work.
+  IF returned->'verification'->>'disposition' IS DISTINCT FROM 'DISPROVEN' THEN RETURN NULL; END IF;
+  SELECT * INTO consent FROM reality_internal.isolate_ppf_release_consent_v1
+  WHERE scope_fingerprint=scope_rev AND owner_id=p_owner AND review_id='PPF-RELEASE-01'
+    AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE;
+  IF NOT FOUND OR binding.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+  hold_basis:=jsonb_build_object('status','PPF_EXACT_RELEASE_HOLD_RECORDED',
+    'reason','PINNED_ACCEPTANCE_CLAIM_DISPROVEN','target_observation_id',p_target,
+    'target_receipt_sha256',p_receipt,'verification_id',p_payload->'verification_id',
+    'verification_receipt_sha256',p_payload->'receipt_sha256',
+    'verification_known_at',returned->'verification'->'known_at',
+    'source_scope_revision',scope_rev,'execution_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false);
+  INSERT INTO reality_internal.external_universe_inquiry_v1
+   (event_id,claim_id,claim_until,source_scope_id,source_scope_revision,grant_activated_at,receipt)
+  VALUES(p_target,gen_random_uuid(),consent.expires_at,binding.source_grant_id,scope_rev,consent.approved_at,
+   hold_basis||jsonb_build_object('recorded_at',clock_timestamp(),'decision_receipt_sha256',
+    'sha256:'||encode(sha256(convert_to(hold_basis::text,'UTF8')),'hex')))
+  ON CONFLICT(event_id) DO NOTHING;
+  SELECT i.receipt INTO sealed_hold FROM reality_internal.external_universe_inquiry_v1 i
+  WHERE i.event_id=p_target AND i.source_scope_id=binding.source_grant_id
+   AND i.source_scope_revision=scope_rev AND i.grant_activated_at=consent.approved_at
+   AND i.receipt @> hold_basis
+   AND i.receipt->>'decision_receipt_sha256'='sha256:'||encode(sha256(convert_to(hold_basis::text,'UTF8')),'hex');
+  RETURN sealed_hold;
  ELSIF p_phase='record' AND p_payload->'allowance'=a
   AND p_payload->'proof'->>'target_receipt_sha256'=p_receipt THEN
   RETURN reality_internal.record_external_outcome_under_allowance_v1(p_owner,p_target,p_payload->'proof',a);
