@@ -146,6 +146,21 @@ test('Actual signed-in Chat records exact separate consent and withdraws even af
   assert.deepEqual(requests,[id(33),id(33)]);
   assert.equal((await launch('start')).status,'QUEUED');
   assert.deepEqual(requests,[id(33),id(33)]);
+  const postCapture=async (cookieValue,body,host=origin)=>{
+   const r=responder();
+   await chat({method:'POST',headers:{...(cookieValue?{cookie:cookieValue}:{}),'content-type':'application/json',
+    host:'consent-fixture.example',origin:host},query:{github_trial_capture:requestKind},body},r);
+   return r;
+  };
+  const captureBody={scope_fingerprint:reviewed.scope_fingerprint};
+  assert.equal((await postCapture(null,captureBody)).code,401);
+  assert.equal((await postCapture(own,captureBody,'https://foreign.example')).code,403);
+  assert.equal((await postCapture(own,{...captureBody,capture_id:id(54)})).code,404);
+  // Actual Chat route can read back the prior queue receipt without invoking
+  // the real Vercel queue client even when the client repeats Start.
+  const replay=await postCapture(own,captureBody);
+  assert.equal(replay.code,200);
+  assert.equal(replay.body.capture.status,'QUEUED');
   const res=await req(another);assert.equal(res.code,200);
   assert.equal(res.body.github_first_capture,null);
   const revoked=await req(another,{action:'revoke',scope:res.body.github_trial_review.scope_fingerprint});

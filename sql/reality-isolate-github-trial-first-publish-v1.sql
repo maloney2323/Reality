@@ -10,6 +10,12 @@ ALTER TABLE reality_internal.isolate_github_trial_owner_reviews_v1
 CREATE FUNCTION reality_internal.protect_isolate_github_first_capture_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $protect$
 BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.startup_capture_id IS NOT NULL OR NEW.startup_requested_at IS NOT NULL OR NEW.startup_queued_at IS NOT NULL THEN
+   RAISE EXCEPTION 'A staged review cannot inherit a first capture or queue receipt';
+  END IF;
+  RETURN NEW;
+ END IF;
  IF (OLD.startup_capture_id IS NOT NULL AND
      (NEW.startup_capture_id,NEW.startup_requested_at) IS DISTINCT FROM (OLD.startup_capture_id,OLD.startup_requested_at))
   OR (OLD.startup_queued_at IS NOT NULL AND NEW.startup_queued_at IS DISTINCT FROM OLD.startup_queued_at) THEN
@@ -19,7 +25,7 @@ BEGIN
 END $protect$;
 REVOKE ALL ON FUNCTION reality_internal.protect_isolate_github_first_capture_v1() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER protect_isolate_github_first_capture_v1
-BEFORE UPDATE OF startup_capture_id,startup_requested_at,startup_queued_at
+BEFORE INSERT OR UPDATE OF startup_capture_id,startup_requested_at,startup_queued_at
 ON reality_internal.isolate_github_trial_owner_reviews_v1 FOR EACH ROW
 EXECUTE FUNCTION reality_internal.protect_isolate_github_first_capture_v1();
 CREATE FUNCTION public.reality_isolate_github_trial_first_publish_v1(
