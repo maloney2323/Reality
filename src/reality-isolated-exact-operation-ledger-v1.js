@@ -22,7 +22,7 @@ export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=D
   const correction=payload?.kind==='VERIFIED_VERDICT_CORRECTION';
   const recheck=payload?.kind==='VERIFIER_RECHECK_CANDIDATE';
   const ready=phase==='recheck_ready';
-  const standing=phase==='standing_recover'||phase==='standing_bind';
+  const standing=phase==='standing_recover';
   if(until<=now()||
     (recheck || ready ? config.publish_verifier_rechecks!==true ||
      (recheck? !recheckPhases.has(phase):payload?.kind!=='EXTERNAL_BUSINESS_OBSERVATION') :

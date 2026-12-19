@@ -1302,22 +1302,20 @@ function standingCommitIdentity(value){
  return Object.freeze(Object.fromEntries(standingCommitKeys.map(k=>[k,value[k]])));
 }
 
-export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish,bindOriginalParent}={}){
- if(!proposal||typeof invokeIntent!=='function'||typeof publish!=='function')
-  throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
+export async function queueGovernedStandingScheduleCommit({proposal,invokeIntent,publish,stageOriginalParent}={}){
+ if(!proposal||(stageOriginalParent===undefined?typeof invokeIntent!=='function':typeof stageOriginalParent!=='function')||
+   typeof publish!=='function')throw Error('STANDING_SCHEDULE_INTENT_REQUIRED');
  const locator=Object.freeze({owner_id:proposal.p_owner_id,claim_id:proposal.p_claim_id,
   evidence_fingerprint:proposal.p_evidence_fingerprint});
- const staged=await invokeIntent('stage',{...locator,proposal});
+ // With a durable parent, staging and linking are a single Ledger write.
+ // Losing its reply must not strand an intent between two operations.
+ const staged=stageOriginalParent===undefined?
+  await invokeIntent('stage',{...locator,proposal}):await stageOriginalParent(proposal);
  const identity=standingCommitIdentity(staged);
- if(!identity||staged.status!=='EXACT_STANDING_SCHEDULE_INTENT_STAGED'||!standingNoAuthority(staged)||
-   !Object.entries(locator).every(([k,v])=>identity[k]===v))
+ if(!identity||staged.status!==(stageOriginalParent===undefined?
+   'EXACT_STANDING_SCHEDULE_INTENT_STAGED':'EXACT_STANDING_SCHEDULE_PARENT_BOUND')||
+   !standingNoAuthority(staged)||!Object.entries(locator).every(([k,v])=>identity[k]===v))
    return {status:'STANDING_SCHEDULE_INTENT_NOT_ADMITTED',execution_authorized:false};
- if(bindOriginalParent!==undefined){
-  if(typeof bindOriginalParent!=='function')throw Error('STANDING_SCHEDULE_ORIGINAL_PARENT_UNCONFIRMED');
-  const bound=await bindOriginalParent(identity);
-  if(!bound||bound.status!=='EXACT_STANDING_SCHEDULE_PARENT_BOUND'||!standingNoAuthority(bound)||
-   !Object.entries(identity).every(([k,v])=>bound[k]===v))throw Error('STANDING_SCHEDULE_ORIGINAL_PARENT_UNCONFIRMED');
- }
  return publishStandingScheduleIdentity(identity,publish);
 }
 

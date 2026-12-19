@@ -193,8 +193,8 @@ test('the already durable original notice retries the exact standing intent if i
  const topic={topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC};
  await assert.rejects(queueGovernedStandingScheduleCommit({
   proposal:{p_owner_id:identity.owner_id,p_claim_id:identity.claim_id,p_evidence_fingerprint:identity.evidence_fingerprint},
-  invokeIntent:async(phase)=>{assert.equal(phase,'stage');return {...binding,status:'EXACT_STANDING_SCHEDULE_INTENT_STAGED'};},
-  bindOriginalParent:async staged=>{assert.deepEqual(staged,identity);result=binding;return binding;},
+  invokeIntent:async()=>assert.fail('No legacy stage before exact parent binding'),
+  stageOriginalParent:async proposal=>{assert.equal(proposal.p_claim_id,identity.claim_id);result=binding;return binding;},
   publish:async(notice,options)=>{assert.equal(result,binding);sent.push({topic:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options});
    throw Error('FIRST_SUBMISSION_NEVER_ACCEPTED');}
  }),/FIRST_SUBMISSION_NEVER_ACCEPTED/);
@@ -212,4 +212,14 @@ test('the already durable original notice retries the exact standing intent if i
  await callback(original,topic);
  await callback(original,{topicName:'untrusted'});
  assert.equal(claims,2);assert.equal(parentReads,4);assert.equal(sent.length,3);
+ // The transaction can commit even if its response is lost. The parent
+ // redelivery sees the linked intent and never calls the proposal writer.
+ await assert.rejects(queueGovernedStandingScheduleCommit({
+  proposal:{p_owner_id:identity.owner_id,p_claim_id:identity.claim_id,p_evidence_fingerprint:identity.evidence_fingerprint},
+  stageOriginalParent:async()=>{result=binding;throw Error('ATOMIC_STAGE_ACK_LOST');},
+  publish:async()=>assert.fail('No first send without an acknowledged exact write')
+ }),/ATOMIC_STAGE_ACK_LOST/);
+ await callback(original,topic);
+ assert.equal(parentReads,5);assert.equal(sent.length,4);
+ assert.deepEqual(sent[3],sent[0]);
 });
