@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ad7c420453687c6f81d795257311476797ce868e
+          ref: eaa4f9acecf7c3b66bba7b0d4150eb095392cfab
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "ad7c420453687c6f81d795257311476797ce868e"
+        run: test "$(git rev-parse HEAD)" = "eaa4f9acecf7c3b66bba7b0d4150eb095392cfab"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -106,6 +106,9 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-producer-v1.sql
           node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
           node --test test/reality-exact-signed-employee-inquiry-v1.test.js
+      - name: Exercise actual historical verifier host and exact Universe admission boundary
+        if: ${{ !cancelled() }}
+        run: node --test test/reality-ppf-historical-verifier-host-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
       - name: Verify exact historical source review through authenticated Reality Chat
         run: node --test test/reality-ppf-historical-source-chat-review-v1.test.js test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-isolated-ppf-release-scope-v1.test.js
       - name: Verify exact historical source grants and pre-outcome projection in separate disposable databases
@@ -230,7 +233,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ad7c420453687c6f81d795257311476797ce868e
+          ref: eaa4f9acecf7c3b66bba7b0d4150eb095392cfab
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
