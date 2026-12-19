@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7813f9eca857fe1d147b96f442aa5ef292cf87c5
+          ref: 58584885cd6408bc7187c82ca34fb842ee54896b
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Qualify trial transport and existing provider-free controls
         if: ${{ !cancelled() }}
         run: |
-          test "$(git rev-parse HEAD)" = "7813f9eca857fe1d147b96f442aa5ef292cf87c5"
+          test "$(git rev-parse HEAD)" = "58584885cd6408bc7187c82ca34fb842ee54896b"
           node --test test/reality-isolate-ppf-openai-trial-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js test/reality-isolated-verified-correction-queue-v1.test.js test/reality-selected-discovery-chat-v1.test.js test/reality-ppf-public-github-verifier-v1.test.js
       - name: Rehearse exact scope and native upgrade of deployed baseline with rollback
         if: ${{ !cancelled() }}
