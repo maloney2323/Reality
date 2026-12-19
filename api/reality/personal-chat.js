@@ -134,7 +134,8 @@ export default async function handler(req,res){
  // One shared reasoning entry for ordinary and explicitly scoped questions.
  const reasonAboutChat=async options=>{
   activity('DRAFTING_RESPONSE');
-  return await generateProportionalReadOnlyReply(options);
+  const advisory=await generateProportionalReadOnlyReply(options);
+  return advisory;
  };
  const finish=(status,body)=>{
   if(!live)return res.status(status).json(body);
@@ -411,8 +412,11 @@ export default async function handler(req,res){
   }
   const selectedTurn=req.method==='POST'&&(Object.hasOwn(req.body??{},'discovery_question')||
     isDiscoveryQuestionRequestId(req.body?.request_id));
-  const history=selectedTurn?await readPrivateChatRequest(session,{conversationId,requestId:req.body?.request_id}):
-   await readPrivateChat(session,conversationId);
+  const history=await (async()=>{
+   if(selectedTurn)return readPrivateChatRequest(session,{conversationId,requestId:req.body?.request_id});
+   const history=await readPrivateChat(session,conversationId);
+   return history;
+  })();
   const readDb=req.method==='GET'?resolvePrivateConversationDatabase(session):null;
   if(req.method==='GET'){
    const context=await collectOptionalChatEvidence([
@@ -514,7 +518,9 @@ export default async function handler(req,res){
   // Conversation identity and storage are independent of worker configuration.
   // Explicit goal mutation retains every existing goal/authority gate.
   let isolated=null;
-  if(readOnlyTurn&&(selectedDiscovery||!workInstruction)){
+  if(selectedDiscovery){
+   isolated=resolvePrivateConversationDatabase(session);
+  }else if(readOnlyTurn&&!workInstruction){
    isolated=resolvePrivateConversationDatabase(session);
   }else{
   // The isolated preview has the database's shared goal/user publication
