@@ -2068,6 +2068,14 @@ END $check_rollback$;
 DROP TRIGGER IF EXISTS external_verifier_stage_recheck_v1 ON reality_internal.external_observation_source_scope_v1;
 DROP TRIGGER IF EXISTS ppf_exact_forecast_after_verified_outcome_v1 ON reality_internal.external_universe_verified_readback_v1;
 DROP TRIGGER IF EXISTS pin_exact_scheduled_capability_inquiry_v1 ON reality_internal.owner_capability_employee_schedule_v1;
+REVOKE SELECT ON TABLE
+ reality_internal.verified_capability_receipt_releases_v1,
+ reality_internal.market_research_receipts_v1,
+ reality_internal.market_stage_investigations_v1,
+ reality_internal.market_finding_assessments_v1,
+ reality_internal.capability_discovery_audit_sightings_v1,
+ reality_internal.verified_candidate_handoffs_v1
+ FROM service_role;
 REVOKE EXECUTE ON FUNCTION public.reality_read_owner_capability_gap_feed_v1(uuid) FROM service_role;
 REVOKE EXECUTE ON FUNCTION public.reality_claim_next_standing_capability_schedule_v1() FROM service_role;
 REVOKE EXECUTE ON FUNCTION public.reality_record_owner_capability_role_schedule_v1(uuid,uuid,text,text,text,text,text,text,text,text,text,integer,integer,text) FROM service_role;

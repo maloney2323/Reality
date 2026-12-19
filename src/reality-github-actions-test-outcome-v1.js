@@ -22,17 +22,16 @@ export async function preflightPublicPpfGitHubJob({fetchImpl=fetch,now=Date.now,
 // One read of one approved run attempt, not a search, dispatch, or log fetch.
 // The host checks the same source_ref and grant against the private Ledger
 // before this reader is called and the Ledger checks both again before saving.
-export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,accessToken,fetchImpl,now,json,publicPpf=false,transportOnly=false,historicalExact=false}={}){
+export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,accessToken,fetchImpl,now,json,publicPpf=false,transportOnly=false}={}){
  const pin=typeof sourceRef==='string'&&sourceRef.startsWith(prefix)?
   refPattern.exec(sourceRef.slice(prefix.length))?.groups:null;
- if(!pin||(historicalExact&&(publicPpf||transportOnly))||expectedConclusion!=='success'||(publicPpf?
+ if(!pin||expectedConclusion!=='success'||(publicPpf?
    (sourceRef!==PUBLIC_PPF_RELEASE_JOB_REF||accessToken!=null):
    (transportOnly||!(typeof accessToken==='string'&&/^[!-~]{1,4096}$/.test(accessToken))))||
     typeof fetchImpl!=='function'||typeof now!=='function'||typeof json!=='function')return null;
  const {run,attempt,job,head}=pin;
  const runUrl=origin+'/repos/'+repo+'/actions/runs/'+run;
- const url=historicalExact?origin+'/repos/'+repo+'/actions/jobs/'+job:
-  runUrl+'/attempts/'+attempt+'/jobs?per_page='+(publicPpf?'1':'100');
+ const url=runUrl+'/attempts/'+attempt+'/jobs?per_page='+(publicPpf?'1':'100');
  return async scope=>{
   if(scope?.source_system!=='github-actions'||scope.source_ref!==sourceRef)return null;
   const response=await fetchImpl(url,{method:'GET',cache:'no-store',redirect:'error',
@@ -42,15 +41,14 @@ export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,acces
    if([401,403,404,410].includes(response?.status))return null;
    throw Error('INDEPENDENT_OUTCOME_SOURCE_UNAVAILABLE');
   }
-  const readback=await json(response,(publicPpf||historicalExact)?32768:262144);
-  const list=historicalExact?{jobs:[readback]}:readback;
+  const list=await json(response,publicPpf?32768:262144);
   if(!Array.isArray(list?.jobs)||list.jobs.length>(publicPpf?1:100)||(publicPpf&&list.total_count!==1))return null;
   const exact=list.jobs.filter(entry=>entry?.id===Number(job));
   if(exact.length!==1)return null;
   const entry=exact[0],at=now();
   const started=Date.parse(entry.started_at), completed=Date.parse(entry.completed_at);
   if(entry.run_id!==Number(run)||entry.run_url!==runUrl||entry.head_sha!==head||
-     ((publicPpf||historicalExact)?(entry.run_attempt!==Number(attempt)||entry.name!=='independent-original-acceptance'):
+     (publicPpf?(entry.run_attempt!==Number(attempt)||entry.name!=='independent-original-acceptance'):
       (entry.run_attempt!=null&&entry.run_attempt!==Number(attempt)))||
      entry.status!=='completed'||!['success','failure'].includes(entry.conclusion)||
      !Number.isFinite(started)||!Number.isFinite(completed)||started>completed||completed>at)return null;
@@ -60,8 +58,7 @@ export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,acces
    repo,run,attempt,job,head,entry.status,entry.conclusion,entry.started_at,entry.completed_at
   ])).digest('hex');
   return Object.freeze({schema:'reality-independent-outcome-source-readback-v1',...scope,
-   // Preserve the existing retrospective public release receipt contract.
-   // Only a separately authorized ordinary forecast outcome carries actual time.
+   // Retrospective public release receipts retain their installed contract.
    source_receipt_sha256,...(publicPpf?{}:{actual_event_at:new Date(completed).toISOString()}),
    verified_at:new Date(at).toISOString(),
    outcome_check:entry.conclusion===expectedConclusion?'MATCH':'CONTRADICTS',

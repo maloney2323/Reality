@@ -245,8 +245,8 @@ test('foundation over the deployed passive overlay: existing wake to native dura
   // scope and Learning Chain; the fixture model does not prove transfer.
   const next=id(62),laterRef='provider:google-calendar:'+createHash('sha256').update(JSON.stringify([owner,connection,'fixture-unfamiliar'])).digest('hex');
   sql("INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id) VALUES ("+
-   [next,wake,'google-calendar',owner,laterRef,h('2'),h('3')].map(quote).join(',')+",clock_timestamp(),"+quote('A revised label printer plan changes the path staff can use.')+",'fixture-unfamiliar');");
-  const later={...delivery,event_id:next,source_ref:laterRef,evidence_receipt_sha256:h('3')};
+   [next,wake,'google-calendar',owner,laterRef,h('2'),h('5')].map(quote).join(',')+",clock_timestamp(),"+quote('A revised label printer plan changes the path staff can use.')+",'fixture-unfamiliar');");
+  const later={...delivery,event_id:next,source_ref:laterRef,evidence_receipt_sha256:h('5')};
   assert.equal((await host.callback(later,meta)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
   assert.equal((await host.callback(later,meta)).recovered,true);
   assert.equal(modelCalls,2);
@@ -264,6 +264,8 @@ test('foundation over the deployed passive overlay: existing wake to native dura
   assert.equal(sql("SELECT md5(pg_get_functiondef('reality_internal.external_universe_inquiry_v1(text,jsonb)'::regprocedure))"),'cf983c3a969f5f1fd2c9db40822e775c');
   assert.equal(sql('select count(*) from reality_internal.external_universe_inquiry_v1'),'3');
   assert.equal(sql('select count(*) from reality_internal.ppf_saved_work_fresh_approval_v1 where read_receipt is not null'),'1');
+  assert.equal(sql("SELECT has_table_privilege('service_role','reality_internal.verified_capability_receipt_releases_v1','SELECT')"),'f');
+  assert.equal(sql("SELECT has_function_privilege('service_role','public.reality_exact_standing_schedule_intent_v1(text,jsonb)','EXECUTE')"),'f');
  }finally{
   globalThis.fetch=fetchBefore;
   for(const [k,v]of old){if(v===undefined)delete process.env[k];else process.env[k]=v;}

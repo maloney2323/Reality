@@ -150,7 +150,7 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   return {rows:[{value:await invoke(phase,payload)}]};
  }});
  const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
-  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json,historicalExact:false}):null;
+  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,publicPpf,fetchImpl,now,json}):null;
  if(github&&!githubReader)throw unavailable();
  if(cfg.historical_ppf_acceptance===true)throw unavailable();
  const readers=new Map([[source_system,async scope=>{
