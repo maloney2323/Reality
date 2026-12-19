@@ -83,6 +83,7 @@ jobs:
           node --test test/reality-isolated-employee-save-host-v1.test.js
           node --test test/reality-isolated-employee-save-continuation-v1.test.js test/reality-isolated-exact-employee-delivery-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
           psql -X -v ON_ERROR_STOP=1 -f sql/qualification-baseline-external-inquiry-readback.sql
+          psql -X -At -v ON_ERROR_STOP=1 -c "select pg_get_functiondef(s::regprocedure)||';' from unnest(array['reality_internal.external_universe_verdict_wake_v1(uuid,uuid,text,text,jsonb)','public.reality_read_owner_external_universe_advisories_v1(uuid)']) s" > /tmp/ppf-installed-correction-baseline.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-current-correction-chat-v1.sql
           if psql -X -v ON_ERROR_STOP=1 -v apply_collective_patch=false -f test/reality-isolate-ppf-collective-adaptive-read-v1.pg.sql > /tmp/collective-baseline.log 2>&1; then cat /tmp/collective-baseline.log; exit 1; fi
           cat /tmp/collective-baseline.log
@@ -91,3 +92,25 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-employee-evidence-inquiry-v1.pg.sql
 
           psql -X -v ON_ERROR_STOP=1 -f test/reality-isolate-ppf-current-correction-chat-v1.pg.sql
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3ab55c05588383bf51e9dfee8e31d7655bc28b1c
+          path: exact-passive-app
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact passive package and rehearse the atomic install
+        run: |
+          test "$(git -C exact-passive-app rev-parse HEAD)" = "3ab55c05588383bf51e9dfee8e31d7655bc28b1c"
+          test "$(git -C exact-passive-app rev-parse HEAD^)" = "4ae1ff87d101de4b49f85c13430d5dd4b75e8360"
+          changed="$(git -C exact-passive-app diff --name-only HEAD^ HEAD)"
+          echo "$changed"
+          test "$(printf '%s\n' "$changed" | wc -l)" -eq 9
+          if printf '%s\n' "$changed" | grep -Ev '^(api/reality/isolated-employee-evidence-ingress\.js|release/standalone-ppf-passive-isolate-v1\.(md|sql)|src/reality-(external-universe-inquiry-queue-v1|governed-auto-trigger-v1\.0|isolated-employee-save-continuation-v1|isolated-exact-employee-delivery-v1|isolated-external-universe-host-v1)\.js|vercel\.json)$'; then exit 1; fi
+          for f in $changed; do
+            case "$f" in src/*|api/*) cmp "$f" "exact-passive-app/$f";; esac
+          done
+          node -e "if (require('./exact-passive-app/vercel.json').git?.deploymentEnabled !== false) process.exit(1)"
+          echo "ca60571ff6ab40b8c394b78358482f3ae14551795a294bdf1a8acb79213950bc  exact-passive-app/release/standalone-ppf-passive-isolate-v1.sql" | sha256sum -c -
+          psql -X -v ON_ERROR_STOP=1 -f /tmp/ppf-installed-correction-baseline.sql
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-passive-package-v1.pg.sql
