@@ -69,6 +69,10 @@ begin
  IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL THEN
   RAISE EXCEPTION 'pre-model reservation alone exposed a publishable intent';
  END IF;
+ IF public.reality_exact_standing_schedule_intent_v1('stage', jsonb_build_object(
+  'owner_id',own,'claim_id',row_claim,'evidence_fingerprint',fp,'proposal',proposal))->>'status'
+  IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_INTENT_HELD'
+ THEN RAISE EXCEPTION 'legacy stage could advance a parent-reserved claim'; END IF;
  arg:=parent||jsonb_build_object('proposal',proposal);
  r:=public.reality_exact_standing_schedule_intent_v1('stage_bound',arg);
  IF r->>'status' IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_PARENT_BOUND'
@@ -103,7 +107,19 @@ begin
   OR prepared->>'status' IS DISTINCT FROM 'EXACT_STANDING_INQUIRY_DELIVERY_READY'
  THEN RAISE EXCEPTION 'native standing recovery lost its exact inquiry identity'; END IF;
  EXECUTE 'RESET ROLE';
- UPDATE reality_internal.external_observation_source_scope_v1 s SET revoked_at=clock_timestamp() WHERE s.event_id=eid;
+ UPDATE reality_internal.external_observation_source_scope_v1 ss
+ SET standing_capability_claim_id=row_claim_other,standing_capability_evidence_fingerprint=fp_other WHERE ss.event_id=eid;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL
+  OR public.reality_exact_standing_schedule_intent_v1('commit',commit_payload)->>'status'
+       IS DISTINCT FROM 'EXACT_STANDING_SCHEDULE_INTENT_HELD'
+  OR public.reality_exact_standing_capability_inquiry_v1('claim',prepared||jsonb_build_object('worker_lease_id',wid))->>'status'
+       IS DISTINCT FROM 'EXACT_STANDING_INQUIRY_HELD'
+ THEN RAISE EXCEPTION 'same-revision pin replacement could advance original work'; END IF;
+ EXECUTE 'RESET ROLE';
+ UPDATE reality_internal.external_observation_source_scope_v1 s
+ SET revoked_at=clock_timestamp(),standing_capability_claim_id=row_claim,
+  standing_capability_evidence_fingerprint=fp WHERE s.event_id=eid;
  EXECUTE 'SET LOCAL ROLE service_role';
  IF public.reality_isolate_exact_release_observation_v1(token,scope_rev,'standing_recover',parent) IS NOT NULL
   OR public.reality_exact_standing_schedule_intent_v1('reserve_parent',parent||jsonb_build_object('scope_revision',scope_rev))->>'status'
