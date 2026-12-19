@@ -70,6 +70,9 @@ jobs:
           git apply exact-qualification-files/patches/reality-corrected-advisory-signal.patch
           test "$(git hash-object src/reality-governed-auto-trigger-v1.0.js)" = "138564f37aadfccde682fc3b51ce1fc94fad9551"
           node --test test/reality-isolated-verified-correction-chat-loop-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-verified-learning-later-inquiry-v1.test.js
+          cp exact-qualification-files/src/reality-isolated-exact-employee-delivery-v1.js src/
+          git apply exact-qualification-files/patches/reality-isolated-exact-employee-host.patch
+          node --test test/reality-isolated-exact-employee-delivery-v1.test.js test/reality-universe-prospective-host-routing-v1.test.js
           psql -X -v ON_ERROR_STOP=1 -f sql/qualification-baseline-external-inquiry-readback.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-isolate-ppf-current-correction-chat-v1.sql
           if psql -X -v ON_ERROR_STOP=1 -v apply_collective_patch=false -f test/reality-isolate-ppf-collective-adaptive-read-v1.pg.sql > /tmp/collective-baseline.log 2>&1; then cat /tmp/collective-baseline.log; exit 1; fi

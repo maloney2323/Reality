@@ -137,4 +137,5 @@ BEGIN
 END $test$;
 \ir reality-ppf-employee-change-filter-v1.pg.sql
 \ir reality-ppf-employee-material-revision-v1.pg.sql
+\ir reality-isolated-exact-employee-publication-v1.pg.sql
 ROLLBACK;
