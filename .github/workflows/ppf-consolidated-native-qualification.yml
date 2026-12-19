@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b092f48ba27b57b945dd3b0f202987e0e972e9de
+          ref: dfcb851034bf38e109c09cdb02ba755a009bcacb
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -74,7 +74,7 @@ jobs:
 
       - name: Reconfirm the exact installation source before the broader Ledger gate
         if: ${{ !cancelled() }}
-        run: test "$(git rev-parse HEAD)" = "b092f48ba27b57b945dd3b0f202987e0e972e9de"
+        run: test "$(git rev-parse HEAD)" = "dfcb851034bf38e109c09cdb02ba755a009bcacb"
       - name: Verify existing exact signed employee inquiry transport in disposable PostgreSQL
         if: ${{ !cancelled() }}
         run: |
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b092f48ba27b57b945dd3b0f202987e0e972e9de
+          ref: dfcb851034bf38e109c09cdb02ba755a009bcacb
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
