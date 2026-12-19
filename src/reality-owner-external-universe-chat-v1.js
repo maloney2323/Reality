@@ -36,3 +36,19 @@ export async function readOwnerExternalUniverseAdvisories({session,db,call=shift
   return {status:'OWNER_EXTERNAL_UNIVERSE_ADVISORIES_READ_ONLY',coverage,items,...flags};
  }catch{return null;}
 }
+
+const nonceUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+export const isDiscoveryQuestionRequestId=value=>/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value??'');
+// A public deterministic request identity binds a retry to its original
+// selection. It is emphatically not evidence, permission or a secret token.
+export function discoveryQuestionRequestId({conversationId,nonce,receipt}={}){
+ if(!id.test(conversationId??'')||!nonceUuid.test(nonce??'')||!digest.test(receipt??''))return null;
+ const h=createHash('sha256').update('discovery-question-v1|'+conversationId+'|'+nonce+'|'+receipt).digest('hex');
+ return h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+}
+export async function readExactSelectedDiscovery({session,db,receipt}={}){
+ if(!digest.test(receipt??''))return null;
+ const feed=await readOwnerExternalUniverseAdvisories({session,db});
+ const matches=feed?.items.filter(x=>x.decision_receipt_sha256===receipt)??[];
+ return matches.length===1?matches[0]:null;
+}

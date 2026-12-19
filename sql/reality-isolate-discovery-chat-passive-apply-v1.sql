@@ -9,6 +9,30 @@ DO $guard$ BEGIN
    IS DISTINCT FROM 'a3f6384291863feed220c034db46dd14'
  OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb)')))
    IS DISTINCT FROM '7557b0c009c2c4266fa56ab92dc9535e'
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public.reality_publish_conversational_reply_v1(uuid,uuid,uuid,uuid,text)')))
+   IS DISTINCT FROM 'b5d561bef5804384991bde585d3759a5'
+ OR NOT pg_catalog.has_function_privilege('service_role','public.reality_publish_conversational_reply_v1(uuid,uuid,uuid,uuid,text)','EXECUTE')
+ OR pg_catalog.has_function_privilege('authenticated','public.reality_publish_conversational_reply_v1(uuid,uuid,uuid,uuid,text)','EXECUTE')
+ OR pg_catalog.has_function_privilege('anon','public.reality_publish_conversational_reply_v1(uuid,uuid,uuid,uuid,text)','EXECUTE')
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)')))
+   IS DISTINCT FROM 'c71bc8074d1c01078e3cf3882ade30e1'
+ OR NOT pg_catalog.has_function_privilege('service_role','public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)','EXECUTE')
+ OR pg_catalog.has_function_privilege('authenticated','public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)','EXECUTE')
+ OR pg_catalog.has_function_privilege('anon','public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)','EXECUTE')
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)')))
+   IS DISTINCT FROM 'f7d916442e2e11504f13f000c6f0215b'
+ OR NOT pg_catalog.has_function_privilege('service_role','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
+ OR pg_catalog.has_function_privilege('authenticated','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
+ OR pg_catalog.has_function_privilege('anon','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)')))
+   IS DISTINCT FROM '51692cb8888f425b8b2965b7ef4b06f8'
+ OR NOT pg_catalog.has_function_privilege('service_role','public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)','EXECUTE')
+ OR pg_catalog.has_function_privilege('authenticated','public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)','EXECUTE')
+ OR pg_catalog.has_function_privilege('anon','public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)','EXECUTE')
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('reality_internal.ppf_saved_request_deadline_head_v1(uuid,uuid)')))
+   IS DISTINCT FROM '711ee084082cb33d879a8dcb8e9a2962'
+ OR pg_catalog.md5(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('reality_internal.ppf_saved_work_fresh_read_v1(text,jsonb)')))
+   IS DISTINCT FROM '0a8a0a277c64ef04b76ea428e7c3173d'
  OR pg_catalog.to_regprocedure('public.reality_read_owner_external_universe_advisories_v1(uuid)') IS NOT NULL
  OR NOT pg_catalog.has_function_privilege('service_role','public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
  OR pg_catalog.has_function_privilege('authenticated','reality_internal.external_universe_inquiry_v1(text,jsonb)','EXECUTE')

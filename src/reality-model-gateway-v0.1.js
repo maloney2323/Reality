@@ -223,6 +223,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   const integratedClaims=systemContext?.integrated_read_only_claim_review===true&&publicResearchEnabled!==true&&publicResearchAvailable!==true;
   const payload={
       model,
+      ...(systemContext?.selected_saved_discovery?{store:false}:{}),
       ...(integratedClaims?{text:{format:{type:'json_schema',name:'reality_read_only_answer',strict:true,
         schema:{type:'object',additionalProperties:false,required:['sections'],properties:{
           sections:{type:'array',items:{type:'object',additionalProperties:false,required:['text','assertions'],
@@ -297,6 +298,9 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
     exposures.set(kind+'|'+ref,{source_ref:ref,source_kind:kind});
   };
   if(!hostedResearch){
+   const discovery=input.system_context.selected_saved_discovery;
+   if(discovery?.advisory_only===true&&discovery.independently_verified===false)
+    observeSource(discovery.source_ref,'SELECTED_SAVED_DISCOVERY_ADVISORY_NOT_VERIFIED');
    for(const x of input.system_context.universe_access?.manifest||input.system_context.universe_context_entries||[])
     observeSource(x.source_ref,x.source_kind||'UNCLASSIFIED_UNIVERSE_SOURCE');
    for(const x of input.system_context.conversation_continuity?.recent_exchanges||[])
