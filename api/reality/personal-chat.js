@@ -131,6 +131,11 @@ export default async function handler(req,res){
   if(!live||res.writableEnded||res.destroyed)return;
   res.write(JSON.stringify({type:'activity',...live,stage:name})+'\n');
  };
+ // One shared reasoning entry for ordinary and explicitly scoped questions.
+ const reasonAboutChat=async options=>{
+  activity('DRAFTING_RESPONSE');
+  return await generateProportionalReadOnlyReply(options);
+ };
  const finish=(status,body)=>{
   if(!live)return res.status(status).json(body);
   if(!res.writableEnded&&!res.destroyed)
@@ -502,14 +507,14 @@ export default async function handler(req,res){
   // Text never selects another intelligence pipeline. The only separate
   // transaction is an explicit authenticated UI command that changes a goal.
   const readOnlyTurn=goalCommand==null;
-  const workInstruction=!selectedDiscovery&&!isProportionalReadOnlyChat({message:text});
+  const workInstruction=!isProportionalReadOnlyChat({message:text});
   // Qualify the existing signed work-intake environment BEFORE saving a
   // consequential instruction. This is a precondition for admission, not a
   // second cognition route or a grant of execution authority.
   // Conversation identity and storage are independent of worker configuration.
   // Explicit goal mutation retains every existing goal/authority gate.
   let isolated=null;
-  if(readOnlyTurn&&!workInstruction){
+  if(readOnlyTurn&&(selectedDiscovery||!workInstruction)){
    isolated=resolvePrivateConversationDatabase(session);
   }else{
   // The isolated preview has the database's shared goal/user publication
@@ -589,7 +594,7 @@ export default async function handler(req,res){
    const current=()=>readExactSelectedDiscovery({session,db:isolated,receipt:discoveryQuestion.receipt_sha256});
    const same=value=>value&&JSON.stringify(value)===JSON.stringify(selectedDiscovery);
    if(!same(await current()))fail('EXACT_DISCOVERY_ADVISORY_NOT_CURRENT',409);
-   const explanation=await generateProportionalReadOnlyReply({
+   const explanation=await reasonAboutChat({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
     selectedDiscovery,worldlineId:scopedRoot,apiKey:key,model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'
    });
@@ -972,9 +977,8 @@ export default async function handler(req,res){
     handoff:chatWorkReadback,shift
    }).work_handoff;
    stage='READ_ONLY_MODEL_COGNITION';
-   activity('DRAFTING_RESPONSE');
    const quickStart=Date.now();
-   const advisory=await generateProportionalReadOnlyReply({
+   const advisory=await reasonAboutChat({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
     verifiedPriorTurns:recent,provisionalGoalEvidence,worldlineId:scopedRoot,apiKey:key,
     authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
