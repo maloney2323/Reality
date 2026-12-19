@@ -54,6 +54,7 @@ jobs:
             test/reality-isolated-external-universe-host-v1.test.js \
             test/reality-isolated-verified-correction-queue-v1.test.js \
             test/reality-independent-verifier-recheck-v1.test.js \
+            test/reality-standalone-universe-wake-v1.test.js \
             test/reality-governed-fragmented-signal-cleaner-v0.1.test.js \
             test/reality-ppf-isolate-current-causal-basis.test.js \
             test/reality-ppf-isolate-independent-readback.test.js \
