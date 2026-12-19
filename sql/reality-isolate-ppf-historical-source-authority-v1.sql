@@ -104,3 +104,17 @@ REVOKE ALL ON FUNCTION public.reality_isolate_ppf_historical_outcome_v1(uuid,tex
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_ppf_historical_outcome_v1(uuid,text,text,text,text,uuid,text,uuid,text,text,jsonb)
  TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.protect_isolate_ppf_historical_source_scope_v1()
+ RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $immutable$
+BEGIN
+ IF (to_jsonb(NEW)-'revoked_at') IS DISTINCT FROM (to_jsonb(OLD)-'revoked_at')
+  OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at) THEN
+  RAISE EXCEPTION 'PPF_HISTORICAL_SCOPE_IMMUTABLE';
+ END IF;
+ RETURN NEW;
+END $immutable$;
+REVOKE ALL ON FUNCTION reality_internal.protect_isolate_ppf_historical_source_scope_v1() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS protect_isolate_ppf_historical_source_scope_v1 ON reality_internal.isolate_ppf_historical_source_scope_v1;
+CREATE TRIGGER protect_isolate_ppf_historical_source_scope_v1 BEFORE UPDATE ON reality_internal.isolate_ppf_historical_source_scope_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.protect_isolate_ppf_historical_source_scope_v1();

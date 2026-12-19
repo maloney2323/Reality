@@ -42,6 +42,14 @@ BEGIN
  THEN RAISE EXCEPTION 'source not private';END IF;
 END $$;
 RESET ROLE;
+DO $$BEGIN
+ BEGIN
+  UPDATE reality_internal.ppf_historical_ledger_pin_v1 SET original_work_id='work:'||repeat('4',32);
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM='PPF_HISTORICAL_SCOPE_IMMUTABLE' THEN RETURN;END IF;RAISE;
+ END;
+ RAISE EXCEPTION 'historical source pin changed';
+END $$;
 UPDATE reality_internal.ppf_historical_ledger_pin_v1 SET revoked_at=clock_timestamp();
 DO $$BEGIN
  IF public.reality_read_exact_ppf_historical_ledger_v1(fixture_owner(2),fixture_hash('b'),'dpl_FixturePinned111',repeat('c',40)) IS NOT NULL THEN RAISE EXCEPTION 'revoked source reused';END IF;

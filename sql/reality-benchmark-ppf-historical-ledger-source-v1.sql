@@ -52,3 +52,17 @@ $fn$;
 REVOKE ALL ON FUNCTION public.reality_read_exact_ppf_historical_ledger_v1(uuid,text,text,text)
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_ppf_historical_ledger_v1(uuid,text,text,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.protect_ppf_historical_ledger_pin_v1()
+ RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $immutable$
+BEGIN
+ IF (to_jsonb(NEW)-'revoked_at') IS DISTINCT FROM (to_jsonb(OLD)-'revoked_at')
+  OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at) THEN
+  RAISE EXCEPTION 'PPF_HISTORICAL_SCOPE_IMMUTABLE';
+ END IF;
+ RETURN NEW;
+END $immutable$;
+REVOKE ALL ON FUNCTION reality_internal.protect_ppf_historical_ledger_pin_v1() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS protect_ppf_historical_ledger_pin_v1 ON reality_internal.ppf_historical_ledger_pin_v1;
+CREATE TRIGGER protect_ppf_historical_ledger_pin_v1 BEFORE UPDATE ON reality_internal.ppf_historical_ledger_pin_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.protect_ppf_historical_ledger_pin_v1();

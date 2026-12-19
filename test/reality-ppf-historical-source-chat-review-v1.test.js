@@ -1,6 +1,5 @@
 import {execFileSync} from 'node:child_process';
 import {readHistoricalPpfLedgerEvidence,fenceHistoricalPpfAcceptance} from '../src/reality-isolated-ppf-historical-source-v1.js';
-import {readPpfHistoricalLedgerViaBroker} from '../supabase/functions/_shared/reality-ppf-historical-ledger-broker-v1.mjs';
 import {bindGitHubActionsTestOutcome} from '../src/reality-github-actions-test-outcome-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -167,10 +166,24 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
   const authFetch=globalThis.fetch, current={ledger:'AVAILABLE',acceptance:'AVAILABLE'};
   const grants={ledger:'c0000000-0000-4000-8000-000000000003',acceptance:'c0000000-0000-4000-8000-000000000004'};
   let brokerReads=0,githubReads=0,revokedDuringRead=false;
+  const savedDeno=globalThis.Deno;
+  let sourceBroker;
+
   if(native)bootstrapNative({manifest,scope,owner,time,sourceRef});
   const brokerPin={...install,owner_id:owner,isolate_host:'isolate-fixture.vercel.app',
    scope_fingerprint:fp,review_fingerprint:scope.scope_fingerprint,expires_at:time(300000),
    transport_key:transport.transport_key,callback_key:transport.callback_key};
+  const sourceAdmin='fixture-benchmark-only-source-service-key';
+  try{
+   globalThis.Deno={
+    env:{get:key=>({SUPABASE_URL:'https://hvkfreoagbrphwghjajw.supabase.co',
+     SUPABASE_SERVICE_ROLE_KEY:sourceAdmin,
+     REALITY_BENCHMARK_PPF_HISTORICAL_SOURCE_SCOPE:JSON.stringify(brokerPin)})[key]},
+    serve:callback=>{sourceBroker=callback;}
+   };
+   await import('../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts');
+  }finally{if(savedDeno===undefined)delete globalThis.Deno;else globalThis.Deno=savedDeno;}
+  assert.equal(typeof sourceBroker,'function');
   const ack=x=>new Response(JSON.stringify(x),{status:200});
   globalThis.fetch=async(url,opts)=>{
    const route=String(url);
@@ -178,20 +191,37 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
    if(route===brokerUrl){
     assert.equal(opts.headers.apikey,transport.platform_invocation_key);
     assert.equal(opts.method,'POST');
-    const body=JSON.parse(opts.body);
-    return ack(await readPpfHistoricalLedgerViaBroker({body,authorization:opts.headers['x-reality-historical-capability'],pin:brokerPin,
-     checkGrant:async match=>(await request('POST',{ppf_historical_grant_check:'1'},
-      {grant_id:match.grant_id,scope_fingerprint:match.scope_fingerprint},
-      {authorization:'Bearer '+transport.callback_key,cookie:''})).body,
-     readExact:async ()=>{brokerReads++;if(revokedDuringRead){current.ledger='REVOKED';
-      if(native)pg('isolate',"UPDATE reality_internal.isolate_ppf_historical_source_choice_v1 SET revoked_at=clock_timestamp() WHERE scope_fingerprint="+literal(fp)+';');}
-      if(native)return JSON.parse(pg('benchmark','SET ROLE service_role; SELECT public.reality_read_exact_ppf_historical_ledger_v1('+[owner,fp,install.qualification_deployment_id,revision].map(literal).join(',')+');')||'null');
-      const {original_work_id,source_review_attempt_id,source_ref,source_proof_sha256,obligation_recorded_at,source_review_recorded_at}=manifest.ledger;
-      return {status:'EXACT_HISTORICAL_PPF_LEDGER_READ',...install,scope_fingerprint:fp,
-       read_only:true,original_reopened:false,settlement_verified:false,production_changed:false,
-       evidence_receipt_sha256:hash('d'),evidence:{owner_id:owner,original_work_id,source_review_attempt_id,
-        source_ref,source_proof_sha256,obligation_recorded_at,source_review_recorded_at}};
-     }}));
+    assert.doesNotMatch(JSON.stringify(opts.headers),/fixture-benchmark-only-source-service-key/);
+    // The service credential is available only inside the simulated Edge
+    // runtime, never in a request issued by the isolate adapter.
+    globalThis.Deno={env:{get:key=>({SUPABASE_URL:'https://hvkfreoagbrphwghjajw.supabase.co',
+     SUPABASE_SERVICE_ROLE_KEY:sourceAdmin,REALITY_BENCHMARK_PPF_HISTORICAL_SOURCE_SCOPE:JSON.stringify(brokerPin)})[key]}};
+    try{
+     return await sourceBroker(new Request(route,{method:'POST',
+      headers:{...opts.headers,'content-length':String(opts.body.length)},body:opts.body}));
+    }finally{if(savedDeno===undefined)delete globalThis.Deno;else globalThis.Deno=savedDeno;}
+   }
+   if(route==='https://'+brokerPin.isolate_host+'/api/reality/personal-chat?ppf_historical_grant_check=1'){
+    assert.equal(opts.method,'POST');
+    const x=await request('POST',{ppf_historical_grant_check:'1'},JSON.parse(opts.body),
+     {authorization:opts.headers.authorization,cookie:''});
+    return new Response(JSON.stringify(x.body),{status:x.statusCode});
+   }
+   if(route==='https://hvkfreoagbrphwghjajw.supabase.co/rest/v1/rpc/reality_read_exact_ppf_historical_ledger_v1'){
+    assert.equal(opts.headers.apikey,sourceAdmin);
+    const q=JSON.parse(opts.body);
+    assert.deepEqual(q,{p_owner:owner,p_scope:fp,p_deployment:manifest.preview_deployment_id,p_revision:revision});
+    brokerReads++;
+    if(revokedDuringRead){
+     current.ledger='REVOKED';
+     if(native)pg('isolate',"UPDATE reality_internal.isolate_ppf_historical_source_choice_v1 SET revoked_at=clock_timestamp() WHERE scope_fingerprint="+literal(fp)+';');
+    }
+    if(native)return ack(JSON.parse(pg('benchmark','SET ROLE service_role; SELECT public.reality_read_exact_ppf_historical_ledger_v1('+[q.p_owner,q.p_scope,q.p_deployment,q.p_revision].map(literal).join(',')+');')||'null'));
+    const {original_work_id,source_review_attempt_id,source_ref,source_proof_sha256,obligation_recorded_at,source_review_recorded_at}=manifest.ledger;
+    return ack({status:'EXACT_HISTORICAL_PPF_LEDGER_READ',...install,scope_fingerprint:fp,
+     read_only:true,original_reopened:false,settlement_verified:false,production_changed:false,
+     evidence_receipt_sha256:hash('d'),evidence:{owner_id:owner,original_work_id,source_review_attempt_id,
+      source_ref,source_proof_sha256,obligation_recorded_at,source_review_recorded_at}});
    }
    assert.equal(route,'https://'+isolatedProject+'.supabase.co/rest/v1/rpc/reality_isolate_ppf_historical_source_grant_v1');
    const q=JSON.parse(opts.body),kind=q.p_kind,fingerprints={ledger:fp,acceptance:ghscope};
@@ -236,7 +266,7 @@ test('authenticated Reality Chat displays only its exact server-pinned historica
   assert.equal(githubReads,0);
   assert.equal((await request('POST',action,make('acceptance'))).body.handoff.status,'CURRENT');
   assert.equal((await verifier(outcomeRequest)).outcome_check,'MATCH');
-  for(const mismatch of [{run_attempt:2},{run_id:3},{head_sha:'f'.repeat(40)},{id:45}]){
+  for(const mismatch of [{run_attempt:2},{run_attempt:undefined},{run_id:3},{run_url:runUrl.replace('/Reality/','/Other/')},{head_sha:'f'.repeat(40)},{id:45}]){
    providerChanges=mismatch;assert.equal(await verifier(outcomeRequest),null);
   }
   providerChanges={};revokedDuringRead=true;

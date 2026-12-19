@@ -47,6 +47,14 @@ BEGIN
  RAISE EXCEPTION 'grant may not be modified directly';END IF;
 END $$;
 RESET ROLE;
+DO $$BEGIN
+ BEGIN
+  UPDATE reality_internal.isolate_ppf_historical_source_scope_v1 SET qualification_revision=repeat('f',40);
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM='PPF_HISTORICAL_SCOPE_IMMUTABLE' THEN RETURN;END IF;RAISE;
+ END;
+ RAISE EXCEPTION 'historical isolate scope replaced';
+END $$;
 UPDATE reality_internal.isolate_ppf_historical_source_choice_v1 SET approved_at=clock_timestamp()-interval '35 minutes',
  expires_at=clock_timestamp()-interval '10 minutes' WHERE scope_fingerprint=fixture_hash('a');
 SET ROLE service_role;
