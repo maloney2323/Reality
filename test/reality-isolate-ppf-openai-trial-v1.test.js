@@ -95,3 +95,56 @@ test('active GitHub trial rejects simultaneous source bindings before any provid
   fetchImpl:never,makeQueue:never,readDatabase:never}),/NOT_CONFIGURED/);
  assert.equal(await checkIsolatedPublicPpfGitHubTransport({env:active,fetchImpl:never}),null);
 });
+
+
+test('explicit existing preview key is never a fallback and pins both requests to the approved provider project',async()=>{
+ const {REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:dedicated,...preview}=env;
+ const project='proj_fixture_isolate';
+ const fake='sk-fixture_preview_key_not_real';
+ const legacy={...preview,REALITY_ISOLATE_GITHUB_DISCOVERY:'1',REALITY_STANDALONE_OPENAI_API_KEY:fake,
+  OPENAI_API_KEY:'sk-fixture_not_used_production'};
+ const oldPlan=JSON.parse(legacy.REALITY_ISOLATE_PPF_OPENAI_TRIAL);
+ const specify=(patch={})=>({...legacy,REALITY_ISOLATE_PPF_OPENAI_TRIAL:JSON.stringify({
+  ...oldPlan,credential_source:'EXISTING_ISOLATED_PREVIEW',provider_project:project,...patch
+ })});
+ assert.equal(readPpfOpenAiTrial({REALITY_STANDALONE_OPENAI_API_KEY:fake}),null);
+ assert.throws(()=>readPpfOpenAiTrial(legacy),/NOT_CONFIGURED/);
+ for(const bad of [specify({provider_project:null}),specify({provider_project:'production'}),
+  specify({credential_source:'OPENAI_API_KEY'}),
+  {...specify(),REALITY_STANDALONE_OPENAI_API_KEY:undefined},
+  {...specify(),VERCEL_ENV:'production'},
+  {...specify(),VERCEL_GIT_COMMIT_REF:'main'},
+  {...specify(),REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'different'},
+  {...specify(),REALITY_ISOLATE_GITHUB_DISCOVERY:undefined},
+  {...specify(),REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY:dedicated}])
+  assert.throws(()=>readPpfOpenAiTrial(bad),/NOT_CONFIGURED/);
+ const selected=readPpfOpenAiTrial(specify());
+ for(const lane of ['chat','universe']){
+  const order=[];
+  let permitted=false;
+  const route=bindPpfOpenAiTrial({trial:selected,db,owner:id(1),lane,makeId:()=>id(3),
+   fetchImpl:async(endpoint,options)=>{
+    const body=JSON.parse(options.body);
+    if(endpoint.startsWith(db.url)){
+     assert.equal(body.p_lane,lane);
+     assert.equal(options.headers['OpenAI-Project'],undefined);
+     order.push(body.p_attempt?'reserve':'consent');
+     if(!permitted)return Response.json(null);
+     const exact={trial_id:body.p_trial,request_sha256:body.p_request_sha256};
+     if(!body.p_attempt)return Response.json({...exact,status:'TOKEN_COUNT_ONLY'});
+     return Response.json({...exact,status:'TRIAL_CALL_RESERVED',attempt_id:body.p_attempt,
+      reserved_microusd:15420,total_reserved_microusd:15420});
+    }
+    assert.equal(options.headers['OpenAI-Project'],project);
+    assert.equal(options.headers.authorization,'Bearer '+fake);
+    order.push(endpoint===url?'generate':'count');
+    return Response.json(endpoint===url?{status:'completed'}:{object:'response.input_tokens',input_tokens:1000});
+   }});
+  await assert.rejects(call(route),/CAP_OR_AUTHORITY_UNAVAILABLE/);
+  assert.deepEqual(order,['consent']);
+  order.length=0;
+  permitted=true;
+  assert.equal((await call(route)).ok,true);
+  assert.deepEqual(order,['consent','count','reserve','generate']);
+ }
+});

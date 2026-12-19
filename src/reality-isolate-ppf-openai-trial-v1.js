@@ -33,16 +33,24 @@ export function readPpfOpenAiTrial(env=process.env){
  if(!ppfTrialConfigured(env))return null;
  let v;
  try{v=JSON.parse(env.REALITY_ISOLATE_PPF_OPENAI_TRIAL);}catch{throw fail('PPF_OPENAI_TRIAL_NOT_CONFIGURED');}
+ const explicitReuse=v?.credential_source==='EXISTING_ISOLATED_PREVIEW';
+ // A legacy standalone credential by itself never configures or authorizes this trial.
+ // Reuse is a server-declared exception for an independently verified OpenAI test project.
+ const selectedKey=explicitReuse?env.REALITY_STANDALONE_OPENAI_API_KEY:env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY;
+ const providerProject=explicitReuse?v.provider_project:null;
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==project||
   !/^dpl_[A-Za-z0-9]{8,96}$/.test(env.VERCEL_DEPLOYMENT_ID??'')||
   env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL||
-  !only(v,['trial','owner','attestation','count_is_free'])||!uuid.test(v.trial??'')||!uuid.test(v.owner??'')||
+  !only(v,['trial','owner','attestation','count_is_free','credential_source','provider_project'])||
+  (explicitReuse?(!github||env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY!==undefined||
+   !/^proj_[A-Za-z0-9_-]{6,96}$/.test(providerProject??'')):
+   (v.credential_source!==undefined||v.provider_project!==undefined))||!uuid.test(v.trial??'')||!uuid.test(v.owner??'')||
   !/^[a-f0-9]{64}$/.test(v.attestation??'')||v.count_is_free!==true||
-  typeof env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY!=='string'||
-  !/^sk-[A-Za-z0-9_-]{10,350}$/.test(env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY))
+  typeof selectedKey!=='string'||!/^sk-[A-Za-z0-9_-]{10,350}$/.test(selectedKey))
   throw fail('PPF_OPENAI_TRIAL_NOT_CONFIGURED');
- return Object.freeze({...v,deployment:env.VERCEL_DEPLOYMENT_ID,key:env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY});
+ return Object.freeze({trial:v.trial,owner:v.owner,attestation:v.attestation,count_is_free:v.count_is_free,
+  deployment:env.VERCEL_DEPLOYMENT_ID,key:selectedKey,providerProject});
 }
 
 export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=randomUUID}={}){
@@ -62,7 +70,8 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
  };
  const provider=async (endpoint,body,signal)=>fetchImpl(endpoint,{
   method:'POST',redirect:'error',cache:'no-store',signal,
-  headers:{authorization:'Bearer '+trial.key,'content-type':'application/json'},body});
+  headers:{authorization:'Bearer '+trial.key,'content-type':'application/json',
+   ...(trial.providerProject?{'OpenAI-Project':trial.providerProject}:{})},body});
  return {model:PPF_TRIAL_MODEL,apiKey:'ppf-dedicated-trial-transport',fetchImpl:async(input,options={})=>{
   // No passthrough. Any auxiliary tool, redirect, previous response, hosted
   // continuations, retrieval, image or guessed endpoint is rejected first.
