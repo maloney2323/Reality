@@ -5,7 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-jobs:  ppf-openai-cap-qualification:
+jobs:
+  ppf-openai-cap-qualification:
     if: github.ref == 'refs/heads/validation/ppf-consolidated-native-20261218'
     runs-on: ubuntu-latest
     timeout-minutes: 16
