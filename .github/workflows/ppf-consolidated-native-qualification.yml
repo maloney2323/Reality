@@ -109,6 +109,7 @@ jobs:
       - name: Verify existing exact scheduled evidence handoff without provider calls
         shell: bash
         run: |
+          awk '/^CREATE OR REPLACE FUNCTION (public.reality_claim_canonical_governed_wake_v1|reality_internal.notify_final_loop_governed_trigger_v1|reality_internal.on_final_loop_governed_wake_v1|reality_internal.canonical_worker_release_scope_current_v1)\(/{active=1} active{print} active && /^END \$function\$;/{active=0}' \
             sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql >/tmp/reality-effect-transport-functions.sql
           awk '/^CREATE OR REPLACE FUNCTION public.reality_record_review_release_alias_observation_v1\(/{active=1} active{print} active && /^END \$fn\$;/{exit}' \
             sql/reality-final-loop-source-admission-broker-v1.sql >/tmp/reality-effect-alias-observation.sql
