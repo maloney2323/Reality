@@ -174,3 +174,23 @@ test('authenticated employee ingress admits one durable parent and redelivery re
  await worker(sends[0].notice,metadata);
  assert.equal(sends.length,3);
 });
+
+test('initial queue acceptance is retried once on the same identity only while authority remains current',async()=>{
+ const x=event(8),cap=hash('reality-employee-work:'+config.delivery_seed+':'+x.event_id);
+ for(const revoke of [false,true]){
+  let claims=0;const sent=[];
+  const worker=bindIsolatedExactEmployeeDelivery({config,auth,db,now:()=>at,queue:{async send(topic,data,options){
+   sent.push({data,options});
+   if(sent.length===1)throw Error('first submission unconfirmed');
+   return {messageId:'fixture-accepted'};
+  }},async fetchImpl(){
+   claims++;
+   return {ok:true,json:async()=>revoke&&claims===2?null:{
+    status:'EXACT_EMPLOYEE_EVENT_PENDING',delivery:x,execution_authorized:false}};
+  }});
+  const result=await worker.enqueue(x,cap);
+  assert.equal(claims,2);
+  if(revoke){assert.equal(result,null);assert.equal(sent.length,1);}
+  else{assert.equal(result.status,'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED');assert.deepEqual(sent[0],sent[1]);}
+ }
+});

@@ -63,7 +63,7 @@ DECLARE request_id bigint;
 BEGIN
  IF p_origin IS NULL OR p_origin !~ '^https://[a-z0-9][a-z0-9-]{5,90}[.]vercel[.]app$'
   OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
-  OR coalesce(p_bypass,'') !~ '^[A-Za-z0-9._=-]{10,300}$'
+  OR coalesce(p_bypass,'') !~ '^[A-Za-z0-9._=-]{10,255}$'
  THEN RETURN false; END IF;
  SELECT net.http_post(url:=p_origin||'/api/reality/isolated-employee-evidence-ingress',
   body:=p_notice,headers:=jsonb_build_object('Authorization','Bearer '||p_capability,
@@ -104,7 +104,7 @@ BEGIN
  IF NOT FOUND THEN RETURN NEW; END IF;
  secret:=reality_internal.ppf_employee_delivery_secret_v1(g.employee_refresh_vault_key_id);
  IF coalesce(secret->>'seed','') !~ '^[a-f0-9]{64}$'
-  OR coalesce(secret->>'preview_bypass','') !~ '^[A-Za-z0-9._=-]{10,300}$' THEN RETURN NEW; END IF;
+  OR coalesce(secret->>'preview_bypass','') !~ '^[A-Za-z0-9._=-]{10,255}$' THEN RETURN NEW; END IF;
  rev:=reality_internal.ppf_employee_material_revision_v1(NEW);
  at_time:=clock_timestamp();
  IF expiry<=at_time OR NEW.first_discovered_at>at_time OR

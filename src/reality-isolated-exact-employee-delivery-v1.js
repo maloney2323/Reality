@@ -62,15 +62,25 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
   if(notice?.kind!=='EXTERNAL_BUSINESS_OBSERVATION'||!uuid.test(notice.event_id??'')||
    typeof cap!=='string'||!/^[a-f0-9]{64}$/.test(cap)||!timingSafeEqual(Buffer.from(cap,'hex'),Buffer.from(derive(notice.event_id),'hex')))
    return null;
-  const pending=await invokeEmployee('publish',notice);
-  if(!same(pending,notice))return null;
-  if(pending.status==='EXACT_EMPLOYEE_EVENT_PENDING'){
-   const sent=await queue.send(topic,{...pending.delivery,kind:EMPLOYEE_PUBLICATION_KIND},{
-    idempotencyKey:'employee-evidence-publication:'+notice.event_id,retentionSeconds:86400
-   });
-   if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('EXACT_EMPLOYEE_PARENT_UNCONFIRMED');
-  }else if(pending.status!=='EXACT_EMPLOYEE_EVENT_PUBLISHED')return null;
-  return {status:'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED',execution_authorized:false};
+  for(let attempt=0;attempt<2;attempt++){
+   const pending=await invokeEmployee('publish',notice);
+   if(!same(pending,notice))return null;
+   if(pending.status==='EXACT_EMPLOYEE_EVENT_PUBLISHED')
+    return {status:'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED',execution_authorized:false};
+   if(pending.status!=='EXACT_EMPLOYEE_EVENT_PENDING')return null;
+   try{
+    const sent=await queue.send(topic,{...pending.delivery,kind:EMPLOYEE_PUBLICATION_KIND},{
+     idempotencyKey:'employee-evidence-publication:'+notice.event_id,retentionSeconds:86400
+    });
+    if(typeof sent?.messageId!=='string'||!sent.messageId)throw Error('EXACT_EMPLOYEE_PARENT_UNCONFIRMED');
+    return {status:'EMPLOYEE_EVIDENCE_PARENT_ACCEPTED',execution_authorized:false};
+   }catch(error){
+    if(attempt===1)throw error;
+    // An unconfirmed send can have been accepted. Retry only the same key
+    // and recheck current exact authority before the one bounded attempt.
+   }
+  }
+  return null;
  };
  return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue});
 }
