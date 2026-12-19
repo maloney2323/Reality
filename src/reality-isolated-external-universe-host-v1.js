@@ -1,3 +1,5 @@
+import {bindIsolatedEmployeeSaveContinuation} from './reality-isolated-employee-save-continuation-v1.js';
+import {bindIsolatedExactEmployeeDelivery} from './reality-isolated-exact-employee-delivery-v1.js';
 import {bindIsolateGitHubDiscoveryIntake,GITHUB_COLLECTION} from './reality-isolate-github-discovery-intake-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial,githubTrialSourceExclusive} from './reality-isolate-ppf-openai-trial-v1.js';
 import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
@@ -81,11 +83,14 @@ export async function configureIsolatedExternalUniverse({
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||(!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+ const employeeRaw=calendarIngress?null:env.REALITY_ISOLATE_EXACT_EMPLOYEE_DELIVERY;
+ // The first restricted GitHub run must not expose the employee lane.
+ if(trial&&employeeRaw!=null)throw unavailable();
  const trialCalls=trial?bindPpfOpenAiTrial({trial,owner:trial.owner,lane:'universe',fetchImpl,
   db:readDatabase({user_id:trial.owner,config:privateChatConfig(env)},env)}):null;
  const modelCalls=trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl};
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
- if(!calendarIngress&&(githubConfigured||env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
+ if(!calendarIngress&&(githubConfigured||employeeRaw!=null||env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
   // The single queue may serve two separately authorized source families.
   // A Calendar locator never enters an exact business/release broker, nor
@@ -112,8 +117,21 @@ export async function configureIsolatedExternalUniverse({
     bindings.push(entry);
    }
   }
-  if((!githubConfigured&&bindings.length===0)||bindings.length>16)throw unavailable();
+  if((!githubConfigured&&employeeRaw==null&&bindings.length===0)||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
+  const queue=await createQueue();
+  let employee=null,employeeSaveContinuation;
+  if(employeeRaw!=null){
+   let config;
+   try{config=JSON.parse(employeeRaw)}catch{throw unavailable()}
+   if(!uuid.test(config?.owner??''))throw unavailable();
+   employee=bindIsolatedExactEmployeeDelivery({config,auth,fetchImpl,now,queue,
+    db:readDatabase({user_id:config.owner,config:auth},env)});
+   if(!employee)throw unavailable();
+   if(config.queue_first_save===true) employeeSaveContinuation=bindIsolatedEmployeeSaveContinuation({
+    queue,invokeIntent:employee.invokeSave,publishExisting:employee.publish
+   });
+  }
   const byEvent=new Map();
   const standingByOwner=new Map();
   const standingByEvent=new Map();
@@ -142,9 +160,8 @@ export async function configureIsolatedExternalUniverse({
    const locator=payload.kind==='VERIFIED_VERDICT_CORRECTION'?payload.affected_event_id:payload.event_id;
    if(!uuid.test(locator??''))return null;
    const bound=byEvent.get(payload.owner_id+':'+locator);
-   return bound?bound(phase,payload):null;
+   return bound?bound(phase,payload):employee?.(phase,payload)??null;
   };
-  const queue=await createQueue();
   const githubEvidenceIntake=githubConfigured?bindIsolateGitHubDiscoveryIntake({trial,queue,fetchImpl,now,
    db:readDatabase({user_id:trial.owner,config:auth},env)}):undefined;
   if(githubConfigured&&!githubEvidenceIntake)throw unavailable();
@@ -244,8 +261,17 @@ export async function configureIsolatedExternalUniverse({
    }}:{}),
    publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)
   });
-  return {publishStandingInquiry,queueStandingSchedule,...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,
+  const enqueueEmployeeSave=employeeSaveContinuation?async (input,cap)=>{
+   const prepared=await employee.invokeSave('prepare',input,cap);
+   if(!['EMPLOYEE_SAVE_PREPARED','EMPLOYEE_SAVE_COMMITTED'].includes(prepared?.status)||
+     prepared.execution_authorized!==false||prepared.kind!==input.kind||
+     ['owner_id','intent_id','source_ref'].some(k=>prepared[k]!==input[k]))
+    return null;
+   const {kind,owner_id,intent_id,source_ref,intent_receipt_sha256}=prepared;
+   return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
+  }:undefined;
+  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,employeeSaveContinuation,publishEmployeeEvidence:employee?.publish??undefined,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),

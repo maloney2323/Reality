@@ -1,3 +1,5 @@
+import {EMPLOYEE_SAVE_KIND} from './reality-isolated-employee-save-continuation-v1.js';
+import {EMPLOYEE_PUBLICATION_KIND} from './reality-isolated-exact-employee-delivery-v1.js';
 import {GITHUB_CAPTURE_KIND} from './reality-isolate-github-discovery-intake-v1.js';
 import {randomUUID} from 'node:crypto';
 import {EXTERNAL_OUTCOME_TOPIC} from './reality-independent-external-outcome-readback-v1.js';
@@ -7,11 +9,22 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,publishEmployeeEvidence,employeeSaveContinuation,now=Date.now}={}){
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
  return queue.handleNodeCallback(async(delivery,metadata)=>{
+  if(metadata?.topicName===EXTERNAL_UNIVERSE_EVIDENCE_TOPIC&&delivery?.kind===EMPLOYEE_SAVE_KIND){
+   if(typeof employeeSaveContinuation?.deliverAuthenticated!=='function')
+    return {status:'EMPLOYEE_SAVE_NOT_ADMITTED',execution_authorized:false};
+   return employeeSaveContinuation.deliverAuthenticated(delivery,metadata);
+  }
+  if(metadata?.topicName===EXTERNAL_UNIVERSE_EVIDENCE_TOPIC&&delivery?.kind===EMPLOYEE_PUBLICATION_KIND){
+   if(typeof publishEmployeeEvidence!=='function')return {status:'EMPLOYEE_EVIDENCE_PUBLICATION_NOT_ADMITTED',execution_authorized:false};
+   const result=await publishEmployeeEvidence({...delivery,kind:'EXTERNAL_BUSINESS_OBSERVATION'});
+   return result?{status:result.status,execution_authorized:false}:
+    {status:'EMPLOYEE_EVIDENCE_PUBLICATION_NOT_ADMITTED',execution_authorized:false};
+  }
   if(metadata?.topicName===EXTERNAL_UNIVERSE_EVIDENCE_TOPIC&&delivery?.kind===GITHUB_CAPTURE_KIND){
    if(typeof githubEvidenceIntake?.capture!=='function')return {status:'EXACT_GITHUB_CAPTURE_NOT_ADMITTED',execution_authorized:false};
    return githubEvidenceIntake.capture(delivery);

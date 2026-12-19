@@ -1167,7 +1167,7 @@ export async function stimulateStandaloneUniverse({
    observedAt:new Date(now()).toISOString()});
  }
  // The outgoing advisory is separately inspected, not independently verified.
- const advisorySignal=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?inspectInternalSignalTransfer({inputs:[
+ const advisorySignal=(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'||correction)?inspectInternalSignalTransfer({inputs:[
   {source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:scope.evidence_receipt_sha256,value:{basis,
    input_packet:result.anchorSignal.intake_packet,input_transformation:result.anchorSignal.intake_transformation}}],
   output:decision,outputSource:'MODEL_INVESTIGATION',outputRef:scope.evidence_receipt_sha256,
