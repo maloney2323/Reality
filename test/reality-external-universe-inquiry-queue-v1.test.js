@@ -199,7 +199,9 @@ test('the already durable original notice retries the exact standing intent if i
    throw Error('FIRST_SUBMISSION_NEVER_ACCEPTED');}
  }),/FIRST_SUBMISSION_NEVER_ACCEPTED/);
  await assert.rejects(callback(original,topic),/PUBLICATION_UNCONFIRMED/);
- assert.equal(claims,0);
+ // Probe or recover the primary discovery before each optional publication;
+ // this fixture denies fresh work so those probes cannot reason again.
+ assert.equal(claims,1);
  await callback(original,topic);
  assert.equal(parentReads,2);
  assert.equal(sent.length,3);
@@ -211,7 +213,7 @@ test('the already durable original notice retries the exact standing intent if i
  result=null;
  await callback(original,topic);
  await callback(original,{topicName:'untrusted'});
- assert.equal(claims,2);assert.equal(parentReads,4);assert.equal(sent.length,3);
+ assert.equal(claims,4);assert.equal(parentReads,4);assert.equal(sent.length,3);
  // The transaction can commit even if its response is lost. The parent
  // redelivery sees the linked intent and never calls the proposal writer.
  await assert.rejects(queueGovernedStandingScheduleCommit({
