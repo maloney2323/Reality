@@ -8,7 +8,14 @@ CREATE TABLE IF NOT EXISTS reality_internal.isolate_ppf_historical_source_scope_
  qualification_revision text NOT NULL CHECK(qualification_revision ~ '^[a-f0-9]{40}$'),
  source_kind text NOT NULL CHECK(source_kind IN ('ledger','acceptance')),
  verifier_target uuid,
- verifier_receipt text CHECK(verifier_receipt ~ '^sha256:[a-f0-9]{64} timestamptz NOT NULL,
+ verifier_receipt text CHECK(verifier_receipt ~ '^sha256:[a-f0-9]{64}$'),
+ verifier_allowance uuid,
+ verifier_source_ref text CHECK(verifier_source_ref LIKE 'provider:github-actions:%'),
+ expires_at timestamptz NOT NULL,
+ CHECK((source_kind='acceptance' AND verifier_target IS NOT NULL AND verifier_receipt IS NOT NULL
+  AND verifier_allowance IS NOT NULL AND verifier_source_ref IS NOT NULL)
+  OR (source_kind='ledger' AND verifier_target IS NULL AND verifier_receipt IS NULL
+  AND verifier_allowance IS NULL AND verifier_source_ref IS NULL)),
  revoked_at timestamptz,
  UNIQUE(review_fingerprint, source_kind)
 );
