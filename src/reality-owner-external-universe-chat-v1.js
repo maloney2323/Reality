@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {validateStandaloneUniverseDecision} from './reality-dynamic-employee-inquiry-worker-v1.js';
+import {validateRecordedUniverseDecision,validateAdvisoryChecks,inventoryRecordCheck} from './reality-dynamic-employee-inquiry-worker-v1.js';
 
 const coverage='CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY';
 const digest=/^sha256:[0-9a-f]{64}$/;
@@ -10,7 +10,10 @@ const id=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const provider=/^provider:[a-z][a-z0-9-]{1,63}:[a-zA-Z0-9._:/-]{1,160}$/;
 const flags={advisory_only:true,independently_verified:false,absence_established:false,
  execution_authorized:false,installation_authorized:false,external_actions_authorized:false};
-export async function readOwnerExternalUniverseAdvisories({session,db,call=shiftRpc}={}){
+export function readOwnerExternalUniverseAdvisories(options={}){
+ return readAdvisories(options);
+}
+async function readAdvisories({session,db,call=shiftRpc,now=Date.now}={},selectedReceipt=null){
  const owner=session?.user_id;
  // Do not fall back to the Continuity Benchmark or another project's key.
  if(!id.test(owner??'')||db?.strictSecrets!==true||db.project!=='txqgqqievsttobujcsli'||
@@ -18,8 +21,10 @@ export async function readOwnerExternalUniverseAdvisories({session,db,call=shift
  try{
   const result=await call(db,'reality_read_owner_external_universe_advisories_v1',{p_owner_id:owner},{timeoutMs:2000});
   if(result?.owner_id!==owner||result.coverage!==coverage||!Array.isArray(result.items)||result.items.length>5)return null;
+  const clock=now();
+  if(!Number.isFinite(clock))return null;
   const items=result.items.map(row=>{
-   const d=validateStandaloneUniverseDecision(row?.decision,key=>/^evidence_[1-8]$/.test(key));
+   const d=validateRecordedUniverseDecision(row?.decision,key=>/^evidence_[1-8]$/.test(key));
    const s=row?.advisory_signal;
    if(!d||(d.mode==='defer'&&!d.findings?.length)||!d.evidence_ids.includes('evidence_1')||!provider.test(row.source_ref??'')||
       !Number.isFinite(Date.parse(row.known_at))||!digest.test(row.evidence_receipt_sha256??'')||
@@ -27,13 +32,52 @@ export async function readOwnerExternalUniverseAdvisories({session,db,call=shift
       !packet.test(s?.output_packet??'')||!transformation.test(s?.intake_transformation??'')||
       !transformation.test(s?.output_transformation??'')||
       s.output_sha256!=='sha256:'+createHash('sha256').update(JSON.stringify(JSON.stringify(d))).digest('hex'))return null;
-   return {source_ref:row.source_ref,known_at:row.known_at,evidence_receipt_sha256:row.evidence_receipt_sha256,
-    decision_receipt_sha256:row.decision_receipt_sha256,reason:d.reason,question_or_suggestion:d.next_step||null,
-    findings:d.findings??[],signal:{intake_packet:s.intake_packet,output_packet:s.output_packet,
+   if((row.owner_id!==undefined&&row.owner_id!==owner)||Date.parse(row.known_at)>clock)return false;
+   // No free-form model field is an owner instruction. Retain the original
+   // decision privately, even when a permissive reviewer misclassifies it.
+   let presentation;
+   if(d.record_check){
+    const current=inventoryRecordCheck(row.current_inventory_comparison,row.known_at,d.record_check.valid_until,clock,
+     {owner_id:owner,source_ref:row.source_ref,evidence_receipt_sha256:row.evidence_receipt_sha256});
+    if(!current||JSON.stringify(current)!==JSON.stringify(d))return false;
+    presentation={record_check_only:true,valid_until:current.record_check.valid_until,
+     reason:current.reason,question_or_suggestion:null,
+     findings:current.findings};
+   }else{
+    const reviewed=validateAdvisoryChecks(d.advisory_review,d,clock);
+    if(!reviewed)return false;
+    const labels={RELATIONSHIP_HYPOTHESIS:'Possible relationship',CONDITIONAL_POSSIBILITY:'Conditional possibility',
+     MATERIAL_UNCERTAINTY:'Unresolved uncertainty'};
+    presentation={summary_only:true,valid_until:reviewed.valid_until,
+     ...(selectedReceipt===row.decision_receipt_sha256&&reviewed.comparisons.length?{reviewed_basis:{
+      status:'RECORDED_ADVISORY_COMPARISON_NOT_INDEPENDENTLY_VERIFIED',
+      comparisons:reviewed.comparisons.map(({required,available})=>({required,available}))
+     }}:{}),
+     ...(d.inquiry_questions?{question_count:d.inquiry_questions.length}:{}),
+     reason:d.conditional_courses?'Two possible answers were recorded. Their implications need independent review.':
+      'A finding was recorded. Its interpretation needs independent review.',
+     question_or_suggestion:null,findings:(d.findings??[]).map(f=>({
+      kind:f.kind,finding:labels[f.kind]+' · '+f.evidence_ids.length+(f.evidence_ids.length===1?' evidence reference':' evidence references'),
+      evidence_ids:f.evidence_ids,reconsider_if:'The source record changes.',
+      temporal_links:(f.temporal_links??[]).map(l=>({from:l.from,to:l.to,evidence_ids:l.evidence_ids,
+       assessment:'A connection was proposed. Its details are withheld.'}))}))};
+   }
+   return {...presentation,source_ref:row.source_ref,known_at:row.known_at,evidence_receipt_sha256:row.evidence_receipt_sha256,
+    decision_receipt_sha256:row.decision_receipt_sha256,signal:{intake_packet:s.intake_packet,output_packet:s.output_packet,
      intake_transformation:s.intake_transformation,output_transformation:s.output_transformation},...flags};
   });
-  if(items.some(v=>!v))return null;
-  return {status:'OWNER_EXTERNAL_UNIVERSE_ADVISORIES_READ_ONLY',coverage,items,...flags};
+  if(items.some(v=>v===null))return null;
+  // Repeated rows for a single receipt are delivery duplicates. Conflicting
+  // values under the same identity cannot be reconciled by the presenter.
+  const unique=new Map();
+  for(const [i,item] of items.entries()){
+   const key=result.items[i].decision_receipt_sha256;
+   if(unique.has(key)&&JSON.stringify(unique.get(key))!==JSON.stringify(item))return null;
+   unique.set(key,item);
+  }
+  const available=[...unique.values()].filter(Boolean);
+  return {status:'OWNER_EXTERNAL_UNIVERSE_ADVISORIES_READ_ONLY',coverage,items:available,
+   withheld_count:items.filter(v=>v===false).length,...flags};
  }catch{return null;}
 }
 
@@ -46,9 +90,9 @@ export function discoveryQuestionRequestId({conversationId,nonce,receipt}={}){
  const h=createHash('sha256').update('discovery-question-v1|'+conversationId+'|'+nonce+'|'+receipt).digest('hex');
  return h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
 }
-export async function readExactSelectedDiscovery({session,db,receipt}={}){
+export async function readExactSelectedDiscovery({session,db,receipt,call,now}={}){
  if(!digest.test(receipt??''))return null;
- const feed=await readOwnerExternalUniverseAdvisories({session,db});
+ const feed=await readAdvisories({session,db,call,now},receipt);
  const matches=feed?.items.filter(x=>x.decision_receipt_sha256===receipt)??[];
- return matches.length===1?matches[0]:null;
+ return matches.length===1&&!matches[0].record_check_only?matches[0]:null;
 }

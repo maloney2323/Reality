@@ -53,7 +53,7 @@
  const discovery=node('details','rx-owner-incidents');
  discovery.id='realityOwnerUniverseDiscovery';
  discovery.hidden=true;
- const discoveryHeading=node('summary','','Universe · Questions and opportunities');
+ const discoveryHeading=node('summary','','Universe · Understanding cycle');
  const discoveryItems=node('div','rx-owner-incidents-items');
  let seenDiscovery='';
  const githubReview=node('article','rx-owner-incident');
@@ -449,13 +449,46 @@
     if(available){
       for(const item of proof.items){
        const card=node('article','rx-owner-incident');
-       card.append(node('strong','','Unverified suggestion'),node('p','',item.question_or_suggestion||'No additional action suggested.'),
-        node('p','',item.reason),node('p','rx-owner-incidents-caption',
-         'Triggering source: '+item.source_ref+' · Observed '+when(item.known_at)+' · Evidence: '+item.evidence_receipt_sha256));
-       for(const f of item.findings||[]){
-        card.append(node('p','',f.finding+' Revisit if: '+f.reconsider_if));
-        for(const link of f.temporal_links||[])card.append(node('p','rx-owner-incidents-caption',link.assessment));
+       card.append(node('strong','',item.record_check_only?'Record comparison · no physical action':
+        item.summary_only?'Unverified finding':'Unverified suggestion'),
+        node('p','',item.question_or_suggestion||(item.summary_only?'Recommendation text withheld.':'No additional action suggested.')),
+        node('p','',item.reason));
+       if(item.summary_only&&Number.isInteger(item.question_count)&&item.question_count>0)
+        card.append(node('p','','Open questions considered: '+item.question_count+'. No additional reads authorized.'));
+       const courses=item.conditional_courses;
+       if(item.question_or_suggestion&&courses&&[courses.if_confirmed,courses.if_not_confirmed]
+         .every(s=>typeof s==='string'&&s.trim()&&s.length<=140)){
+        card.append(node('strong','',item.record_check_only?'What the records could establish':'How the answer could change the recommendation'),
+         node('p','','If confirmed: '+courses.if_confirmed),
+         node('p','',(item.record_check_only?'If ruled out: ':'If unconfirmed: ')+courses.if_not_confirmed));
        }
+       const horizon={PAST:'Past',PRESENT:'Present',FUTURE:'Future'};
+       let hasTemporalClaim=false;
+       for(const f of item.findings||[]){
+        if(typeof f?.finding!=='string'||!f.finding.trim())continue;
+        card.append(node('p','',f.finding));
+        if(typeof f.reconsider_if==='string'&&f.reconsider_if.trim())
+         card.append(node('p','rx-owner-incidents-caption','Revisit if: '+f.reconsider_if));
+        for(const link of f.temporal_links||[]){
+         if(!Object.hasOwn(horizon,link?.from)||!Object.hasOwn(horizon,link?.to)||
+           typeof link.assessment!=='string'||!link.assessment.trim())continue;
+         if(!hasTemporalClaim)card.append(node('strong','','Past, present and future · saved reasoning'));
+         hasTemporalClaim=true;
+         card.append(node('p','rx-owner-incidents-caption',
+          horizon[link.from]+' → '+horizon[link.to]+' (advisory): '+link.assessment));
+        }
+       }
+       if(!hasTemporalClaim)card.append(node('p','rx-owner-incidents-caption',
+        'No past, present or future relationship is available in this saved advisory.'));
+       const evidence=node('details','rx-owner-incident-details');
+       evidence.append(node('summary','','Evidence and continuity'),
+        node('p','rx-owner-incidents-caption','Source: '+item.source_ref+' · Recorded or known at '+when(item.known_at)),
+        node('p','rx-owner-incidents-caption','Evidence receipt: '+item.evidence_receipt_sha256),
+        node('p','rx-owner-incidents-caption','Decision receipt: '+item.decision_receipt_sha256),
+        node('p','rx-owner-incidents-caption','Detailed inquiry and revision history: not available in this readback.'),
+        node('p','rx-owner-incidents-caption','Independent outcome and verified learning transfer: not available in this readback.'));
+       card.append(evidence);
+       if(!item.record_check_only){
        const ask=node('details','rx-owner-incident-details');
        ask.append(node('summary','','Ask Reality about this'));
        const form=node('form','rx-owner-incidents-items');
@@ -586,9 +619,23 @@
           reply.textContent='The exact discovery answer could not be confirmed. No source check or action was started.';
         }finally{send.disabled=false;}
        });
-       discoveryItems.append(card);
+       }
+       const expires=Date.parse(item.valid_until);
+       if(Number.isFinite(expires)&&typeof setTimeout==='function'){
+        const expire=()=>{
+         if(!card.isConnected)return;
+         const left=expires-Date.now();
+         if(left<=0)card.replaceChildren(node('p','','This advisory needs current evidence before reuse.'));
+         else setTimeout(expire,Math.min(left,2147483647));
+        };
+        discoveryItems.append(card);
+        if(expires<=Date.now())card.replaceChildren(node('p','','This advisory needs current evidence before reuse.'));
+        else setTimeout(expire,Math.min(expires-Date.now(),2147483647));
+       }else discoveryItems.append(card);
       }
-      if(!proof.items.length)discoveryItems.append(node('p','','No advisory in this limited readback.'));
+      if(proof.withheld_count>0)discoveryItems.append(node('p','','Some advice is withheld pending current evidence or review.'));
+      else if(!proof.items.length)discoveryItems.append(node('p','','No saved advisory in this readback. That does not mean there are no opportunities.'));
+      discoveryItems.append(node('p','rx-owner-incidents-caption','Benchmark: awaiting a verified report.'));
     }
     const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
     if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;

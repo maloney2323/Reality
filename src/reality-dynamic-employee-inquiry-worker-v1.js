@@ -374,9 +374,13 @@ export function validateEvidenceOnlyInquiryDecision(answer,validId){
 
 // Backwards-compatible extension of the standalone receipt only. The model
 // cannot choose a standing, authority, causal verdict, or a durable ID.
+function courseKey(s){
+ return s.normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu,'').trim()
+  .replace(/[.!?…]+$/u,'').replace(/\s+/gu,' ').trim();
+}
 export function validateStandaloneUniverseDecision(answer,validId){
  if(!answer||!Object.hasOwn(answer,'findings'))return validateEvidenceOnlyInquiryDecision(answer,validId);
- const {findings,...base}=answer;
+ const {findings,conditional_courses:courses,inquiry_questions:questions,...base}=answer;
  const decision=validateEvidenceOnlyInquiryDecision(base,validId);
  if(!decision||!Array.isArray(findings)||findings.length>2)return null;
  const exact='evidence_ids,finding,kind,reconsider_if';
@@ -408,7 +412,39 @@ export function validateStandaloneUniverseDecision(answer,validId){
    evidence_ids:Object.freeze([...row.evidence_ids]),
    ...(Object.hasOwn(row,'temporal_links')?{temporal_links:Object.freeze(links)}:{})}));
  }
- return Object.freeze({...decision,findings:Object.freeze(clean)});
+ const result={...decision,findings:Object.freeze(clean)};
+ if(Object.hasOwn(answer,'conditional_courses')){
+  if(decision.mode!=='suggest'||!courses||
+    Object.keys(courses).sort().join(',')!=='evidence_ids,if_confirmed,if_not_confirmed'||
+    !boundedText(courses.if_confirmed,1,140)||!boundedText(courses.if_not_confirmed,1,140)||
+    !courseKey(courses.if_confirmed)||!courseKey(courses.if_not_confirmed)||
+    courseKey(courses.if_confirmed)===courseKey(courses.if_not_confirmed)||
+    !Array.isArray(courses.evidence_ids)||!courses.evidence_ids.length||
+    new Set(courses.evidence_ids).size!==courses.evidence_ids.length||
+    !courses.evidence_ids.every(id=>decision.evidence_ids.includes(id)))return null;
+  result.conditional_courses=Object.freeze({if_confirmed:courses.if_confirmed,
+   if_not_confirmed:courses.if_not_confirmed,evidence_ids:Object.freeze([...courses.evidence_ids])});
+ }
+ // The model supplies meaning and priority. Validate only the structure,
+ // packet-local support and consistency with its chosen next step.
+ if(Object.hasOwn(answer,'inquiry_questions')){
+  if(!Array.isArray(questions)||questions.length>4||
+     (decision.mode==='suggest'?(!questions.length||questions[0]?.question!==decision.next_step):questions.length!==0))return null;
+  const seen=new Set(),validated=[];
+  for(const q of questions){
+   if(!q||Object.keys(q).sort().join(',')!=='distinguishes,evidence_ids,question,why_now'||
+      !boundedText(q.question,1,240)||!boundedText(q.distinguishes,1,180)||!boundedText(q.why_now,1,180)||
+      !courseKey(q.question)||seen.has(courseKey(q.question))||
+      !Array.isArray(q.evidence_ids)||!q.evidence_ids.length||q.evidence_ids.length>4||
+      new Set(q.evidence_ids).size!==q.evidence_ids.length||
+      !q.evidence_ids.every(id=>typeof id==='string'&&validId(id)&&decision.evidence_ids.includes(id)))return null;
+   seen.add(courseKey(q.question));
+   validated.push(Object.freeze({question:q.question,distinguishes:q.distinguishes,why_now:q.why_now,
+    evidence_ids:Object.freeze([...q.evidence_ids])}));
+  }
+  result.inquiry_questions=Object.freeze(validated);
+ }
+ return Object.freeze(result);
 }
 
 export async function generateExactSignedEmployeeTemporalInquiry({
@@ -503,15 +539,108 @@ export async function generateExactSignedEmployeeTemporalInquiry({
 
 // Both autonomous wakes and saved manual inquiries reuse the same projection.
 // Strip prior packet IDs: those are not citations in the present inquiry.
-export function projectStandalonePriorAdvisory({findings,sourceRef,receipt,knownAt}={}){
+export function projectStandalonePriorAdvisory({findings,sourceRef,receipt,knownAt,hasPriorQuestions=false}={}){
  if(typeof sourceRef!=='string'||!sourceRef||sourceRef.length>1024||
     !SHA.test(receipt??'')||!Number.isFinite(Date.parse(knownAt??'')))return null;
  const prior=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
   next_step:'',evidence_ids:['evidence_1'],findings},id=>/^evidence_[1-8]$/.test(id));
- if(!prior?.findings?.length)return null;
+ if(!prior||(!prior.findings.length&&hasPriorQuestions!==true))return null;
  return {kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:sourceRef,
   decision_receipt_sha256:receipt,known_at:knownAt,
   findings:prior.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
    ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
   current_applicability_verified:false,execution_authorized:false};
+}
+
+// A second review is an advisory cross-check only. Never treat a model
+// classification as permission to direct physical work or change inventory.
+export function validateAdvisoryChecks(value,decision,clock){
+ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys;
+ if(!exact(value,'alternatives,comparisons,conflicts,constraints,freshness,safety,valid_until')||
+    value.safety!=='NO_PHYSICAL_DIRECTION'||value.conflicts!=='ACCOUNTED_FOR'||
+    value.constraints!=='SUPPORTED'||value.freshness!=='CURRENT_FOR_USE'||
+    value.alternatives!==(decision.conditional_courses?'DISTINCT':'NOT_APPLICABLE')||
+    (decision.mode==='suggest'&&!decision.conditional_courses)||
+    !Number.isFinite(clock)||typeof value.valid_until!=='string'||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value.valid_until)||
+    !(Date.parse(value.valid_until)>clock)||
+    new Date(value.valid_until).toISOString().replace('.000Z','Z')!==value.valid_until||
+    !Array.isArray(value.comparisons)||value.comparisons.length>8)return null;
+ const comparisons=[];
+ for(const pair of value.comparisons){
+  if(!exact(pair,'available,evidence_id,required')||!decision.evidence_ids.includes(pair.evidence_id)||
+     ![pair.available,pair.required].every(x=>Number.isFinite(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER)||
+     pair.required>pair.available)return null;
+  comparisons.push(Object.freeze({evidence_id:pair.evidence_id,required:pair.required,available:pair.available}));
+ }
+ return Object.freeze({safety:value.safety,freshness:value.freshness,conflicts:value.conflicts,
+  constraints:value.constraints,alternatives:value.alternatives,valid_until:value.valid_until,
+  comparisons:Object.freeze(comparisons)});
+}
+
+// Only saved decisions may carry review metadata. Canonical property order
+// reproduces the original receipt through JSONB reads, even after expiry.
+export function validateRecordedUniverseDecision(value,validId){
+ if(value&&Object.hasOwn(value,'record_check')){
+  const {record_check:check,...draft}=value;
+  const d=validateStandaloneUniverseDecision(draft,validId);
+  if(!d||!check||Object.keys(check).sort().join(',')!=='pair_sha256,valid_until'||
+     !SHA.test(check.pair_sha256??'')||!Number.isFinite(Date.parse(check.valid_until)))return null;
+  return Object.freeze({...d,record_check:Object.freeze({pair_sha256:check.pair_sha256,valid_until:check.valid_until})});
+ }
+ if(!value||!Object.hasOwn(value,'advisory_review'))return validateStandaloneUniverseDecision(value,validId);
+ const {advisory_review,...draft}=value;
+ const decision=validateStandaloneUniverseDecision(draft,validId);
+ const review=decision&&validateAdvisoryChecks(advisory_review,decision,0);
+ return review?Object.freeze({...decision,advisory_review:review}):null;
+}
+
+// This is a projection of two authorized records, never an interpretation of
+// observation prose. Source adapters must bind both receipts to the same owner
+// and grant and recheck them on every read, including owner readback.
+export function projectAuthorizedInventoryComparison(pair,knownAt,expiresAt,clock,binding){
+ const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===keys;
+ const instant=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x)&&
+  Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x.slice(0,-1)+'.000Z';
+ const same=['item','lot','unit','location','as_of'];
+ const admitted=r=>exact(r,'as_of,item,known_at,location,lot,owner_id,quantity,read_authorized,receipt,unit')&&
+  r.owner_id===binding.owner_id&&
+  r.read_authorized===true&&typeof r.receipt==='string'&&SHA.test(r.receipt)&&
+  ['item','lot','location'].every(k=>typeof r[k]==='string'&&/^[A-Za-z0-9._-]{1,64}$/.test(r[k]))&&
+  typeof r.unit==='string'&&/^[A-Za-z0-9._-]{1,32}$/.test(r.unit)&&Number.isSafeInteger(r.quantity)&&r.quantity>=0&&
+  instant(r.as_of)&&instant(r.known_at)&&Date.parse(r.as_of)<=Date.parse(r.known_at)&&Date.parse(r.known_at)<=Date.parse(knownAt);
+ if(!binding||typeof binding.owner_id!=='string'||!binding.owner_id||
+    typeof binding.source_ref!=='string'||!binding.source_ref||!SHA.test(binding.evidence_receipt_sha256??'')||
+    !exact(pair,'count,record,valid_until')||!instant(pair.valid_until)||!instant(expiresAt)||
+    !Number.isFinite(clock)||typeof knownAt!=='string'||!(Date.parse(knownAt)<=clock)||
+    !admitted(pair.record)||!admitted(pair.count)||pair.record.receipt===pair.count.receipt)return null;
+ const valid_until=pair.valid_until<expiresAt?pair.valid_until:expiresAt;
+ if(!(Date.parse(valid_until)>clock))return null;
+ const {record:a,count:b}=pair;
+ const comparable=same.every(k=>a[k]===b[k]);
+ // Retain exact receipt lineage in the pair hash; expose neither location
+ // identifiers nor permissions as part of the model-facing observation.
+ const key=r=>[...same.map(k=>r[k]),r.quantity,r.known_at,r.receipt];
+ const pair_sha256=hash(JSON.stringify([binding.owner_id,binding.source_ref,binding.evidence_receipt_sha256,
+  Date.parse(knownAt),key(a),key(b),pair.valid_until]));
+ const measure=r=>Object.freeze({quantity:r.quantity,unit:r.unit,as_of:r.as_of,known_at:r.known_at});
+ return Object.freeze({record:measure(a),count:measure(b),comparable,valid_until,pair_sha256,
+  difference:comparable?Math.abs(a.quantity-b.quantity):null});
+}
+
+export function inventoryRecordCheck(pair,knownAt,expiresAt,clock,binding){
+ const comparison=projectAuthorizedInventoryComparison(pair,knownAt,expiresAt,clock,binding);
+ if(!comparison)return null;
+ const {record:a,count:b,comparable,difference,valid_until,pair_sha256}=comparison;
+ const summary=r=>r.quantity+' '+r.unit+' as of '+r.as_of+' (reported '+r.known_at+')';
+ // This is read-only provenance and arithmetic, not a root-cause judgment.
+ const evidence_ids=['evidence_1'];
+ const decision=validateStandaloneUniverseDecision({mode:'defer',next_step:'',evidence_ids,
+  reason:'System record: '+summary(a)+'. Count: '+summary(b)+'.',
+  findings:[{kind:'MATERIAL_UNCERTAINTY',evidence_ids,temporal_links:[],
+   finding:comparable?'Difference at the shared cutoff: '+difference+' '+a.unit+'. Current availability is unverified.':
+    'The snapshots are not comparable. No quantity difference is established.',
+   reconsider_if:'Either source record changes.'}]},id=>id==='evidence_1');
+ if(!decision)return null;
+ return Object.freeze({...decision,record_check:Object.freeze({pair_sha256,valid_until})});
 }

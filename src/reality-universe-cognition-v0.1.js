@@ -625,6 +625,8 @@ export function hasCurrentCausalDecisionBasis(decision,horizon,currentCaseEviden
    group.denied.some(check=>ids.includes(check.evidence_id)));
  };
  return grounded(decision.evidence_ids)&&
+  (!decision.conditional_courses||grounded(decision.conditional_courses.evidence_ids))&&
+  (decision.inquiry_questions??[]).every(q=>grounded(q.evidence_ids))&&
   (decision.findings??[]).every(finding=>grounded(finding.evidence_ids)&&
    (finding.temporal_links??[]).every(link=>grounded(link.evidence_ids)));
 }

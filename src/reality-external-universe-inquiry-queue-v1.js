@@ -61,12 +61,16 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
    },
    readExact:request=>invoke('read',request),
    recordExact:({decision,...request})=>invoke('record',{...request,decision_text:JSON.stringify(decision)})});
-  if(correction)return advisory;
+  // No additional inquiry on an inventory record check or its redelivery.
+  if(correction||advisory.record_check_only)return advisory;
+  // An independent, already committed parent may need publication recovery
+  // even when there is no fresh claim. Never create new work from that denial.
+  const recorded=advisory.status==='UNIVERSE_WAKE_DECISION_RECORDED';
   // The independently useful discovery receipt must already be durable.
   // A downstream outage is retried on this same delivery, which now
   // recovers the existing advisory instead of sending the model again.
   let downstreamError=null;
-  if(typeof judgeVerifierRecheck==='function'){
+  if(recorded&&typeof judgeVerifierRecheck==='function'){
    try{await dispatchGovernedVerifierRechecks({delivery:wake,invokeLedger,publish:(notice,options)=>
     queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});}
    catch(error){downstreamError=error;}
@@ -75,7 +79,7 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
    try{
     const recovered=await recoverGovernedStandingScheduleParent({delivery:wake,readExact:standingInquiry.readOriginalParent,
      publish:(notice,options)=>queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});
-    if(recovered===null&&typeof standingInquiry.produceForOriginalParent==='function')
+    if(recorded&&recovered===null&&typeof standingInquiry.produceForOriginalParent==='function')
      await standingInquiry.produceForOriginalParent(wake);
    }catch(error){downstreamError??=error;}
   }
