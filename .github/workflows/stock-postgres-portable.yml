@@ -1,0 +1,47 @@
+name: Stock PostgreSQL 17 portable package
+on:
+  push:
+    branches: ['ci/stock-postgres-17-20261221']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Fetch and verify upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' -fsSLO --retry 2 https://ftp.postgresql.org/pub/source/v17.12/postgresql-17.12.tar.bz2
+          curl --proto '=https' -fsSLO --retry 2 https://ftp.postgresql.org/pub/source/v17.12/postgresql-17.12.tar.bz2.sha256
+          sha256sum -c postgresql-17.12.tar.bz2.sha256
+          tar -xjf postgresql-17.12.tar.bz2
+      - name: Build and verify a local-only server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/postgresql-17.12"
+          ./configure --prefix=/tmp/stock-postgres-17.12 --without-icu --without-readline --without-zlib
+          make -j4 --silent
+          make --silent install
+          lib=/tmp/stock-postgres-17.12
+          mkdir -p "$RUNNER_TEMP/pgsocket"
+          "$lib/bin/initdb" -D "$RUNNER_TEMP/smoke-cluster" -A trust --no-locale -E UTF8
+          "$lib/bin/pg_ctl" -D "$RUNNER_TEMP/smoke-cluster" -l "$RUNNER_TEMP/smoke-log" -o "-c listen_addresses='' -k $RUNNER_TEMP/pgsocket" -w start
+          "$lib/bin/psql" -h "$RUNNER_TEMP/pgsocket" -d postgres -X -v ON_ERROR_STOP=1 -c 'SELECT version();'
+          "$lib/bin/pg_ctl" -D "$RUNNER_TEMP/smoke-cluster" -w stop
+          mkdir -p "$RUNNER_TEMP/package"
+          tar -C /tmp -czf "$RUNNER_TEMP/package/stock-postgres-17.12.tar.gz" stock-postgres-17.12
+          cd "$RUNNER_TEMP/package"
+          sha256sum stock-postgres-17.12.tar.gz > SHA256SUMS
+          cp "$RUNNER_TEMP/postgresql-17.12.tar.bz2.sha256" UPSTREAM-SHA256SUM
+          sha256sum -c SHA256SUMS
+      - name: Upload only stock server binaries and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stock-postgres-17.12-linux-x64
+          path: ${{ runner.temp }}/package/*
+          if-no-files-found: error
+          retention-days: 1
