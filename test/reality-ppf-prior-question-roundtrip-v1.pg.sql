@@ -248,3 +248,4 @@ BEGIN
   ) THEN RAISE EXCEPTION 'candidate reapply altered exact persisted work'; END IF;
 END $reapply$;
 ROLLBACK;
+\ir reality-exact-original-delivery-v1.sql
