@@ -452,8 +452,7 @@ CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,event_kind text,en
  continuity_root_id uuid,worldline_id uuid,parent_event_id uuid,effective_time timestamptz,assertion_time timestamptz,
  epistemic_status text,payload jsonb,evidence_refs jsonb,provenance jsonb,content_hash text,lineage_hash text);
 GRANT SELECT,INSERT,UPDATE ON public.universe_events TO service_role;
-CREATE FUNCTION public.reality_continuity_canonical_json_v1(value jsonb) RETURNS text LANGUAGE sql IMMUTABLE
- AS $$SELECT value::text$$;
+\ir ../sql/reality-canonical-json.sql
 CREATE OR REPLACE FUNCTION reality_internal.build_verified_settlement_learning_v1(
  e jsonb, event_id uuid, root_id uuid, worldline_id uuid, prior_lineage text)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $learning$
@@ -903,6 +902,16 @@ BEGIN
   OR answer#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}' IS NULL
   OR answer#>>'{verified_experience_anchor,source_outcome_event_id}'=answer#>>'{verified_experience_anchor,return_event_id}'
  THEN RAISE EXCEPTION 'ANCHORED_GENERAL_LEARNING_NOT_INDEPENDENTLY_READ_BACK: %',answer;END IF;
+ -- Synthetic fixture IDs only. Cross-check this precise record with Universe.
+ RAISE NOTICE 'NATIVE_FIXTURE_RETURN=%',answer;
+ BEGIN
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=s;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=l;
+  IF EXISTS(SELECT 1 FROM reality_internal.fixture_settlement_handoff_log WHERE kind='qualified_input')
+  THEN RAISE EXCEPTION 'REVOKED_WARRANT_ADVANCED'; END IF;
+  RAISE SQLSTATE 'ZX004';
+ EXCEPTION WHEN SQLSTATE 'ZX004' THEN NULL;
+ END;
  IF pg_catalog.to_regclass('reality_internal.fixture_settlement_handoff_log') IS NOT NULL THEN
   BEGIN
   IF EXISTS(SELECT 1 FROM reality_internal.fixture_settlement_handoff_log WHERE kind='qualified_input')

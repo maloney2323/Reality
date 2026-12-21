@@ -38,6 +38,9 @@ BEGIN
         'source_ref',e.source_ref,'production_changed',false)
       JOIN reality_internal.governed_employee_completion_warrants_v1 g
        ON g.owner_id=w.owner_id AND g.shift_id=w.shift_id AND g.state='ACTIVE'
+      JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=g.owner_id AND s.shift_id=g.shift_id
+       AND s.plan_fingerprint=g.plan_fingerprint AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
+       AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
       CROSS JOIN LATERAL reality_internal.read_exact_general_original_return_for_qualification_v1(
        e.owner_id,e.shift_id,e.original_work_id,e.source_ref) AS t(proof)
       WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
