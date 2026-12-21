@@ -458,6 +458,24 @@
     if(available){
       for(const item of proof.items){
        const card=node('article','rx-owner-incident');
+       const addCorrectionHistory=(parent)=>{
+        const h=item.correction_history;
+        if(h?.status!=='INDEPENDENT_CORRECTION_RECORDED'||!item.superseded_decision_receipt_sha256||
+          h.previous_decision_receipt_sha256!==item.superseded_decision_receipt_sha256||
+          h.correction_receipt_sha256!==item.evidence_receipt_sha256||
+          h.revised_decision_receipt_sha256!==item.decision_receipt_sha256||
+          ![h.previous_decision_receipt_sha256,h.correction_receipt_sha256,h.revised_decision_receipt_sha256]
+            .every(x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x)))return;
+        const prior=h.before;
+        if(prior&&[prior.finding,prior.uncertainty].every(x=>typeof x==='string'&&x.trim()&&x.length<=220)&&
+           typeof prior.evidence_receipt_sha256==='string'&&/^sha256:[a-f0-9]{64}$/.test(prior.evidence_receipt_sha256)){
+         parent.append(node('strong','','Before · earlier interpretation'),
+          node('p','',prior.finding),node('p','','Evidence available then: '+prior.evidence_receipt_sha256),
+          node('p','','Uncertainty then: '+prior.uncertainty));
+        }else parent.append(node('p','','Earlier interpretation text is not available.'));
+        parent.append(node('strong','','What changed · independent correction'),
+         node('p','','This receipt corrects the earlier basis. It does not verify the revised interpretation or authorize action.'));
+       };
        if(item.correction_notice_only===true){
         card.append(node('strong','','Earlier advisory corrected'),node('p','',item.reason));
         const correction=node('details','rx-owner-incident-details');
@@ -465,6 +483,7 @@
          node('p','','Previous decision receipt: '+item.superseded_decision_receipt_sha256),
          node('p','','Independent correction receipt: '+item.evidence_receipt_sha256),
          node('p','','Revised advisory receipt: '+item.decision_receipt_sha256));
+        addCorrectionHistory(correction);
         card.append(correction);discoveryItems.append(card);continue;
        }
        card.append(node('strong','',item.record_check_only?'Record comparison · no physical action':
@@ -474,9 +493,19 @@
        const brief=item.reviewed_brief;
        if(brief?.status==='REVIEWED_NOT_INDEPENDENTLY_VERIFIED'&&
           [brief.finding,brief.implication,brief.uncertainty].every(s=>typeof s==='string'&&s.trim()&&s.length<=220)){
-        card.append(node('strong','','What Reality found'),node('p','',brief.finding),
+        card.append(node('strong','',item.correction_history?'After · revised interpretation':'What Reality found'),node('p','',brief.finding),
          node('strong','','Why it matters'),node('p','',brief.implication),
          node('strong','','What is uncertain'),node('p','',brief.uncertainty));
+        const scenarios=brief.conditional_futures;
+        if(scenarios&&[scenarios.if_confirmed,scenarios.if_not_confirmed].every(x=>typeof x==='string'&&x.length<=140)){
+         card.append(node('strong','','Possible futures · conditional'),
+          node('p','','If confirmed: '+scenarios.if_confirmed),node('p','','If unconfirmed: '+scenarios.if_not_confirmed));
+        }
+        if(Array.isArray(brief.questions)&&brief.questions.length>0&&brief.questions.length<=4&&
+           brief.questions.every(x=>typeof x==='string'&&x.length<=140)){
+         card.append(node('strong','','Questions that could change this finding'));
+         for(const question of brief.questions)card.append(node('p','',question));
+        }
        }
        if(item.summary_only&&Number.isInteger(item.question_count)&&item.question_count>0)
         card.append(node('p','','Open questions considered: '+item.question_count+'. No additional reads authorized.'));
@@ -512,6 +541,12 @@
         node('p','rx-owner-incidents-caption','Decision receipt: '+item.decision_receipt_sha256),
         node('p','rx-owner-incidents-caption','Detailed inquiry and revision history: not available in this readback.'),
         node('p','rx-owner-incidents-caption','Independent outcome and verified learning transfer: not available in this readback.'));
+       if(typeof item.superseded_decision_receipt_sha256==='string'&&
+          /^sha256:[a-f0-9]{64}$/.test(item.superseded_decision_receipt_sha256)){
+        evidence.append(node('p','','Earlier advisory corrected. Previous decision receipt: '+item.superseded_decision_receipt_sha256),
+         node('p','','Independent correction receipt: '+item.evidence_receipt_sha256));
+       }
+       addCorrectionHistory(evidence);
        card.append(evidence);
        if(!item.record_check_only){
        const ask=node('details','rx-owner-incident-details');

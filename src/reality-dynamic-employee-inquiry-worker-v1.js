@@ -580,13 +580,51 @@ export function validateAdvisoryChecks(value,decision,clock){
   const v=value.customer_brief;
   const boundedDisplay=(x,max)=>typeof x==='string'&&x===x.trim()&&x.length>=8&&x.length<=max&&
    !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>]/.test(x);
-  if(!exact(v,'evidence_ids,finding,implication,uncertainty')||
+  const extended=Object.hasOwn(v??{},'context');
+  if(!exact(v,extended?'context,evidence_ids,finding,implication,uncertainty':'evidence_ids,finding,implication,uncertainty')||
     !boundedDisplay(v.finding,200)||!boundedDisplay(v.implication,220)||!boundedDisplay(v.uncertainty,180)||
     !Array.isArray(v.evidence_ids)||!v.evidence_ids.length||v.evidence_ids.length>4||
     new Set(v.evidence_ids).size!==v.evidence_ids.length||
     !v.evidence_ids.every(id=>decision.evidence_ids.includes(id)&&(decision.findings??[]).some(f=>f.evidence_ids.includes(id))))
    return null;
-  brief=Object.freeze({finding:v.finding,implication:v.implication,uncertainty:v.uncertainty,evidence_ids:Object.freeze([...v.evidence_ids])});
+  const context=v.context;
+  let display;
+  if(extended){
+   const prose=(x,max)=>boundedDisplay(x,max)&&!/(?:https?:\/\/|www\.)/i.test(x);
+   const cited=ids=>Array.isArray(ids)&&ids.length>0&&ids.every(id=>decision.evidence_ids.includes(id));
+   if(!exact(context,'futures,questions,relationships')||!Array.isArray(context.relationships)||
+     context.relationships.length>3||!Array.isArray(context.questions)||context.questions.length>4)return null;
+   const relationshipKeys=new Set(),questionKeys=new Set();
+   const relationships=[];
+   for(const x of context.relationships){
+    if(!exact(x,'assessment,finding_index,link_index')||!Number.isSafeInteger(x.finding_index)||x.finding_index<0||
+       !Number.isSafeInteger(x.link_index)||x.link_index<0||!prose(x.assessment,160))return null;
+    const parent=decision.findings?.[x.finding_index]?.temporal_links?.[x.link_index];
+    const key=x.finding_index+':'+x.link_index;
+    if(!parent||!cited(parent.evidence_ids)||relationshipKeys.has(key))return null;
+    relationshipKeys.add(key);
+    relationships.push(Object.freeze({finding_index:x.finding_index,link_index:x.link_index,assessment:x.assessment}));
+   }
+   const questions=[];
+   for(const x of context.questions){
+    if(!exact(x,'question,question_index')||!Number.isSafeInteger(x.question_index)||
+       x.question_index<0||questionKeys.has(x.question_index)||!prose(x.question,140)||
+       !cited(decision.inquiry_questions?.[x.question_index]?.evidence_ids))return null;
+    questionKeys.add(x.question_index);
+    questions.push(Object.freeze({question_index:x.question_index,question:x.question}));
+   }
+   let futures=null;
+   if(context.futures!==null){
+    const f=context.futures;
+    if(!exact(f,'if_confirmed,if_not_confirmed')||!prose(f.if_confirmed,140)||!prose(f.if_not_confirmed,140)||
+       !courseKey(f.if_confirmed)||courseKey(f.if_confirmed)===courseKey(f.if_not_confirmed)||
+       !cited(decision.conditional_courses?.evidence_ids))return null;
+    futures=Object.freeze({if_confirmed:f.if_confirmed,if_not_confirmed:f.if_not_confirmed});
+   }
+   display=Object.freeze({relationships:Object.freeze(relationships),questions:Object.freeze(questions),futures});
+  }
+  brief=Object.freeze({finding:v.finding,implication:v.implication,uncertainty:v.uncertainty,evidence_ids:Object.freeze([...v.evidence_ids]),
+   ...(display?{context:display}:{})});
  }
  return Object.freeze({safety:value.safety,freshness:value.freshness,conflicts:value.conflicts,
   constraints:value.constraints,alternatives:value.alternatives,valid_until:value.valid_until,
