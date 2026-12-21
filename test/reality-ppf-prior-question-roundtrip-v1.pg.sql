@@ -224,4 +224,27 @@ BEGIN
   OR evidence->'prior_findings'->'inquiry_questions' IS DISTINCT FROM '[{"question":"Which revised arrival window is supported?","distinguishes":"A later arrival versus unchanged arrival","why_now":"Changes the supported timing.","evidence_ids":["evidence_1"]}]'::jsonb
  THEN RAISE EXCEPTION 'earlier question-only advisory missing, unscoped, or promoted'; END IF;
 END $$;
+
+-- An installation rehearsal must preserve both completed and still-open exact records.
+CREATE TEMP TABLE before_reapply_ppf_observations AS
+ SELECT * FROM reality_internal.external_business_observation_outbox_v1;
+CREATE TEMP TABLE before_reapply_ppf_inquiries AS
+ SELECT * FROM reality_internal.external_universe_inquiry_v1;
+\ir ../sql/reality-external-universe-inquiry-v1.sql
+\ir ../sql/reality-ppf-saved-request-deadlines-v1.sql
+DO $reapply$
+BEGIN
+ IF NOT EXISTS(SELECT FROM before_reapply_ppf_inquiries
+  WHERE receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED')
+  OR NOT EXISTS(SELECT FROM before_reapply_ppf_inquiries WHERE receipt IS NULL)
+  OR EXISTS(
+   (SELECT * FROM before_reapply_ppf_inquiries EXCEPT ALL SELECT * FROM reality_internal.external_universe_inquiry_v1)
+   UNION ALL
+   (SELECT * FROM reality_internal.external_universe_inquiry_v1 EXCEPT ALL SELECT * FROM before_reapply_ppf_inquiries)
+  ) OR EXISTS(
+   (SELECT * FROM before_reapply_ppf_observations EXCEPT ALL SELECT * FROM reality_internal.external_business_observation_outbox_v1)
+   UNION ALL
+   (SELECT * FROM reality_internal.external_business_observation_outbox_v1 EXCEPT ALL SELECT * FROM before_reapply_ppf_observations)
+  ) THEN RAISE EXCEPTION 'candidate reapply altered exact persisted work'; END IF;
+END $reapply$;
 ROLLBACK;

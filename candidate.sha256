@@ -2,4 +2,4 @@
 8a72d889f8999e1e3d1d63b7e468871b8bb8476822113ea05694ba9d6dd7712e  sql/reality-external-universe-inquiry-v1.sql
 91d18c93eac8d5975894440d2da48a074ea4448fa916a3bda2977a96ecc7f947  sql/reality-ppf-saved-request-deadlines-v1.sql
 fd36c382109c835c8d8e3c389c313f7c273869f66847e48111271eadf8c4efdc  supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
-f2c1a49e0df8364963018949af488b109b365016876ee9624cbdb34d3dda321c  test/reality-ppf-prior-question-roundtrip-v1.pg.sql
+c58b95acded44f76ed718ac8e9cd697042591cb29221e60eb3b59af2b90d17dd  test/reality-ppf-prior-question-roundtrip-v1.pg.sql
