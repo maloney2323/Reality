@@ -1509,6 +1509,9 @@ BEGIN
   'anchor_receipt_sha256',e.evidence_receipt_sha256,
   'decision_receipt_sha256',h.receipt->>'decision_receipt_sha256',
   'known_at',h.receipt->>'recorded_at','findings',h.receipt->'decision'->'findings')
+  ||CASE WHEN jsonb_typeof(h.receipt#>'{decision,inquiry_questions}')='array' THEN
+    CASE WHEN jsonb_array_length(h.receipt#>'{decision,inquiry_questions}') BETWEEN 1 AND 4
+    THEN jsonb_build_object('inquiry_questions',h.receipt#>'{decision,inquiry_questions}') ELSE '{}'::jsonb END ELSE '{}'::jsonb END
  INTO prior
  FROM reality_internal.external_business_observation_outbox_v1 e
  JOIN reality_internal.external_universe_inquiry_v1 h ON h.event_id=e.event_id
@@ -1527,8 +1530,12 @@ BEGIN
    AND h.receipt->>'experience_basis_sha256'=
     'sha256:'||encode(sha256(convert_to(reality_internal.read_ppf_verified_experiences_v1(
      e.owner_id,e.known_at,old_wake.scope_id,old_wake.scope_revision,NULL,NULL,e.source_provider)::text,'UTF8')),'hex')
-   AND CASE WHEN jsonb_typeof(h.receipt->'decision'->'findings')='array'
-       THEN jsonb_array_length(h.receipt->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
+   AND CASE WHEN jsonb_typeof(h.receipt#>'{decision,findings}')='array'
+    THEN jsonb_array_length(h.receipt#>'{decision,findings}') BETWEEN 1 AND 2
+     OR (jsonb_array_length(h.receipt#>'{decision,findings}')=0
+      AND CASE WHEN jsonb_typeof(h.receipt#>'{decision,inquiry_questions}')='array'
+        THEN jsonb_array_length(h.receipt#>'{decision,inquiry_questions}') BETWEEN 1 AND 4 ELSE false END)
+    ELSE false END
  ORDER BY (h.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1;
 
  -- A newer correction advisory is not the original inquiry and not a new observation.
@@ -1539,6 +1546,9 @@ BEGIN
   'decision_receipt_sha256',pnd.receipt->>'decision_receipt_sha256',
   'known_at',pnd.receipt->>'recorded_at','findings',pnd.receipt#>'{decision,findings}',
   'correction_verifier_receipt_sha256',c.receipt_sha256)
+  ||CASE WHEN jsonb_typeof(pnd.receipt#>'{decision,inquiry_questions}')='array' THEN
+    CASE WHEN jsonb_array_length(pnd.receipt#>'{decision,inquiry_questions}') BETWEEN 1 AND 4
+    THEN jsonb_build_object('inquiry_questions',pnd.receipt#>'{decision,inquiry_questions}') ELSE '{}'::jsonb END ELSE '{}'::jsonb END
  INTO corrected_prior
  FROM reality_internal.external_universe_verdict_reconsideration_v1 pnd
  JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=pnd.decision_event_id
@@ -1812,7 +1822,10 @@ BEGIN
   advisory:=jsonb_build_object('owner_id',p_owner,'source_ref',original.source_ref,'read_only',true,
     'execution_authorized',false,'independently_verified',false,'anchor_receipt_sha256',original.evidence_receipt_sha256,
     'decision_receipt_sha256',pending.decision_receipt_sha256,'known_at',previous.receipt->>'recorded_at',
-    'findings',previous.receipt#>'{decision,findings}');
+    'findings',previous.receipt#>'{decision,findings}')
+   ||CASE WHEN jsonb_typeof(previous.receipt#>'{decision,inquiry_questions}')='array' THEN
+    CASE WHEN jsonb_array_length(previous.receipt#>'{decision,inquiry_questions}') BETWEEN 1 AND 4
+    THEN jsonb_build_object('inquiry_questions',previous.receipt#>'{decision,inquiry_questions}') ELSE '{}'::jsonb END ELSE '{}'::jsonb END;
   RETURN base||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT','claim_id',pending.claim_id,
    'model_inquiry_authorized',true,'observations',jsonb_build_array(observed),'prior_findings',advisory);
  END IF;

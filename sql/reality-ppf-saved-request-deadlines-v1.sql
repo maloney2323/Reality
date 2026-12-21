@@ -297,7 +297,10 @@ BEGIN
      'saved_expectation',saved_expectation)),
     'prior_findings',CASE WHEN prior IS NULL THEN NULL ELSE pg_catalog.jsonb_build_object(
      'decision_receipt_sha256',prior->>'decision_receipt_sha256','source_ref',p_ref,
-     'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings') END);
+     'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings')
+      ||CASE WHEN jsonb_typeof(prior#>'{decision,inquiry_questions}')='array' THEN
+    CASE WHEN jsonb_array_length(prior#>'{decision,inquiry_questions}') BETWEEN 1 AND 4
+    THEN jsonb_build_object('inquiry_questions',prior#>'{decision,inquiry_questions}') ELSE '{}'::jsonb END ELSE '{}'::jsonb END END);
  END IF;
  fresh_basis:=NULLIF(pg_catalog.split_part(p_basis,'|',4),'');
  IF fresh_basis IS NULL AND EXISTS(

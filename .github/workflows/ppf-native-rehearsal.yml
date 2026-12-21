@@ -1,0 +1,34 @@
+name: PPF native PostgreSQL rehearsal 20261221
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+permissions:
+  contents: read
+jobs:
+  native-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact candidate SQL inputs
+        run: sha256sum --strict -c candidate.sha256
+      - name: Run the transaction-only fixture in disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/rehearsal:ro" \
+            --entrypoint bash postgres:17 -ceu '
+            install -d -m 700 -o postgres -g postgres /tmp/ppf-data /tmp/ppf-socket
+            gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
+            gosu postgres pg_ctl -D /tmp/ppf-data -o "-h \"\" -k /tmp/ppf-socket" -w start
+            gosu postgres psql -X -h /tmp/ppf-socket -U postgres -d postgres -c "SELECT version()"
+            gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/ppf-socket -U postgres -d postgres \
+              -f /rehearsal/test/reality-ppf-prior-question-roundtrip-v1.pg.sql
+            remaining=$(gosu postgres psql -X -v ON_ERROR_STOP=1 -At -h /tmp/ppf-socket -U postgres -d postgres \
+              -c "SELECT count(*) FROM pg_namespace WHERE nspname = \$\$reality_internal\$\$")
+            test "$remaining" = 0
+            echo "Native PPF SQL rehearsal passed; fixture rolled back."
+          '
