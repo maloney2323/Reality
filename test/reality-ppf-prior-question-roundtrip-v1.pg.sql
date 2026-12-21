@@ -17,7 +17,7 @@ CREATE TABLE public.reality_chat_messages (
 DO $$
 DECLARE
  capability text:=repeat('d',64);
- d text; inquiry jsonb; evidence jsonb; previous jsonb; next_event uuid; third_event uuid; option_sha text; before_budget integer; owner uuid:='10000000-0000-0000-0000-000000000001';
+ d text; visible_d text; visible_act jsonb; visible_inquiry jsonb; inquiry jsonb; evidence jsonb; previous jsonb; next_event uuid; third_event uuid; option_sha text; before_budget integer; owner uuid:='10000000-0000-0000-0000-000000000001';
  channel uuid:='10000000-0000-0000-0000-000000000002';
  connection uuid:='10000000-0000-0000-0000-000000000003';
  hash text:='sha256:'||repeat('a',64);
@@ -173,6 +173,26 @@ BEGIN
   'intake_packet','rsp:'||repeat('a',32),'output_packet','rsp:'||repeat('b',32),
   'intake_transformation','tr:'||repeat('c',32),'output_transformation','tr:'||repeat('d',32),
   'output_sha256','sha256:'||encode(sha256(convert_to(to_json(d)::text,'UTF8')),'hex')));
+ -- A genuine finding is visible to its owner, and disappears when authorization is revoked.
+ -- Exercise it through the real record/read functions, then roll back this branch of the fixture.
+ BEGIN
+  visible_d:=(d::jsonb||jsonb_build_object('findings',jsonb_build_array(
+    jsonb_build_object('statement','The saved arrival window changed.','evidence_ids',jsonb_build_array('evidence_1')))))::text;
+  visible_act:=act||jsonb_build_object('decision_text',visible_d,'decision_sha256',
+   'sha256:'||encode(sha256(convert_to(visible_d,'UTF8')),'hex'),'advisory_signal',
+    act->'advisory_signal'||jsonb_build_object('output_sha256',
+     'sha256:'||encode(sha256(convert_to(to_json(visible_d)::text,'UTF8')),'hex')));
+  visible_inquiry:=reality_internal.external_universe_inquiry_v1('record',visible_act);
+  IF visible_inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+   OR (public.reality_read_owner_external_universe_advisories_v1(owner)#>>'{items,0,decision_receipt_sha256}')
+      IS DISTINCT FROM visible_inquiry->>'decision_receipt_sha256'
+  THEN RAISE EXCEPTION 'authorized owner Chat lost the saved finding'; END IF;
+  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+  IF public.reality_read_owner_external_universe_advisories_v1(owner)->'items' IS DISTINCT FROM '[]'::jsonb
+  THEN RAISE EXCEPTION 'owner Chat surfaced advice after grant revocation'; END IF;
+  RAISE EXCEPTION USING ERRCODE='ZX002', MESSAGE='rollback Chat-finding fixture';
+ EXCEPTION WHEN SQLSTATE 'ZX002' THEN NULL;
+ END;
  inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
  IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
   OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'
@@ -181,14 +201,9 @@ BEGIN
  IF has_function_privilege('authenticated','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
   OR has_function_privilege('anon','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
   OR NOT has_function_privilege('service_role','public.reality_read_owner_external_universe_advisories_v1(uuid)','EXECUTE')
-  OR (public.reality_read_owner_external_universe_advisories_v1(owner)#>>'{items,0,decision_receipt_sha256}')
-     IS DISTINCT FROM inquiry->>'decision_receipt_sha256'
-  OR public.reality_read_owner_external_universe_advisories_v1(gen_random_uuid())->'items'<>'[]'::jsonb
- THEN RAISE EXCEPTION 'owner Chat projection lost exact receipt or crossed owner scope'; END IF;
- UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
- IF public.reality_read_owner_external_universe_advisories_v1(owner)->'items'<>'[]'::jsonb
- THEN RAISE EXCEPTION 'owner Chat surfaced advice after grant revocation'; END IF;
- UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+  OR public.reality_read_owner_external_universe_advisories_v1(owner)->'items' IS DISTINCT FROM '[]'::jsonb
+  OR public.reality_read_owner_external_universe_advisories_v1(gen_random_uuid())->'items' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'question-only advisory became a Chat finding or crossed owner scope'; END IF;
  previous:=inquiry;
  PERFORM pg_catalog.pg_sleep(0.002);
  INSERT INTO reality_internal.external_business_observation_outbox_v1
