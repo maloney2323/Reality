@@ -505,7 +505,7 @@ DO $grants$ BEGIN
  IF has_function_privilege('authenticated','public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'CUSTOMER_ROLE_CAN_CLAIM_INSTALL';END IF;
 END $grants$;
-\if :{?governed_wake_contract}
+-- Exercise release of the attested worker lease.
 ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1
  ADD COLUMN operating_lane text NOT NULL DEFAULT 'NORMAL_SIGNED_SHIFT';
 CREATE TABLE reality_internal.fixture_settlement_handoff_log(kind text NOT NULL,shift_id uuid);
@@ -516,11 +516,10 @@ CREATE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shi
  RETURNS void LANGUAGE sql AS 'INSERT INTO reality_internal.fixture_settlement_handoff_log VALUES (''qualified_input'',p_shift)';
 CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift uuid)
  RETURNS void LANGUAGE sql AS 'INSERT INTO reality_internal.fixture_settlement_handoff_log VALUES (''wake_scan'',p_shift)';
-\i :governed_wake_contract
+\ir ../sql/reality-qualified-release-wake.sql
 CREATE TRIGGER fixture_exact_settlement_release AFTER UPDATE OF released_at
  ON reality_internal.governed_preview_shift_worker_leases_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
-\endif
 -- Disposable PostgreSQL only. Simulate the authenticated session, never the approval.
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS
