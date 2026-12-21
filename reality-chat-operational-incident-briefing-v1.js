@@ -429,6 +429,13 @@
    const id=window.realityActiveConversationId?.();
    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id||''))
     throw Error('OWNER_CONVERSATION_SCOPE_UNVERIFIED');
+   discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',
+    'Discovery readback unavailable until the current evidence loads.'));
+   githubReview.hidden=true;githubReview.replaceChildren();
+   discovery.hidden=false;
+   if(discovery.parentNode!==thread)thread.append(discovery);
+   // An unavailable incident feed must not hide an independently scoped owner review.
+   void showGithubReview(id);
    const result=await fetch(
     '/api/reality/personal-chat?conversation_id='+encodeURIComponent(id)+
      '&incident_readback=1',{
@@ -639,11 +646,10 @@
     }
     const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
     if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;
-    if(!fingerprint)discovery.open=false;
+    if(!fingerprint&&githubReview.hidden)discovery.open=false;
     seenDiscovery=fingerprint;
     discovery.hidden=false;
     if(discovery.parentNode!==thread)thread.append(discovery);
-    void showGithubReview(id);
    }
    const feed=data?.operational_incidents_readback;
    if(!result.ok||data.ok!==true||
