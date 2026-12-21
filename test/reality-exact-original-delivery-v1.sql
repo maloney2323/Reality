@@ -32,7 +32,7 @@ CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  PRIMARY KEY(shift_id,original_work_id,condition_kind),
  CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind='QUALIFIER_PROOF_CHANGED'));
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
- worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
+ worker_run_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
  running_release_sha text,registered_capabilities text[],recorded_at timestamptz);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
  claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz,claimed_at timestamptz);
@@ -43,7 +43,7 @@ CREATE TABLE reality_internal.governed_employee_shifts_v1(
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,provider_alias_observed_at timestamptz,
- claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text,provider_alias_observed_deployment_id text,approval_receipt_sha256 text,expires_at timestamptz NOT NULL);
+ claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text,provider_alias_observed_deployment_id text,approval_receipt_sha256 text,expires_at timestamptz NOT NULL, UNIQUE(claim_id), UNIQUE(shift_id,release_sha,capability_key,scheduled_alias));
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO service_role;
@@ -943,18 +943,29 @@ BEGIN
    SET released_at=pg_catalog.clock_timestamp() WHERE claim_id=l;
   UPDATE reality_internal.final_loop_resume_conditions_v1 SET continuity_head_sha256=later_head,continuity_revision=4
    WHERE original_work_id=work AND owner_id=o AND shift_id=s;
+  BEGIN
   INSERT INTO reality_internal.governed_worker_release_approvals_v1(
    claim_id,owner_id,shift_id,release_sha,state,provider_alias_observed_at,claimed_at,capability_key,runtime_scope,
    scheduled_alias,provider_alias_observed_deployment_id,approval_receipt_sha256,expires_at)
   VALUES(later_release,o,s,release_sha,'CLAIMED_ONCE',clock_timestamp(),now(),action,
    cfg||jsonb_build_object('exact_original_delivery_stage','SETTLE','continuity_head_sha256',later_head,
     'continuity_revision',4),'fixture','fixture',digest,clock_timestamp()+interval '2 minutes');
+   RAISE EXCEPTION 'DUPLICATE_RELEASE_REACCEPTED';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  -- A distinct synthetic deployment may only read the durable return.
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1(
+   claim_id,owner_id,shift_id,release_sha,state,provider_alias_observed_at,claimed_at,capability_key,runtime_scope,
+   scheduled_alias,provider_alias_observed_deployment_id,approval_receipt_sha256,expires_at)
+  VALUES(later_release,o,s,repeat('4',40),'CLAIMED_ONCE',clock_timestamp(),now(),action,
+   cfg||jsonb_build_object('exact_original_delivery_stage','SETTLE','continuity_head_sha256',later_head,
+    'continuity_revision',4,'target_deployment_id','fixture-later'),'fixture','fixture-later',digest,clock_timestamp()+interval '2 minutes');
   INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
    VALUES(later_lease,'preview-governed-employee-shift-worker',null,now()+interval '1 minute',now());
   INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(later_run,'STARTED',null,clock_timestamp());
   INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
    worker_run_id,owner_id,shift_id,release_claim_id,worker_lease_id,running_release_sha,registered_capabilities,recorded_at)
-  VALUES(later_run,o,s,later_release,later_lease,release_sha,ARRAY[action],clock_timestamp());
+  VALUES(later_run,o,s,later_release,later_lease,repeat('4',40),ARRAY[action],clock_timestamp());
   INSERT INTO reality_internal.final_loop_resume_events_v1(
    event_id,owner_id,shift_id,original_work_id,source_ref,state,signal_next_action,
    governed_wake_worker_run_id,release_continuation_claim_id,governed_wake_request_id,governed_wake_queued_at,
@@ -968,6 +979,13 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM<>'EXACT_ORIGINAL_DELIVERY_SCOPE_UNVERIFIED' THEN RAISE; END IF;
  END;
+  BEGIN
+   UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='different' WHERE claim_id=later_release;
+   PERFORM public.reality_reconcile_exact_general_original_universe_return_v1(later_event,later_run,later_lease,receipt,digest);
+   RAISE EXCEPTION 'WRONG_DEPLOYMENT_ACCEPTED';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM<>'EXACT_ORIGINAL_DELIVERY_SCOPE_UNVERIFIED' THEN RAISE; END IF;
+  END;
   resumed:=public.reality_reconcile_exact_general_original_universe_return_v1(later_event,later_run,later_lease,receipt,digest);
   IF NOT coalesce(resumed @> jsonb_build_object('status','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT',
    'shift_id',s,'original_work_id',work,'universe_return_event_id',saved_return,'return_appended',false,
