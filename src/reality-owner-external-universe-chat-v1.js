@@ -45,10 +45,23 @@ async function readAdvisories({session,db,call=shiftRpc,now=Date.now}={},selecte
      findings:current.findings};
    }else{
     const reviewed=validateAdvisoryChecks(d.advisory_review,d,clock);
-    if(!reviewed)return false;
+    const prior=row.superseded_decision_receipt_sha256;
+    if(prior!==undefined&&(!digest.test(prior)||prior===row.decision_receipt_sha256))return null;
+    // The applied correction link comes only from the authenticated,
+    // independently verified Ledger join, not from any model output field.
+    if(!reviewed&&prior===undefined)return false;
+    if(!reviewed) return {correction_notice_only:true,summary_only:true,
+     superseded_decision_receipt_sha256:prior,source_ref:row.source_ref,known_at:row.known_at,
+     evidence_receipt_sha256:row.evidence_receipt_sha256,decision_receipt_sha256:row.decision_receipt_sha256,
+     reason:'An independent outcome corrected the basis of an earlier advisory. Revised reasoning is not available in this notice.',
+     question_or_suggestion:null,findings:[],...flags};
     const labels={RELATIONSHIP_HYPOTHESIS:'Possible relationship',CONDITIONAL_POSSIBILITY:'Conditional possibility',
      MATERIAL_UNCERTAINTY:'Unresolved uncertainty'};
+    const brief=row.source_ref==='provider:github-work:maloney2323/Reality'&&reviewed.customer_brief;
     presentation={summary_only:true,valid_until:reviewed.valid_until,
+     ...(brief?{reviewed_brief:{status:'REVIEWED_NOT_INDEPENDENTLY_VERIFIED',
+      finding:brief.finding,implication:brief.implication,uncertainty:brief.uncertainty,
+      cited_evidence_count:brief.evidence_ids.length}}:{}),
      ...(selectedReceipt===row.decision_receipt_sha256&&reviewed.comparisons.length?{reviewed_basis:{
       status:'RECORDED_ADVISORY_COMPARISON_NOT_INDEPENDENTLY_VERIFIED',
       comparisons:reviewed.comparisons.map(({required,available})=>({required,available}))
@@ -94,5 +107,5 @@ export async function readExactSelectedDiscovery({session,db,receipt,call,now}={
  if(!digest.test(receipt??''))return null;
  const feed=await readAdvisories({session,db,call,now},receipt);
  const matches=feed?.items.filter(x=>x.decision_receipt_sha256===receipt)??[];
- return matches.length===1&&!matches[0].record_check_only?matches[0]:null;
+ return matches.length===1&&!matches[0].record_check_only&&!matches[0].correction_notice_only?matches[0]:null;
 }

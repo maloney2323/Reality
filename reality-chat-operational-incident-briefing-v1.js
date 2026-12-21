@@ -363,13 +363,15 @@
     a.firstCapture==='QUEUED'?'First GitHub capture queued. Discovery is not confirmed yet.':
     a.firstCapture==='READY'?'Consent recorded. Start below when you’re ready.':
     'Consent recorded. This did not start the trial.':'Consent withdrawn. It cannot start or continue this trial.');
+   const reviewedScope=a.advisory_review_scope==='REVIEW_EXACT_CAPTURE_V1';
    githubReview.replaceChildren(node('strong','','Approve the isolated GitHub discovery scope'),
     node('p','','Read only public issues and pull requests in maloney2323/Reality, up to 20 of each. Compact public excerpts and your optional follow-up on a saved finding may be sent to OpenAI gpt-5.4-2026-03-05. The shared limit for discovery and its Chat follow-up is $1 total, at most eight calls. No repository writes, private logs, other repositories, or shifts.'),
+    node('p','',reviewedScope?'This includes one evidence review of a finding from the exact capture under the same $1 cap. It does not allow a new investigation or a reconsideration call.':'This older scope does not authorize the advisory review required for a new run.'),
     node('p','rx-owner-incidents-caption','Expires '+when(a.expires_at)+'. This does not install or activate anything.'),message);
    githubReview.hidden=false;
    if(a.state==='PENDING')discovery.open=true;
    if(a.state==='REVOKED')return;
-   if(a.state==='APPROVED'&&a.firstCapture==='READY'){
+   if(reviewedScope&&a.state==='APPROVED'&&a.firstCapture==='READY'){
     const start=node('button','rx-owner-incidents-refresh','Start one GitHub discovery run');
     start.type='button';
     start.addEventListener('click',async()=>{
@@ -390,7 +392,7 @@
     });
     githubReview.append(start);
    }
-   for(const action of a.state==='PENDING'?['approve','revoke']:['revoke']){
+   for(const action of a.state==='PENDING'&&reviewedScope?['approve','revoke']:['revoke']){
     const button=node('button','rx-owner-incidents-refresh',action==='approve'?'Approve this exact scope':a.state==='PENDING'?'Decline':'Withdraw consent');
     button.type='button';
     button.addEventListener('click',async()=>{
@@ -456,10 +458,26 @@
     if(available){
       for(const item of proof.items){
        const card=node('article','rx-owner-incident');
+       if(item.correction_notice_only===true){
+        card.append(node('strong','','Earlier advisory corrected'),node('p','',item.reason));
+        const correction=node('details','rx-owner-incident-details');
+        correction.append(node('summary','','Correction evidence'),
+         node('p','','Previous decision receipt: '+item.superseded_decision_receipt_sha256),
+         node('p','','Independent correction receipt: '+item.evidence_receipt_sha256),
+         node('p','','Revised advisory receipt: '+item.decision_receipt_sha256));
+        card.append(correction);discoveryItems.append(card);continue;
+       }
        card.append(node('strong','',item.record_check_only?'Record comparison · no physical action':
         item.summary_only?'Unverified finding':'Unverified suggestion'),
         node('p','',item.question_or_suggestion||(item.summary_only?'Recommendation text withheld.':'No additional action suggested.')),
         node('p','',item.reason));
+       const brief=item.reviewed_brief;
+       if(brief?.status==='REVIEWED_NOT_INDEPENDENTLY_VERIFIED'&&
+          [brief.finding,brief.implication,brief.uncertainty].every(s=>typeof s==='string'&&s.trim()&&s.length<=220)){
+        card.append(node('strong','','What Reality found'),node('p','',brief.finding),
+         node('strong','','Why it matters'),node('p','',brief.implication),
+         node('strong','','What is uncertain'),node('p','',brief.uncertainty));
+       }
        if(item.summary_only&&Number.isInteger(item.question_count)&&item.question_count>0)
         card.append(node('p','','Open questions considered: '+item.question_count+'. No additional reads authorized.'));
        const courses=item.conditional_courses;

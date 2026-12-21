@@ -556,7 +556,9 @@ export function projectStandalonePriorAdvisory({findings,sourceRef,receipt,known
 // classification as permission to direct physical work or change inventory.
 export function validateAdvisoryChecks(value,decision,clock){
  const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys;
- if(!exact(value,'alternatives,comparisons,conflicts,constraints,freshness,safety,valid_until')||
+ const briefKeys='alternatives,comparisons,conflicts,constraints,customer_brief,freshness,safety,valid_until';
+ const displayBrief=Object.hasOwn(value??{},'customer_brief');
+ if(!exact(value,displayBrief?briefKeys:'alternatives,comparisons,conflicts,constraints,freshness,safety,valid_until')||
     value.safety!=='NO_PHYSICAL_DIRECTION'||value.conflicts!=='ACCOUNTED_FOR'||
     value.constraints!=='SUPPORTED'||value.freshness!=='CURRENT_FOR_USE'||
     value.alternatives!==(decision.conditional_courses?'DISTINCT':'NOT_APPLICABLE')||
@@ -573,9 +575,22 @@ export function validateAdvisoryChecks(value,decision,clock){
      pair.required>pair.available)return null;
   comparisons.push(Object.freeze({evidence_id:pair.evidence_id,required:pair.required,available:pair.available}));
  }
+ let brief;
+ if(displayBrief){
+  const v=value.customer_brief;
+  const boundedDisplay=(x,max)=>typeof x==='string'&&x===x.trim()&&x.length>=8&&x.length<=max&&
+   !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>]/.test(x);
+  if(!exact(v,'evidence_ids,finding,implication,uncertainty')||
+    !boundedDisplay(v.finding,200)||!boundedDisplay(v.implication,220)||!boundedDisplay(v.uncertainty,180)||
+    !Array.isArray(v.evidence_ids)||!v.evidence_ids.length||v.evidence_ids.length>4||
+    new Set(v.evidence_ids).size!==v.evidence_ids.length||
+    !v.evidence_ids.every(id=>decision.evidence_ids.includes(id)&&(decision.findings??[]).some(f=>f.evidence_ids.includes(id))))
+   return null;
+  brief=Object.freeze({finding:v.finding,implication:v.implication,uncertainty:v.uncertainty,evidence_ids:Object.freeze([...v.evidence_ids])});
+ }
  return Object.freeze({safety:value.safety,freshness:value.freshness,conflicts:value.conflicts,
   constraints:value.constraints,alternatives:value.alternatives,valid_until:value.valid_until,
-  comparisons:Object.freeze(comparisons)});
+  comparisons:Object.freeze(comparisons),...(brief?{customer_brief:brief}:{})});
 }
 
 // Only saved decisions may carry review metadata. Canonical property order

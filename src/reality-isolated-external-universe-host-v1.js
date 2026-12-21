@@ -168,15 +168,20 @@ export async function configureIsolatedExternalUniverse({
   // An opt-in reviewer uses the existing trial meter and can see only the
   // admitted inquiry. The exact native allowance is checked before any review.
   const hostedDraftReview=env.REALITY_ISOLATE_PPF_DRAFT_REVIEW==='1'&&Boolean(trialCalls);
+  const reviewIsCurrent=async request=>{
+   if(!hostedDraftReview)return false;
+   const current=await githubEvidenceIntake.invokeLedger('reconsider_ready',request);
+   return current?.status==='UNIVERSE_DRAFT_REVIEW_CURRENT'&&current.event_id===request.event_id&&
+    current.owner_id===request.owner_id&&current.claim_id===request.claim_id&&
+    current.basis_sha256===request.basis_sha256&&Date.parse(current.expires_at)>now();
+  };
+  const admitReasoning=githubEvidenceIntake?request=>
+   request.source_ref!==GITHUB_COLLECTION||reviewIsCurrent(request):undefined;
   const draftReview=githubEvidenceIntake&&(hostedDraftReview||typeof draftReviewer==='function')?{
    review:async(input,request)=>{
     if(input.scope.source_ref!==GITHUB_COLLECTION)return {status:'RETAIN'};
     if(!hostedDraftReview)return draftReviewer(input);
-    const current=await githubEvidenceIntake.invokeLedger('reconsider_ready',request);
-    if(current?.status!=='UNIVERSE_DRAFT_REVIEW_CURRENT'||current.event_id!==request.event_id||
-       current.owner_id!==request.owner_id||current.claim_id!==request.claim_id||
-       current.basis_sha256!==request.basis_sha256||!(Date.parse(current.expires_at)>now()))
-     return {status:'RETAIN'};
+    if(!await reviewIsCurrent(request))return {status:'UNCERTAIN'};
     return reviewStandaloneUniverseDraft({evidence:input.evidence,proposal:input.proposal,...trialCalls});
    },
    claim:request=>githubEvidenceIntake.invokeLedger('reconsider_claim',request),
@@ -271,7 +276,7 @@ export async function configureIsolatedExternalUniverse({
    return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
   }:undefined;
   return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,employeeSaveContinuation,publishEmployeeEvidence:employee?.publish??undefined,
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,publishEmployeeEvidence:employee?.publish??undefined,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),

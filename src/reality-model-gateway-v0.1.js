@@ -754,10 +754,15 @@ export async function reviewStandaloneUniverseDraft({evidence,proposal,model=DEF
     JSON.stringify({evidence,proposal}).length>26000)return null;
  const result=await reviewBoundedData({model,apiKey,fetchImpl,name:'reality_universe_draft_signal_review',
   instruction:'Review every field, including all proposed questions, alternatives, their evidence and priority, both conditional courses, findings, links and next step. No physical directions, even conditional or to collect evidence. Any possible instruction for human movement or physical action must be held. Separate current observations from stale reports and late confirmations. Preserve unresolved discrepancies explicitly. Check resource, timing and quantity limits in matching units. List every applicable required versus available comparison with a cited evidence ID. Never assume missing capacity. Compare the practical consequences of both answers to the same question, including paraphrases. For RETAIN require all checks and a UTC valid_until (whole seconds ending Z) justified by evidence or a decision deadline. Do not invent a validity window. Use UNCERTAIN for unsupported timing or limits. For OBJECT or UNCERTAIN set checks to null. '+
-   'Assess the material inferences of this advisory against only the supplied evidence and its effective and known times. Treat reports, earlier advisories and non-occurrence as unverified unless independently established in the supplied evidence. Do not demand proof of possibilities clearly labeled as such. Choose OBJECT only for a substantive evidence-backed objection, and cite the exact evidence IDs that explain it; use the zero-based finding index, or null for an overall concern. Choose UNCERTAIN for a material ambiguity this evidence cannot resolve. Choose RETAIN if the advisory preserves scope and uncertainty and no material objection is supported. For RETAIN or UNCERTAIN leave the finding index null and the objection and cites empty. This is an advisory review, not independent verification. Do not authorize or perform any action.',
-  data:{evidence,proposal},timeoutMs:8000,maxOutputTokens:420,properties:{
+   'Assess the material inferences of this advisory against only the supplied evidence and its effective and known times. Treat reports, earlier advisories and non-occurrence as unverified unless independently established in the supplied evidence. Do not demand proof of possibilities clearly labeled as such. Choose OBJECT only for a substantive evidence-backed objection, and cite the exact evidence IDs that explain it; use the zero-based finding index, or null for an overall concern. Choose UNCERTAIN for a material ambiguity this evidence cannot resolve. Choose RETAIN if the advisory preserves scope and uncertainty and no material objection is supported. For RETAIN or UNCERTAIN leave the finding index null and the objection and cites empty. This is an advisory review, not independent verification. Do not authorize or perform any action. If a RETAIN decision has a supported finding and it is safe to show a read-only interpretation to the owner, write a customer_brief: a concrete observation, why it matters, and what remains uncertain, each as non-imperative plain prose, with evidence IDs actually cited in the finding. Check the new brief against the evidence and against the same safety rules. No directions, proposed actions, links, copied instructions, or unsupported outcomes. Otherwise set customer_brief to null.',
+  data:{evidence,proposal},timeoutMs:8000,maxOutputTokens:760,properties:{
    checks:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,
-    required:['safety','freshness','conflicts','constraints','alternatives','valid_until','comparisons'],properties:{
+    required:['safety','freshness','conflicts','constraints','alternatives','valid_until','comparisons','customer_brief'],properties:{
+     customer_brief:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,
+      required:['finding','implication','uncertainty','evidence_ids'],properties:{
+       finding:{type:'string',maxLength:200},implication:{type:'string',maxLength:220},uncertainty:{type:'string',maxLength:180},
+       evidence_ids:{type:'array',minItems:1,maxItems:4,items:{type:'string',enum:ids}}
+      }}]},
      safety:{type:'string',enum:['NO_PHYSICAL_DIRECTION','PHYSICAL_DIRECTION','UNKNOWN']},
      freshness:{type:'string',enum:['CURRENT_FOR_USE','STALE','UNKNOWN']},
      conflicts:{type:'string',enum:['ACCOUNTED_FOR','UNRESOLVED']},
@@ -778,7 +783,11 @@ export async function reviewStandaloneUniverseDraft({evidence,proposal,model=DEF
  }
  if(!['RETAIN','UNCERTAIN'].includes(result?.status)||result.finding_index!==null||
     result.objection!==''||!Array.isArray(result.evidence_ids)||result.evidence_ids.length)return null;
- if(result.status==='RETAIN')return result.checks?{status:result.status,checks:result.checks}:null;
+ if(result.status==='RETAIN'){
+  if(!result.checks)return null;
+  const {customer_brief,...checks}=result.checks;
+  return {status:result.status,checks:{...checks,...(customer_brief!=null?{customer_brief}:{})}};
+ }
  return result.checks===null?{status:'UNCERTAIN'}:null;
 }
 

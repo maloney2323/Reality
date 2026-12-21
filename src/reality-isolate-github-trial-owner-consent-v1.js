@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {githubTrialSourceExclusive,readPpfOpenAiTrial,PPF_TRIAL_MODEL} from './reality-isolate-ppf-openai-trial-v1.js';
 export const GITHUB_OWNER_TRIAL_SCOPE='PPF-GITHUB-OWNER-TRIAL-01';
+const exactReview='REVIEW_EXACT_CAPTURE_V1';
 const project='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -33,6 +34,7 @@ export async function githubOwnerTrialConsent({session,db,action,fingerprint=nul
   (state.approval_receipt!==null&&!sha.test(state.approval_receipt??'')))return null;
  return Object.freeze({kind:GITHUB_OWNER_TRIAL_SCOPE,repository:'maloney2323/Reality',repository_id:'1388852445',
   model:PPF_TRIAL_MODEL,maximum_usd:'1.00',scope_fingerprint:state.scope_fingerprint,
+  advisory_review_scope:state.advisory_review_scope===exactReview?exactReview:null,
   expires_at:state.expires_at,state:state.state,approval_receipt:state.approval_receipt,
   trial_started:false,provider_called:false,installation_authorized:false});
 }
@@ -40,7 +42,7 @@ export async function githubOwnerTrialConsent({session,db,action,fingerprint=nul
 // This explicit start is separate from consent. No locator comes from the browser.
 export async function githubOwnerTrialFirstPublish({session,db,fingerprint,mode,call,configureHost,
  env=process.env}={}){
- if(!['read','start'].includes(mode)||!sha.test(fingerprint??'')||
+ if(env.REALITY_ISOLATE_PPF_DRAFT_REVIEW!=='1'||!['read','start'].includes(mode)||!sha.test(fingerprint??'')||
   typeof call!=='function'||db?.project!==project||db.url!=='https://'+project+'.supabase.co'||
   db.strictSecrets!==true||!uuid.test(session?.user_id??''))return null;
  const boundSession=ownSessionDigest(session);

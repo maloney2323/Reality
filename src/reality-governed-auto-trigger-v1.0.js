@@ -776,7 +776,7 @@ export async function readExactUniverseInquiryEvidence({
 }
 
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,claimReconsideration,recheckReconsideration,reviewDraft,review,selectEvidence,readFreshEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,recheckReconsideration,reviewDraft,admitReasoning,review,selectEvidence,readFreshEvidence,now=Date.now
 }={}){
  let recordOnly=false;
  const hold=status=>Object.freeze({status,execution_authorized:false,...(recordOnly?{record_check_only:true}:{})});
@@ -1030,6 +1030,14 @@ export async function stimulateStandaloneUniverse({
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  let result=initial,selected=null;
+ const seal=r=>r.forecastOffer?digest([scope,r.rows,r.options,selected,r.experienceBasis,r.forecastOffer]):
+  selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
+ const initialBasis=seal(initial);
+ const ready=async basis=>admitReasoning===undefined||
+  typeof admitReasoning==='function'&&await admitReasoning(Object.freeze({...request,basis_sha256:basis}))===true;
+ // The restricted trial must not spend on selection or generation
+ // unless the owner-facing advisory can also be reviewed.
+ if(!initial.recordCheck&&!await ready(initialBasis))return hold('UNIVERSE_DRAFT_REVIEW_NOT_ADMITTED');
  if(initial.options.length){
   const pick=await (selectEvidence??selectStandaloneUniverseEvidence)({evidence:initial.rows,
     universePPF:projectStandaloneInquiryHorizons(initial.rows),options:initial.options.map(c=>({
@@ -1046,9 +1054,8 @@ export async function stimulateStandaloneUniverse({
   }
  }
  const {rows}=result;
- const seal=r=>r.forecastOffer?digest([scope,r.rows,r.options,selected,r.experienceBasis,r.forecastOffer]):
-  selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
+ if(!result.recordCheck&&basis!==initialBasis&&!await ready(basis))return hold('UNIVERSE_DRAFT_REVIEW_NOT_ADMITTED');
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
  const followUp=selected?related[result.anchorCount-1]:null;
  // An authorized later read of the same source can change the present
