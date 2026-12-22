@@ -30,7 +30,7 @@ CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,next_qualified_action text,
  unresolved_proof_gates jsonb,proposed_transition text,state text,last_signaled_receipt_sha256 text,updated_at timestamptz,
  PRIMARY KEY(shift_id,original_work_id,condition_kind),
- CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind='QUALIFIER_PROOF_CHANGED'));
+ CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN ('QUALIFIER_PROOF_CHANGED','VERIFIED_DIAGNOSTIC_TEST_PREPARATION')));
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
  worker_run_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
  running_release_sha text,registered_capabilities text[],recorded_at timestamptz);
@@ -59,7 +59,8 @@ GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 -- the installed qualifier's full evidence joins. Mock only the database
 -- continuity identity and current-demand reader (the provider/qualifier output).
 ALTER TABLE reality_internal.governed_employee_completion_warrants_v1 ADD COLUMN mode text;
-ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN predispatch_delivery_recovery_receipt jsonb;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN predispatch_delivery_recovery_receipt jsonb,
+ ADD COLUMN governed_wake_nonce uuid, ADD COLUMN parent_continuation_stage text, ADD COLUMN ledger_return_condition_sha256 text;
 ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
 ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN operating_lane text;
 CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
@@ -67,6 +68,8 @@ CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
  source_ref text,independent_review_receipt_sha256 text,maintenance_kind text,phase text,
  independent_frozen_test_receipt_sha256 text,exact_install_approval_receipt_sha256 text,repaired_capability_receipt_sha256 text,
  original_job_completed boolean,production_changed boolean,installation_authorized_by_discovery boolean,external_action_authorized_by_discovery boolean);
+ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1 ADD COLUMN recovery_state text DEFAULT 'READY_FOR_BUILD',
+ ADD COLUMN frozen_test_build jsonb, ADD COLUMN claimed_shift_id uuid, ADD COLUMN build_attempt_receipts jsonb DEFAULT '[]'::jsonb;
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
  incident_id uuid,owner_id uuid,shift_id uuid,investigation_receipt_sha256 text,independent_reviewer text,
  evidence_sha256 text,evidence_key text,source_evidence jsonb,phase text,kind text,assigned_function_id text,reviewer_function_id text);
@@ -82,10 +85,14 @@ $d$;
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 \ir ../sql/start-job-authority-reference.sql
 \ir ../sql/isolate-diagnostic-test-qualification.sql
+\ir ../sql/isolate-diagnostic-test-stage.sql
+GRANT UPDATE ON reality_internal.final_loop_resume_events_v1 TO service_role;
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
  rel uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
+ prep_rel uuid:=gen_random_uuid(); prep_ev uuid; nonce uuid:=gen_random_uuid(); prep_worker uuid:=gen_random_uuid(); prep_lease uuid:=gen_random_uuid();
+ prep_sha text:=repeat('d',40); prep_scope jsonb;
  work text:='work:'||repeat('b',32); h text:='sha256:'||repeat('a',64);
  src text:='https://github.com/maloney2323/Reality/issues/901'; sha text:=repeat('c',40);
  verdict jsonb; review text; source_ev jsonb; evhash text; warrant_scope jsonb; entry jsonb; proof jsonb; digest text; actions text[];
@@ -108,7 +115,7 @@ BEGIN
  'frozen_test_window_starts_at',now_at-interval '30 minutes','private_only',true,'installation_authorized',false,'production_changed',false)));
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(sh,o,h,now_at-interval '30 minutes',NULL,now_at-interval '1 hour',now_at+interval '1 hour');
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(sh,o,h,'ACTIVE',warrant_scope,'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS');
- INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 VALUES(maint,o,sh,h,work,src,review,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','BLOCKED_NEEDS_OWNER_AUTHORITY',NULL,NULL,NULL,false,false,false,false);
+ INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1(incident_id,owner_id,origin_shift_id,investigation_receipt_sha256,original_customer_work_id,source_ref,independent_review_receipt_sha256,maintenance_kind,phase,independent_frozen_test_receipt_sha256,exact_install_approval_receipt_sha256,repaired_capability_receipt_sha256,original_job_completed,production_changed,installation_authorized_by_discovery,external_action_authorized_by_discovery) VALUES(maint,o,sh,h,work,src,review,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','BLOCKED_NEEDS_OWNER_AUTHORITY',NULL,NULL,NULL,false,false,false,false);
  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1 VALUES(maint,o,sh,h,'reviewer',evhash,'fixture-current',source_ev,
  'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','investigator','independent-reviewer');
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(maint,o,sh,work,src,review,h,'reviewer','SOURCE_MATCHED_NEEDS_FROZEN_TEST',sha,sha,ev,h,worker,now_at-interval '2 minutes',verdict);
@@ -138,6 +145,51 @@ BEGIN
  PERFORM set_config('fixture.identity','wrong',true);
  IF reality_internal.read_qualified_diagnostic_test_scope_v1(sh,work,review) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DB_QUALIFIED';END IF;
  PERFORM set_config('fixture.identity','matched',true);
+ RESET ROLE;
+ -- Simulate the separately signed and independently observed preparation
+ -- release as a persisted fixture. Production must obtain this from the
+ -- existing signed release controller; the stage function cannot create it.
+ prep_scope:=jsonb_build_object('target_environment','ISOLATED_PREVIEW','runtime_database_project_ref','txqgqqievsttobujcsli','target_deployment_id','dpl_prep',
+ 'diagnostic_only',true,'diagnostic_test_preparation_v1',true,'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,
+ 'independent_gateway_ci_verified',true,'independent_diagnostic_ci_verified',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
+ 'diagnostic_incident_id',maint,'diagnostic_evidence_sha256',evhash,'original_work_id',work,'source_ref',src,
+ 'release_sha',prep_sha,'release_ref','fixture/prep','scheduled_alias','prep.vercel.app','owner_id',o,'shift_id',sh,'grant_receipt_sha256',digest,
+ 'diagnostic_review_receipt_sha256',review,'continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',4);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,
+ proposal_fingerprint,state,expires_at,approved_at,approval_receipt_sha256,claim_id,claimed_at,runtime_scope,provider_alias_observed_at,provider_alias_observed_deployment_id,
+ independent_isolation_proof_sha256)
+ VALUES(o,sh,'prep.vercel.app',prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','sha256:'||repeat('e',64),'CLAIMED_ONCE',now_at+interval '15 minutes',
+ now_at-interval '30 seconds',h,prep_rel,now_at-interval '20 seconds',prep_scope,now_at-interval '10 seconds','dpl_prep',h);
+ IF reality_internal.stage_diagnostic_test_preparation_v1(rel) IS NOT NULL THEN RAISE EXCEPTION 'REVIEW_RELEASE_REUSED_FOR_TEST';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope||jsonb_build_object('grant_receipt_sha256',h) WHERE claim_id=prep_rel;
+ IF reality_internal.stage_diagnostic_test_preparation_v1(prep_rel) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_GRANT_STAGED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope WHERE claim_id=prep_rel;
+ prep_ev:=reality_internal.stage_diagnostic_test_preparation_v1(prep_rel);
+ IF prep_ev IS NULL OR prep_ev IS DISTINCT FROM reality_internal.stage_diagnostic_test_preparation_v1(prep_rel)
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION' AND original_work_id=work)<>1
+ THEN RAISE EXCEPTION 'EXACT_TEST_PREPARATION_NOT_STAGED_ONCE';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=1,governed_wake_queued_at=clock_timestamp(),governed_wake_nonce=nonce WHERE event_id=prep_ev;
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(prep_lease,'preview-governed-employee-shift-worker',NULL,now_at+interval '10 minutes',now_at-interval '5 seconds');
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(prep_worker,'STARTED',NULL,clock_timestamp(),'FIXTURE_SIGNED_PREPARATION');
+ SET LOCAL ROLE service_role;
+ IF reality_internal.claim_diagnostic_test_preparation_event_v1(o,sh,prep_ev,gen_random_uuid(),prep_sha,prep_worker,prep_lease,h) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_NONCE_CLAIMED';END IF;
+ RESET ROLE;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ SET LOCAL ROLE service_role;
+ IF reality_internal.claim_diagnostic_test_preparation_event_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h) IS NOT NULL THEN RAISE EXCEPTION 'REVOKED_PREPARATION_CLAIMED';END IF;
+ RESET ROLE;
+ IF (SELECT governed_wake_worker_run_id FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=prep_ev) IS NOT NULL THEN RAISE EXCEPTION 'REVOKED_EVENT_CONSUMED';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE claim_id=prep_lease;
+ SET LOCAL ROLE service_role;
+ IF reality_internal.claim_diagnostic_test_preparation_event_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h) IS NOT NULL THEN RAISE EXCEPTION 'EXPIRED_PREPARATION_LEASE_CLAIMED';END IF;
+ RESET ROLE;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=now_at+interval '10 minutes' WHERE claim_id=prep_lease;
+ SET LOCAL ROLE service_role;
+ proof:=reality_internal.claim_diagnostic_test_preparation_event_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h);
+ IF proof IS DISTINCT FROM observed_result OR reality_internal.claim_diagnostic_test_preparation_event_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h) IS NOT NULL
+ THEN RAISE EXCEPTION 'PREPARATION_CLAIM_OR_DUPLICATE_FAILED: %',proof;END IF;
+ RAISE NOTICE 'PASS signed diagnostic test successor staged once and claimed once; review release reuse, wrong grant, nonce, revocation and expired lease denied';
  RESET ROLE;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
  SET LOCAL ROLE service_role;
