@@ -26,7 +26,7 @@ class Element {
  setAttribute(key,value){this[key]=value;}
  all(){return [this,...this.children.flatMap(x=>x.all())];}
 }
-function setup({pending=proof(), read, loadIncident=false,signedIn=true}={}){
+function setup({pending=proof(), read, loadIncident=false,signedIn=true,incident={ok:true}}={}){
  const wrap=new Element(),thread=new Element(),auth=new Element(), events={},requests=[],observers=[],timers=[];
  const messages=[new Element('article'),new Element('article')];
  messages[0].textContent='My chat message';messages[1].textContent='Existing Reality reply';
@@ -53,7 +53,7 @@ function setup({pending=proof(), read, loadIncident=false,signedIn=true}={}){
    }
    if(url.includes('incident_readback')){
     if(!loadIncident)throw new Error('incident reader unavailable');
-    return response({ok:true});
+    return response(incident);
    }
    throw new Error('Unexpected action: '+url);
   }};
@@ -129,4 +129,29 @@ test('a stale response cannot show the owner card in a different conversation',a
  await flush();page.change('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
  done(response({github_trial_review:proof()}));await flush();
  assert.equal(page.review(),undefined);
+});
+
+const exactHold=()=>({disposition:'NO_SUPPORTED_FINDING',review_status:'UNCERTAIN',source_ref:'provider:github-work:maloney2323/Reality',
+ evidence_receipt_sha256:'sha256:'+'b'.repeat(64),reviewed_at:new Date(Date.now()-1000).toISOString(),
+ additional_evidence:'NO_AUTHORIZED_READ_OPTION',execution_authorized:false,independently_verified:false,learning_recorded:false});
+
+test('held discovery is one inline read-only message even if the separate incident and advisory feeds are empty',async()=>{
+ const p=setup({loadIncident:true,incident:{ok:true,conversation_id:conversation,universe_discovery_holds:[exactHold()]}});
+ await flush();
+ const hold=p.thread.children.find(x=>x.id==='realityGithubDiscoveryHoldMessage');
+ assert.ok(hold);assert.match(hold.className,/bubble bot/);
+ assert.ok(p.find('Reality · Discovery held'));
+ assert.ok(p.find('The final review remained uncertain. This run had no authorized follow-up read.'));
+ assert.equal(p.thread.scrollTop,541);
+ assert(p.requests.every(([,method])=>method==='GET'));
+ p.rerender();await flush();assert.equal(p.thread.children.filter(x=>x===hold).length,1);
+ p.logout();await flush();assert.equal(p.thread.children.includes(hold),false);
+});
+
+test('hold does not surface for stale active conversation or an unverified authorization flag',async()=>{
+ for(const [id,h] of [['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',exactHold()],[conversation,{...exactHold(),learning_recorded:true}]]){
+  const p=setup({loadIncident:true,incident:{ok:true,conversation_id:id,universe_discovery_holds:[h]}});
+  await flush();
+  assert.equal(p.thread.children.some(x=>x.id==='realityGithubDiscoveryHoldMessage'),false);
+ }
 });

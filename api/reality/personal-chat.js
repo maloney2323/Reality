@@ -1,3 +1,4 @@
+import {readOwnerDiscoveryHolds} from '../../src/reality-owner-discovery-hold-v1.js';
 import {githubOwnerTrialConsent,githubOwnerTrialFirstPublish,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from '../../src/reality-isolate-ppf-openai-trial-v1.js';
 import {prepareSavedWorkFollowUp} from '../../src/reality-chat-universe-cognitive-projection-v1.js';
@@ -284,16 +285,20 @@ export default async function handler(req,res){
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
    const db=resolvePrivateConversationDatabase(session);
-   const [incident,discovery]=await Promise.allSettled([readOwnerOperationalIncidentChatBriefing({session,db}),
-    req.headers?.['sec-fetch-site']==='cross-site'||Object.keys(req.query).some(k=>!['incident_readback','conversation_id'].includes(k))?
-     null:readOwnerExternalUniverseAdvisories({session,db})]);
+   const authorizedReadback=req.headers?.['sec-fetch-site']!=='cross-site'&&
+    !Object.keys(req.query).some(k=>!['incident_readback','conversation_id'].includes(k));
+   const [incident,discovery,held]=await Promise.allSettled([readOwnerOperationalIncidentChatBriefing({session,db}),
+    authorizedReadback?readOwnerExternalUniverseAdvisories({session,db}):null,
+    authorizedReadback?readOwnerDiscoveryHolds({session,db,call:shiftRpc}):null]);
    const advisories=discovery.status==='fulfilled'?discovery.value:null;
-   if(incident.status==='rejected'&&!advisories)throw incident.reason;
+   const holds=held.status==='fulfilled'?held.value:null;
+   if(incident.status==='rejected'&&!advisories&&!holds?.length)throw incident.reason;
    const result=incident.status==='fulfilled'?incident.value:null;
    return res.status(200).json({
     ok:true,conversation_id:conversationId,
     operational_incidents_readback:result,
     universe_discovery_readback:advisories,
+    universe_discovery_holds:holds,
     execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false
    });

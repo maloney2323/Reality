@@ -78,6 +78,21 @@
   if(githubReview.parentNode!==thread)thread.append(githubReview);
  };
  new MutationObserver(attachGithubReview).observe(thread,{childList:true});
+ const githubHold=node('article','bubble bot rx-owner-incident');
+ githubHold.id='realityGithubDiscoveryHoldMessage';
+ githubHold.hidden=true;
+ let holdConversation=null;
+ const clearGithubHold=()=>{
+  holdConversation=null;githubHold.hidden=true;githubHold.replaceChildren();
+  if(githubHold.parentNode===thread)thread.removeChild(githubHold);
+ };
+ const attachGithubHold=()=>{
+  if(githubHold.hidden)return;
+  if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==holdConversation){clearGithubHold();return;}
+  if(githubHold.parentNode!==thread)thread.append(githubHold);
+ };
+ new MutationObserver(attachGithubHold).observe(thread,{childList:true});
+
  discovery.append(discoveryHeading,discoveryItems);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
@@ -169,7 +184,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){githubReviewGeneration++;githubReviewRead=null;clearGithubReview();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){githubReviewGeneration++;githubReviewRead=null;clearGithubReview();clearGithubHold();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -463,6 +478,7 @@
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
+  let holdReadbackProcessed=false;
   discovery.hidden=true;discoveryItems.replaceChildren();
   try{
    const id=window.realityActiveConversationId?.();
@@ -489,6 +505,33 @@
     discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',available?
       'Only saved advisory records from current authorized sources. No claim about what is missing outside those records.':
       'Discovery readback unavailable. Nothing about broader business conditions is inferred.'));
+    // A held review is a separate historical status, never an advisory,
+    // customer brief, or new permission to read evidence or start work.
+    const holds=data.conversation_id===id&&Array.isArray(data.universe_discovery_holds)&&
+      data.universe_discovery_holds.length<=5?data.universe_discovery_holds:[];
+    const heldCards=[];
+    for(const h of holds){
+     if(!['NO_SUPPORTED_FINDING','DRAFT_WITHHELD'].includes(h?.disposition)||
+      h.review_status!=='UNCERTAIN'||h.source_ref!=='provider:github-work:maloney2323/Reality'||
+      !/^sha256:[a-f0-9]{64}$/.test(h.evidence_receipt_sha256??'')||
+      !Number.isFinite(Date.parse(h.reviewed_at))||Date.parse(h.reviewed_at)>Date.now()||
+      h.additional_evidence!=='NO_AUTHORIZED_READ_OPTION'||h.execution_authorized!==false||
+      h.independently_verified!==false||h.learning_recorded!==false)continue;
+     const held=node('article','rx-owner-incident');
+     held.append(node('strong','','Reality · Discovery held'),
+      node('p','',h.disposition==='NO_SUPPORTED_FINDING'?
+       'The sampled GitHub evidence did not support an operational finding.':
+       'The draft did not clear the final Governed Signal Cleaner.'),
+      node('p','','The final review remained uncertain. This run had no authorized follow-up read.'),
+      node('p','rx-owner-incidents-caption','Source: maloney2323/Reality · Reviewed '+when(h.reviewed_at)),
+      node('p','rx-owner-incidents-caption','Evidence receipt: '+h.evidence_receipt_sha256),
+      node('p','rx-owner-incidents-caption','No finding, independent verification, learning, or action was released.'));
+     heldCards.push(held);
+    }
+    if(heldCards.length){
+     holdConversation=id;githubHold.replaceChildren(...heldCards);githubHold.hidden=false;attachGithubHold();
+    }else clearGithubHold();
+    holdReadbackProcessed=true;
     if(available){
       for(const item of proof.items){
        const card=node('article','rx-owner-incident');
@@ -892,6 +935,7 @@
     'No operational incident is currently recorded in this owner-scoped worker ledger. Other systems are not assumed healthy.';
    if(!feed.count)cards.replaceChildren();
   }catch{
+   if(!holdReadbackProcessed)clearGithubHold();
    if(discovery.parentNode!==thread||!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();}
    status.textContent='Reality cannot independently read its current operational incident status. No recovery or repair is assumed.';
    activeStatus.textContent='Current blockers unknown · recovery evidence unavailable.';
