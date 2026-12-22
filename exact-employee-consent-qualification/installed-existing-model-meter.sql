@@ -146,3 +146,36 @@ BEGIN
  WHERE event_id=p_event;
  RETURN jsonb_build_object('state',p_state);
 END $function$;
+CREATE OR REPLACE FUNCTION reality_internal.enforce_isolate_github_trial_owner_binding_v1()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE consent reality_internal.isolate_github_trial_owner_reviews_v1%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.trial_id,OLD.owner_id,OLD.deployment_id,OLD.capability_sha256,OLD.approved_at,OLD.expires_at)
+      IS DISTINCT FROM
+     (NEW.trial_id,NEW.owner_id,NEW.deployment_id,NEW.capability_sha256,NEW.approved_at,NEW.expires_at)
+    OR (OLD.revoked_at IS NOT NULL AND OLD.revoked_at IS DISTINCT FROM NEW.revoked_at) THEN
+   RAISE EXCEPTION 'Existing trial authority is immutable';
+  END IF;
+  RETURN NEW;
+ END IF;
+ -- A concurrent withdrawal serializes with this exact insertion. No authorization
+ -- is inherited from named release approval, session state, or an environment flag.
+ SELECT * INTO consent FROM reality_internal.isolate_github_trial_owner_reviews_v1
+  WHERE trial_id=NEW.trial_id AND owner_id=NEW.owner_id AND deployment_id=NEW.deployment_id
+  FOR SHARE;
+ IF NOT FOUND OR consent.approval_receipt_sha256 IS NULL OR consent.revoked_at IS NOT NULL
+  OR consent.approved_at<>NEW.approved_at OR NEW.approved_at>clock_timestamp()
+  OR consent.expires_at<NEW.expires_at OR NEW.expires_at<=clock_timestamp()
+  OR NEW.reserved_microusd<>0 OR NEW.reserved_calls<>0
+  OR NEW.reserved_input_tokens<>0 OR NEW.reserved_output_tokens<>0 THEN
+  RAISE EXCEPTION 'Exact active GitHub trial owner consent required';
+ END IF;
+ RETURN NEW;
+END $function$;
+CREATE TRIGGER isolate_github_trial_owner_binding_v1 BEFORE INSERT OR UPDATE OF
+ trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at,revoked_at
+ ON reality_internal.isolate_ppf_openai_trial_v1 FOR EACH ROW EXECUTE FUNCTION reality_internal.enforce_isolate_github_trial_owner_binding_v1();

@@ -174,9 +174,22 @@ BEGIN
  IF public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'universe',NULL,h_one,NULL,100) IS NOT NULL
  THEN RAISE EXCEPTION 'UNAPPROVED_MODEL_PREFLIGHT'; END IF;
  SELECT approved_at+interval '1 microsecond' INTO approval_time FROM reality_internal.isolate_employee_evidence_consent_v1 WHERE checkpoint_id=stage_id;
+ -- Only seed historical spend in this disposable database.
+ ALTER TABLE reality_internal.isolate_ppf_openai_trial_v1 DISABLE TRIGGER isolate_github_trial_owner_binding_v1;
  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at,
   reserved_microusd,reserved_calls,reserved_input_tokens,reserved_output_tokens)
  VALUES(gen_random_uuid(),own,dep,evidence,t-interval '25 minutes',t-interval '1 minute',900000,6,2000,2000);
+ ALTER TABLE reality_internal.isolate_ppf_openai_trial_v1 ENABLE TRIGGER isolate_github_trial_owner_binding_v1;
+ BEGIN
+  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at,
+  exact_employee_checkpoint_id,exact_employee_reasoning_approval_sha256)
+  VALUES(trial,own,dep,'sha256:'||encode(sha256(convert_to(budgetcap,'UTF8')),'hex'),approval_time,t+interval '15 minutes',stage_id,evidence);
+  RAISE EXCEPTION 'Evidence-only consent did not block trial insertion';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'Exact active Work model approval required' THEN RAISE; END IF;
+ END;
+ UPDATE reality_internal.isolate_employee_evidence_consent_v1 SET model_trial_id=trial,
+  model_approved_at=approval_time,model_approval_receipt_sha256=evidence WHERE checkpoint_id=stage_id;
  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at,
   exact_employee_checkpoint_id,exact_employee_reasoning_approval_sha256)
  VALUES(trial,own,dep,'sha256:'||encode(sha256(convert_to(budgetcap,'UTF8')),'hex'),approval_time,t+interval '15 minutes',stage_id,evidence);
