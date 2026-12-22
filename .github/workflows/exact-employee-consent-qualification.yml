@@ -15,13 +15,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 44b43d399352aac56cd8fa8895035f5c76fc74cc
+          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
           path: review-app
           persist-credentials: false
       - name: Validate the signed Chat adapter without granting anything
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = 44b43d399352aac56cd8fa8895035f5c76fc74cc
+          test "$(git rev-parse HEAD)" = faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
           node --check api/reality/personal-chat.js
           node --check src/reality-external-universe-inquiry-queue-v1.js
           node --check src/reality-isolated-external-universe-host-v1.js
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 44b43d399352aac56cd8fa8895035f5c76fc74cc
+          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
           path: review-app
           persist-credentials: false
       - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 44b43d399352aac56cd8fa8895035f5c76fc74cc
+          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
           path: review-app
           persist-credentials: false
       - name: Test the actual native shift wake and exact worker claim
@@ -95,4 +95,38 @@ jobs:
           gosu postgres initdb -D /tmp/shift-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
           gosu postgres pg_ctl -D /tmp/shift-db -o "-h \"\" -k /tmp/shift-socket" -w start
           gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/shift-socket -U postgres -d postgres -f /review/test/same-shift-native-claim.pg.sql
+          '
+
+  work-status-owner-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          path: review-app
+          persist-credentials: false
+      - name: Verify Work presentation and reject unverified counts
+        run: |
+          cp exact-employee-consent-qualification/work-operational-status.test.js review-app/test/
+          cd review-app
+          node --check api/reality/personal-governed-employee-shift.js
+          node --check reality-chat-employee-shift-card-v1.js
+          node --check reality-unified-shell-v1.js
+          node --test test/work-operational-status.test.js
+      - name: Test native owner-scoped counts without expanding permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work-proof/sql work-proof/test
+          cp exact-employee-consent-qualification/work-operational-status.pg.sql work-proof/test/
+          cp review-app/sql/reality-isolate-owner-work-qualification-status-v1.sql work-proof/sql/
+          docker run --rm --network none -v "$PWD/work-proof:/review:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/work-db /tmp/work-socket
+          gosu postgres initdb -D /tmp/work-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/work-db -o "-h \"\" -k /tmp/work-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/work-socket -U postgres -d postgres -f /review/test/work-operational-status.pg.sql
           '
