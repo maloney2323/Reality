@@ -165,7 +165,7 @@ BEGIN
  proposal_fingerprint,expires_at,runtime_scope,independent_isolation_proof_sha256,previous_release_sha,previous_release_ref,independent_ci_run_id)
  VALUES(o,sh,'prep.vercel.app',prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','sha256:'||repeat('e',64),now_at+interval '15 minutes',
  prep_scope,h,sha,'fixture/review',42) RETURNING request_id INTO prep_request;
- IF public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep') IS NOT NULL THEN RAISE EXCEPTION 'UNAPPROVED_DELIVERY';END IF;
+ IF public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep') IS NOT NULL THEN RAISE EXCEPTION 'UNAPPROVED_DELIVERY';END IF;
  SET LOCAL ROLE authenticated;
  PERFORM set_config('request.jwt.claim.role','authenticated',true);
  PERFORM set_config('fixture.uid',o::text,true);
@@ -175,7 +175,7 @@ BEGIN
  approval:=public.reality_claim_governed_signed_worker_release_v1(o,sh,prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','prep.vercel.app',sha,'fixture/review',42);
  IF approval->>'status' IS DISTINCT FROM 'EXACT_SIGNED_CAPABILITY_DELIVERY_CLAIMED' THEN RAISE EXCEPTION 'RELEASE_CLAIM_FAILED: %',approval;END IF;
  prep_rel:=(approval->>'claim_id')::uuid;
- IF public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_wrong') IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DEPLOYMENT_STAGED';END IF;
+ IF public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_wrong') IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DEPLOYMENT_STAGED';END IF;
  BEGIN
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id='dpl_prep' WHERE claim_id=prep_rel;
   RAISE EXCEPTION 'DIRECT_OBSERVATION_ALLOWED';
@@ -188,7 +188,7 @@ BEGIN
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope||jsonb_build_object('grant_receipt_sha256',h) WHERE claim_id=prep_rel;
  SET LOCAL ROLE service_role;
  BEGIN
-  PERFORM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+  PERFORM public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
   RAISE EXCEPTION 'WRONG_GRANT_STAGED';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'ISOLATE_DIAGNOSTIC_TEST_DELIVERY_NOT_STAGED' THEN RAISE;END IF;
@@ -201,7 +201,7 @@ BEGIN
  VALUES(conflict_ev,sh,o,work,src,'SHADOW_PENDING','QUALIFIER_PROOF_CHANGED');
  SET LOCAL ROLE service_role;
  BEGIN
-  PERFORM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+  PERFORM public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
   RAISE EXCEPTION 'DELIVERY_CONFLICT_NOT_DETECTED';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'ISOLATE_DIAGNOSTIC_TEST_DELIVERY_NOT_STAGED' THEN RAISE;END IF;
@@ -210,10 +210,10 @@ BEGIN
  RESET ROLE;
  DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=conflict_ev;
  SET LOCAL ROLE service_role;
- delivery:=public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+ delivery:=public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
  prep_ev:=(delivery->>'event_id')::uuid;
  IF delivery->>'status' IS DISTINCT FROM 'ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'
- OR prep_ev IS NULL OR delivery IS DISTINCT FROM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep')
+ OR prep_ev IS NULL OR delivery IS DISTINCT FROM public.reality_record_isolate_diagnostic_test_delivery_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep')
  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION' AND original_work_id=work)<>1
  THEN RAISE EXCEPTION 'EXACT_TEST_PREPARATION_NOT_STAGED_ONCE: %',delivery;END IF;
  RAISE NOTICE 'PASS actual owner approval and signed release claim; atomic observed delivery rolls back on staging conflict and recovers same event after lost reply';

@@ -8,7 +8,8 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $delivery$
 DECLARE a record; e uuid; d jsonb;
 BEGIN
  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NULL;END IF;
- SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ BEGIN
+ SELECT * INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.release_sha=p_release_sha
  AND r.release_ref=p_release_ref AND r.scheduled_alias=p_scheduled_alias
  AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND r.state='CLAIMED_ONCE'
@@ -17,7 +18,8 @@ BEGIN
  AND r.runtime_scope @> '{"target_environment":"ISOLATED_PREVIEW","runtime_database_project_ref":"txqgqqievsttobujcsli","diagnostic_only":true,"diagnostic_test_preparation_v1":true}'::jsonb
  AND r.runtime_scope->>'target_deployment_id'=p_deployment_id
  FOR UPDATE;
- IF NOT FOUND THEN RETURN NULL;END IF;
+ EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+ END;
  -- Serialize with revocation and shift closure. Read the live warrant again
  -- inside the same transaction, not a cached qualification from the route.
  PERFORM 1 FROM reality_internal.governed_employee_shifts_v1 s
@@ -31,11 +33,13 @@ BEGIN
   -- write or a new wake. A revoked or superseded approval cannot advance.
   d:=reality_internal.read_diagnostic_test_release_scope_v1(a.claim_id);
   IF d IS NULL OR a.provider_alias_observed_deployment_id IS DISTINCT FROM p_deployment_id THEN RETURN NULL;END IF;
-  SELECT event_id INTO e FROM reality_internal.final_loop_resume_events_v1
+  BEGIN
+  SELECT event_id INTO STRICT e FROM reality_internal.final_loop_resume_events_v1
   WHERE release_continuation_claim_id=a.claim_id AND signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
   AND owner_id=p_owner_id AND shift_id=p_shift_id AND original_work_id=d->>'original_work_id'
   AND source_receipt_sha256=d->>'review_receipt_sha256';
-  IF NOT FOUND THEN RETURN NULL;END IF;
+  EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+  END;
  ELSE
   IF a.provider_alias_observed_deployment_id IS NOT NULL THEN RETURN NULL;END IF;
   UPDATE reality_internal.governed_worker_release_approvals_v1
@@ -52,7 +56,7 @@ BEGIN
 END $delivery$;
 REVOKE ALL ON FUNCTION reality_internal.record_isolate_diagnostic_test_delivery_v1(uuid,uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.record_isolate_diagnostic_test_delivery_v1(uuid,uuid,text,text,text,text) TO service_role;
-CREATE OR REPLACE FUNCTION public.reality_record_review_release_alias_observation_v1(
+CREATE OR REPLACE FUNCTION public.reality_record_isolate_diagnostic_test_delivery_v1(
  p_owner_id uuid,p_shift_id uuid,p_release_sha text,p_release_ref text,p_scheduled_alias text,p_deployment_id text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $rpc$
 BEGIN
@@ -60,5 +64,5 @@ BEGIN
  RETURN reality_internal.record_isolate_diagnostic_test_delivery_v1(
  p_owner_id,p_shift_id,p_release_sha,p_release_ref,p_scheduled_alias,p_deployment_id);
 END $rpc$;
-REVOKE ALL ON FUNCTION public.reality_record_review_release_alias_observation_v1(uuid,uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.reality_record_review_release_alias_observation_v1(uuid,uuid,text,text,text,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_record_isolate_diagnostic_test_delivery_v1(uuid,uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_isolate_diagnostic_test_delivery_v1(uuid,uuid,text,text,text,text) TO service_role;

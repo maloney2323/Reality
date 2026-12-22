@@ -251,3 +251,4 @@ ROLLBACK;
 \ir reality-exact-original-delivery-v1.sql
 \ir isolate.sql
 \ir isolate-diagnostic-test-qualification.sql
+\ir isolate-diagnostic-test-produced-release.pg.sql
