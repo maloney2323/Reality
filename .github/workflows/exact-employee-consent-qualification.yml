@@ -15,13 +15,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          ref: cd58ab7e59a012e35b6e06d71ea243d9d82af168
           path: review-app
           persist-credentials: false
       - name: Validate the signed Chat adapter without granting anything
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          test "$(git rev-parse HEAD)" = cd58ab7e59a012e35b6e06d71ea243d9d82af168
           node --check api/reality/personal-chat.js
           node --check src/reality-external-universe-inquiry-queue-v1.js
           node --check src/reality-isolated-external-universe-host-v1.js
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          ref: cd58ab7e59a012e35b6e06d71ea243d9d82af168
           path: review-app
           persist-credentials: false
       - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          ref: cd58ab7e59a012e35b6e06d71ea243d9d82af168
           path: review-app
           persist-credentials: false
       - name: Test the actual native shift wake and exact worker claim
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: faa12d7309ed4ad523d3ff2d73c3e48a8c6b6e59
+          ref: cd58ab7e59a012e35b6e06d71ea243d9d82af168
           path: review-app
           persist-credentials: false
       - name: Verify Work presentation and reject unverified counts
@@ -116,7 +116,7 @@ jobs:
           node --check api/reality/personal-governed-employee-shift.js
           node --check reality-chat-employee-shift-card-v1.js
           node --check reality-unified-shell-v1.js
-          node --test test/work-operational-status.test.js
+          node --test test/work-operational-status.test.js test/reality-customer-work-shift-card-v1.test.js
       - name: Test native owner-scoped counts without expanding permissions
         shell: bash
         run: |
