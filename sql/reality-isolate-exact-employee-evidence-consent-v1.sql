@@ -145,7 +145,13 @@ BEGIN
  END IF;
  RETURN jsonb_build_object('status',state,'checkpoint_id',c.checkpoint_id,'fingerprint',fingerprint,
   'source_ref',c.source_ref,'expires_at',c.expires_at,'approval_receipt_sha256',c.approval_receipt_sha256,
-  'evidence_only',true,'model_authorized',false,'execution_authorized',false,'installation_authorized',false);
+  'evidence_only',true,'model_authorized',false,'execution_authorized',false,'installation_authorized',false)
+ ||CASE WHEN state='APPROVED_EXACT_SOURCE_PENDING_PUBLICATION'
+   THEN jsonb_build_object('publication_status',CASE WHEN e.published_at IS NULL THEN 'PENDING' ELSE 'PUBLISHED' END)
+    ||CASE WHEN p_action='approve' THEN jsonb_build_object('delivery',jsonb_build_object(
+      'kind','EXTERNAL_BUSINESS_OBSERVATION','owner_id',p_owner,'source_ref',e.source_ref,
+      'event_id',e.event_id,'evidence_receipt_sha256',e.evidence_receipt_sha256)) ELSE '{}'::jsonb END
+   ELSE '{}'::jsonb END;
 END $handoff$;
 REVOKE ALL ON FUNCTION public.reality_isolate_employee_evidence_consent_v1(uuid,text,text,text,text)
  FROM PUBLIC,anon,authenticated,service_role;

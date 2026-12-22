@@ -517,7 +517,7 @@
    const canWithdraw=currentWindow&&a.status==='APPROVED_EXACT_SOURCE_PENDING_PUBLICATION';
    const status=node('p','rx-owner-incidents-caption',
     mayApprove?'Waiting for your approval to use this exact saved Work observation.':
-    canWithdraw?'Approved for this evidence only. Publication is pending.':
+    canWithdraw?(a.publication_status==='PUBLISHED'?'Approved for this evidence only. The evidence was sent to Universe.':'Approved for this evidence only. Publication is pending.'):
     a.status==='STALE_EVIDENCE'?'The saved evidence changed, so this request cannot be approved.':
     a.status==='WITHDRAWN'?'Consent was withdrawn.':'This evidence request is not currently available for approval.');
    employeeReview.replaceChildren(node('strong','','Reality · Evidence access request'),
@@ -534,7 +534,7 @@
     employeePending=true;button.disabled=true;
     try{
      const r=await decode(await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
-      signal:AbortSignal.timeout(6000),headers:{'content-type':'application/json'},
+      signal:AbortSignal.timeout(25000),headers:{'content-type':'application/json'},
       body:JSON.stringify({action:mayApprove?'approve':'withdraw',scope_fingerprint:a.fingerprint})}));
      if(!r||r.checkpoint_id!==a.checkpoint_id)throw Error('EVIDENCE_APPROVAL_NOT_CONFIRMED');
      render(r);

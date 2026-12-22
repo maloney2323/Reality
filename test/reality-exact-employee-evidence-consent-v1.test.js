@@ -36,3 +36,26 @@ test('a changed fingerprint or broadened authority does not pass readback',async
  for(const patch of [{fingerprint:'sha256:'+'e'.repeat(64)},{execution_authorized:true},{model_authorized:true}])
   assert.equal(await exactEmployeeEvidenceConsent({...input,call:async()=>({...shape,status:'PENDING',...patch})}),null);
 });
+
+test('approval automatically publishes exactly the broker event and retries a lost reply without exposing it',async()=>{
+ const event={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:owner,event_id:'10000000-0000-4000-8000-000000000004',
+  source_ref:'provider:reality-employee-work:'+'5'.repeat(64),evidence_receipt_sha256:'sha256:'+'6'.repeat(64)};
+ const pending={...shape,status:'APPROVED_EXACT_SOURCE_PENDING_PUBLICATION',approval_receipt_sha256:'sha256:'+'b'.repeat(64),
+  publication_status:'PENDING',delivery:event};
+ let calls=0;
+ const input={env,session,db,action:'approve',fingerprint,call:async()=>pending,configureHost:async()=>({
+  publishEmployeeEvidence:async n=>{
+   assert.deepEqual(n,event);
+   if(++calls===1)throw Error('lost reply');
+   return {status:'EXACT_EMPLOYEE_EVENT_PUBLISHED',delivery:event,execution_authorized:false};
+  }})};
+ const reply=await exactEmployeeEvidenceConsent(input);
+ assert.equal(calls,2);
+ assert.equal(reply.publication_status,'PUBLISHED');
+ assert.equal(reply.delivery,undefined);
+ for(const patch of [{action:'read',fingerprint:null},{action:'withdraw'},{call:async()=>({...pending,delivery:{...event,owner_id:checkpoint}})}]){
+  const blocked=await exactEmployeeEvidenceConsent({...input,...patch});
+  assert.equal(blocked?.publication_status,'PENDING');
+ }
+ assert.equal(calls,2);
+});

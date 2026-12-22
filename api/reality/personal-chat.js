@@ -188,8 +188,8 @@ export default async function handler(req,res){
    return res.status(capture.status==='QUEUED'?200:capture.status==='QUEUE_SEND_UNCONFIRMED'?503:409)
     .json({ok:capture.status==='QUEUED',capture});
   }
-  // Owner-only, same-origin, exact evidence scope. Nothing in this
-  // branch can fetch a provider, enqueue a worker, or authorize work.
+  // Owner-only exact evidence scope. Approval can publish that existing
+  // event in the no-model host only; it cannot start work or fetch a provider.
   if(req.query?.employee_evidence_consent!==undefined){
    const sameOrigin=req.headers?.['sec-fetch-site']!=='cross-site';
    const read=req.method==='GET'&&sameOrigin;
@@ -201,7 +201,8 @@ export default async function handler(req,res){
    if(req.query.employee_evidence_consent!=='1'||Object.keys(req.query).length!==1||(!read&&!post))
     fail('CHAT_EXACT_EMPLOYEE_EVIDENCE_CONSENT_UNAVAILABLE',404);
    const review=await exactEmployeeEvidenceConsent({session,db:resolvePrivateConversationDatabase(session),
-    action:read?'read':req.body.action,fingerprint:read?null:req.body.scope_fingerprint,call:shiftRpc});
+    action:read?'read':req.body.action,fingerprint:read?null:req.body.scope_fingerprint,call:shiftRpc,
+    configureHost:async options=>(await import('../../src/reality-isolated-external-universe-host-v1.js')).configureIsolatedExternalUniverse(options)});
    if(!review)fail('CHAT_EXACT_EMPLOYEE_EVIDENCE_CONSENT_UNAVAILABLE',404);
    return res.status(200).json({ok:true,employee_evidence_consent:review});
   }
