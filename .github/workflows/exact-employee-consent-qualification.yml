@@ -1,0 +1,65 @@
+name: Exact employee consent and continuity evidence join
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: ["exact-employee-consent-qualification/**",".github/workflows/exact-employee-consent-qualification.yml"]
+permissions:
+  contents: read
+jobs:
+  exact-employee-consent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b541eaf196541d92392776b1f6ca41272eea00ed
+          path: review-app
+          persist-credentials: false
+      - name: Validate the signed Chat adapter without granting anything
+        run: |
+          cd review-app
+          test "$(git rev-parse HEAD)" = b541eaf196541d92392776b1f6ca41272eea00ed
+          node --check api/reality/personal-chat.js
+          node --test test/reality-exact-employee-evidence-consent-v1.test.js
+      - name: Rehearse exact initial consent and release of the same pending evidence in native PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source-rehearsal/sql source-rehearsal/test
+          cp exact-employee-consent-qualification/employee-exact.pg.sql exact-employee-consent-qualification/installed-employee-definitions.sql source-rehearsal/test/
+          cp review-app/sql/reality-isolate-exact-employee-evidence-consent-v1.sql source-rehearsal/sql/
+          docker run --rm --network none -v "$PWD/source-rehearsal:/review:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/emp-db /tmp/emp-socket
+          gosu postgres initdb -D /tmp/emp-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/emp-db -o "-h \"\" -k /tmp/emp-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/emp-socket -U postgres -d postgres -f /review/test/employee-exact.pg.sql
+          '
+  exact-verdict-to-later-universe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b541eaf196541d92392776b1f6ca41272eea00ed
+          path: review-app
+          persist-credentials: false
+      - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp exact-employee-consent-qualification/retained-native-verdict.pg.sql review-app/test/
+          cp exact-employee-consent-qualification/native-verdict-next-universe.test.js review-app/test/
+          mkdir -m 777 fixture-output
+          docker run --rm --network none -v "$PWD/review-app:/review:ro" -v "$PWD/fixture-output:/output" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/exp-db /tmp/exp-socket
+          gosu postgres initdb -D /tmp/exp-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/exp-db -o "-h \"\" -k /tmp/exp-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/exp-socket -U postgres -d postgres -f /review/test/retained-native-verdict.pg.sql
+          '
+          REALITY_VERIFIER_FIXTURE_OUT="$PWD/fixture-output/verified-experience.json" node --test review-app/test/native-verdict-next-universe.test.js
