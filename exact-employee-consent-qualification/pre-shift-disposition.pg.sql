@@ -48,16 +48,16 @@ DECLARE
 BEGIN
  FOREACH state IN ARRAY ARRAY['ACT','DEFER','HOLD','NO_ACTION'] LOOP
   i:=i+1;e:=gen_random_uuid();ve:=gen_random_uuid();scope:=gen_random_uuid();grant_id:=gen_random_uuid();
-  raw:='https://github.com/maloney2323/Reality/issues/'||(187+i)::text;
+  raw:='https://github.com/maloney2323/Reality/issues/'||(900000+i)::text;
   external:='provider:github-actions:maloney2323/Reality:fixture-'||i::text;
   target:='provider:reality-qualification:fixture-'||i::text;
   rev:='sha256:'||repeat(i::text,64);event_receipt:='sha256:'||repeat('3',64);
   provider_receipt:='sha256:'||repeat('4',64);proof:='sha256:'||repeat('5',64);
   digest:='sha256:'||repeat('6',64);sig:='sha256:'||repeat('7',64);
   INSERT INTO reality_internal.employee_discovery_observations_v1(owner_id,source_identity,source_ref,evidence_sha256,disposition)
-   VALUES(own,'github:issue:'||(187+i)::text,raw,rev,'NEEDS_CURRENT_VALIDATION');
+   VALUES(own,'github:issue:'||(900000+i)::text,raw,rev,'NEEDS_CURRENT_VALIDATION');
   INSERT INTO reality_internal.external_business_observation_outbox_v1 VALUES
-   (e,own,'reality-employee-work','provider:reality-employee-work:'||encode(sha256(convert_to('github:issue:'||(187+i)::text,'UTF8')),'hex'),
+   (e,own,'reality-employee-work','provider:reality-employee-work:'||encode(sha256(convert_to('github:issue:'||(900000+i)::text,'UTF8')),'hex'),
     rev,event_receipt,at_time,'A neutral operational observation, not a diagnosis');
   INSERT INTO reality_internal.external_observation_source_scope_v1 VALUES (e,own,event_receipt,scope,rev,at_time,expiry,NULL);
   INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,source_scope_id,source_scope_revision,grant_activated_at,receipt)
@@ -113,17 +113,17 @@ BEGIN
  END LOOP;
  got:=public.reality_read_owner_current_pre_shift_acts_v1(own);
  IF jsonb_array_length(got->'items') IS DISTINCT FROM 1 OR (got#>>'{items,0,source_ref}') IS DISTINCT FROM
- 'https://github.com/maloney2323/Reality/issues/188'
+ 'https://github.com/maloney2323/Reality/issues/900001'
  OR got->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
  OR EXISTS(SELECT FROM reality_internal.external_universe_inquiry_v1
    WHERE jsonb_array_length(pre_shift_decision_history)>2)
  THEN RAISE EXCEPTION 'PLANNER_ACCEPTED_NON_ACT_OR_REPLAY: %',got; END IF;
  UPDATE reality_internal.employee_discovery_observations_v1 SET evidence_sha256='sha256:'||repeat('f',64)
- WHERE owner_id=own AND source_identity='github:issue:188';
+ WHERE owner_id=own AND source_identity='github:issue:900001';
  IF jsonb_array_length(public.reality_read_owner_current_pre_shift_acts_v1(own)->'items') IS DISTINCT FROM 0
  THEN RAISE EXCEPTION 'STALE_EVIDENCE_REACHED_PLANNER'; END IF;
  UPDATE reality_internal.employee_discovery_observations_v1 SET evidence_sha256='sha256:'||repeat('1',64)
- WHERE owner_id=own AND source_identity='github:issue:188';
+ WHERE owner_id=own AND source_identity='github:issue:900001';
  INSERT INTO reality_internal.external_outcome_verdict_correction_v1 VALUES(act_verifier);
  IF jsonb_array_length(public.reality_read_owner_current_pre_shift_acts_v1(own)->'items') IS DISTINCT FROM 0
  OR public.reality_record_isolate_pre_shift_disposition_v1(own,act_event,act_proposal,act_verifier) IS NOT NULL
