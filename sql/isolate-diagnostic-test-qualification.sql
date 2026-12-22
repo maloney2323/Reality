@@ -180,7 +180,7 @@ AS $function$
   AND gr.g->>'grant_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
  )
  SELECT CASE WHEN count(*)=1 THEN (pg_catalog.jsonb_agg(value)->0) ELSE NULL END FROM eligible;
-$function$
+$function$;
 
 REVOKE ALL ON FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text) TO service_role;
