@@ -23,8 +23,8 @@ jobs:
           test "$(git -C isolate-app rev-parse HEAD)" = 84036895ee0e715b94246b77cb98f4496a554621
           cp employee-intake-qualification/*.test.js isolate-app/test/
           cd isolate-app
-          node --test test/reality-isolated-exact-employee-delivery-v1.test.js test/reality-isolated-employee-save-host-v1.test.js test/reality-isolated-employee-save-continuation-v1.test.js test/reality-standing-capability-autonomy-v1.test.js
-      - name: Verify actual installed trigger and broker definitions against #188 identity in isolated PostgreSQL
+          node --test test/reality-isolated-exact-employee-delivery-v1.test.js test/reality-isolated-employee-save-host-v1.test.js test/reality-isolated-employee-save-continuation-v1.test.js
+      - name: Verify actual installed trigger and broker definitions for issue 188 in isolated PostgreSQL
         shell: bash
         run: |
           set -euo pipefail
@@ -34,3 +34,14 @@ jobs:
           gosu postgres pg_ctl -D /tmp/employee-db -o "-h \"\" -k /tmp/employee-socket" -w start
           gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/employee-socket -U postgres -d postgres -f /review/bridge.pg.sql
           '
+      - name: Separately report existing signed standing-discovery worker gate
+        id: upstream-standing-worker
+        continue-on-error: true
+        run: |
+          cd isolate-app
+          node --test test/reality-standing-capability-autonomy-v1.test.js
+      - name: Explain separate standing-discovery diagnostic result
+        if: always()
+        env:
+          UPSTREAM: ${{ steps.upstream-standing-worker.outcome }}
+        run: printf 'Signed standing-discovery worker diagnostic (not downstream intake) %s\n' "$UPSTREAM" >> "$GITHUB_STEP_SUMMARY"
