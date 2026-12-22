@@ -15,13 +15,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: c4e14a2308efd8b025b54e751ad7284009b52139
+          ref: 63a7c778e595340454e1e19f025a6a2477fc0a44
           path: review-app
           persist-credentials: false
       - name: Validate the signed Chat adapter without granting anything
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = c4e14a2308efd8b025b54e751ad7284009b52139
+          test "$(git rev-parse HEAD)" = 63a7c778e595340454e1e19f025a6a2477fc0a44
           node --check api/reality/personal-chat.js
           node --check src/reality-external-universe-inquiry-queue-v1.js
           node --check src/reality-isolated-external-universe-host-v1.js
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: c4e14a2308efd8b025b54e751ad7284009b52139
+          ref: 63a7c778e595340454e1e19f025a6a2477fc0a44
           path: review-app
           persist-credentials: false
       - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: c4e14a2308efd8b025b54e751ad7284009b52139
+          ref: 63a7c778e595340454e1e19f025a6a2477fc0a44
           path: review-app
           persist-credentials: false
       - name: Test the actual native shift wake and exact worker claim
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: c4e14a2308efd8b025b54e751ad7284009b52139
+          ref: 63a7c778e595340454e1e19f025a6a2477fc0a44
           path: review-app
           persist-credentials: false
       - name: Verify Work presentation and reject unverified counts
@@ -129,4 +129,37 @@ jobs:
           gosu postgres initdb -D /tmp/work-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
           gosu postgres pg_ctl -D /tmp/work-db -o "-h \"\" -k /tmp/work-socket" -w start
           gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/work-socket -U postgres -d postgres -f /review/test/work-operational-status.pg.sql
+          '
+
+  pre-shift-disposition-and-planner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 63a7c778e595340454e1e19f025a6a2477fc0a44
+          path: review-app
+          persist-credentials: false
+      - name: Verify exact and read-only planner inputs
+        run: |
+          cp exact-employee-consent-qualification/pre-shift-disposition.test.js review-app/test/
+          cd review-app
+          node --check api/reality/personal-governed-employee-shift.js
+          node --check reality-chat-employee-shift-card-v1.js
+          node --test test/pre-shift-disposition.test.js
+      - name: Rehearse four durable decisions without starting a shift
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p formation-proof/sql formation-proof/test
+          cp exact-employee-consent-qualification/pre-shift-disposition.pg.sql formation-proof/test/
+          cp review-app/sql/reality-isolate-pre-shift-disposition-v1.sql formation-proof/sql/
+          docker run --rm --network none -v "$PWD/formation-proof:/review:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/formation-db /tmp/formation-socket
+          gosu postgres initdb -D /tmp/formation-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/formation-db -o "-h \"\" -k /tmp/formation-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/formation-socket -U postgres -d postgres -f /review/test/pre-shift-disposition.pg.sql
           '
