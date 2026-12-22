@@ -65,8 +65,8 @@ export function readPpfOpenAiTrial(env=process.env){
   deployment:env.VERCEL_DEPLOYMENT_ID,key:selectedKey,providerProject});
 }
 
-export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=randomUUID}={}){
- if(!trial||trial.owner!==owner||!['universe','chat'].includes(lane)||
+export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=randomUUID,exactEmployee=false}={}){
+ if((exactEmployee&&lane!=='universe')||!trial||trial.owner!==owner||!['universe','chat'].includes(lane)||
   db?.strictSecrets!==true||db?.project!==project||
   db?.url!=='https://'+project+'.supabase.co'||!db?.secretKey)
   throw fail('PPF_OPENAI_TRIAL_SCOPE_NOT_CURRENT');
@@ -102,6 +102,9 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
      !object(supplied.text.format.schema)))||
    !Number.isSafeInteger(supplied.max_output_tokens)||supplied.max_output_tokens<16||supplied.max_output_tokens>4500)
     throw fail('PPF_OPENAI_TRIAL_REQUEST_NOT_SUPPORTED');
+  if(exactEmployee&&!['reality_standalone_universe_inquiry','reality_universe_select_evidence','reality_universe_draft_signal_review']
+     .includes(supplied.text?.format?.name??''))
+   throw fail('EXACT_EMPLOYEE_MODEL_OPERATION_NOT_PERMITTED');
   const {max_output_tokens,store,...samePrompt}=supplied;
   // Count and generation use identical pinned prompt/instructions/schema.
   // The only generation extras affect service/retention/output, not input.
@@ -111,7 +114,7 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
   const readback=(action,details={})=>rpc({
    p_phase:action==='read'?'provider_checkpoint_read':'provider_checkpoint_write',
    p_payload:{request_sha256:fingerprint,...details}
-  },'reality_isolate_github_evidence_intake_v1');
+  },exactEmployee?'reality_isolate_exact_employee_provider_checkpoint_v1':'reality_isolate_github_evidence_intake_v1');
   if(lane==='universe'){
    const previous=await readback('read');
    if(previous?.state==='COMPLETED')return Response.json(previous.response);
