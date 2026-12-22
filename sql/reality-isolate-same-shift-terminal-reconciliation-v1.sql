@@ -135,30 +135,3 @@ BEGIN
  RETURN NEW;
 END $function$;
 COMMIT;
-
- OR r#>>'{verified_experience_anchor,return_event_id}' IS DISTINCT FROM r->>'universe_return_event_id'
- OR r#>>'{verified_experience_anchor,parent_settlement_receipt_id}' IS DISTINCT FROM r->>'final_receipt_id'
- THEN RETURN held; END IF;
- ret:=(r->>'universe_return_event_id')::uuid;
- SELECT * INTO f FROM reality_internal.governed_original_independent_final_receipts_v1
- WHERE receipt_id=(r->>'final_receipt_id')::uuid AND owner_id=claim.owner_id AND shift_id=claim.shift_id
-  AND original_work_id=claim.original_work_id AND source_ref=claim.source_ref
-  AND source_proof_sha256=claim.source_proof_sha256 AND final_evidence_sha256=r->>'final_receipt_sha256'
-  AND recorded_at>=claim.created_at AND outcome='SUCCEEDED' AND production_changed=false;
- IF NOT FOUND OR sh.planned_end_at<=clock_timestamp() THEN RETURN held; END IF;
- IF claim.phase='RECEIPT_INDEPENDENTLY_RECONCILED' THEN
-  IF claim.independent_receipt_event_id IS DISTINCT FROM ret THEN RETURN held; END IF;
- ELSE
-  UPDATE reality_internal.governed_employee_original_claims_v1
-   SET phase='RECEIPT_INDEPENDENTLY_RECONCILED',independent_receipt_event_id=ret,updated_at=clock_timestamp()
-   WHERE shift_id=claim.shift_id AND original_work_id=claim.original_work_id AND claim_id=claim.claim_id
-   AND independent_receipt_event_id IS NULL;
-  IF NOT FOUND THEN RETURN held; END IF;
- END IF;
- RETURN held||jsonb_build_object('status','EXACT_ORIGINAL_RECEIPT_INDEPENDENTLY_RECONCILED',
-  'settlement_event_id',ret,'final_receipt_id',f.receipt_id,'final_receipt_sha256',f.final_evidence_sha256,
-  'same_shift_continuation_eligible',true,'shift_finished',false,'permission_granted',false);
-END $next$;
-REVOKE ALL ON FUNCTION public.reality_reconcile_exact_shift_original_receipt_v1(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION public.reality_reconcile_exact_shift_original_receipt_v1(uuid,text) TO service_role;
-COMMIT;
