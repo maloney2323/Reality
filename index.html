@@ -7470,6 +7470,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   return hit?hit[1][0].toUpperCase()+hit[1].slice(1).toLowerCase()+'!':null;
  }
  let ordinarySend=false;
+ const replyFailures=new Map();
  function refreshSendTerms(){
   const terms=el('ordinarySendTerms');
   const input=el('privatePrompt').value.trim();
@@ -8001,7 +8002,7 @@ function appendIsolatedRehearsalReview(host,m,review){
     thread.append(notice);
     if(Array.isArray(data.ordinary_reply_review_ids)&&data.ordinary_reply_review_ids.includes(message.request_id)){
      notice.className='reality-reply-action';
-     explanation.textContent='No reply was saved.';
+     explanation.textContent=replyFailures.get(message.request_id)||'No reply was saved.';
      notice.append(explanation);
     }else{
      explanation.textContent='Message saved. No reply yet.';
@@ -8593,6 +8594,15 @@ function appendIsolatedRehearsalReview(host,m,review){
    if(pendingBubble.isConnected)
     pendingBubble.querySelector('.label').textContent=(savedUser||intakeVerified)?
      'YOU · SAVED · REPLY NOT VERIFIED':'YOU · DELIVERY NOT VERIFIED';
+   if(ordinarySend&&intakeVerified&&!goalCommand){
+    const why={
+     CHAT_REQUIRED_CONTEXT_TOO_LARGE:'The evidence was too large for this reply.',
+     PPF_OPENAI_TRIAL_REQUEST_NOT_SUPPORTED:'The trial couldn’t process this request.',
+     PPF_OPENAI_TRIAL_CAP_OR_AUTHORITY_UNAVAILABLE:'The trial budget or permission was unavailable.',
+     CHAT_TRIAL_ANSWER_INCOMPLETE:'The answer was cut off before it could be verified.'
+    }[safeCode];
+    if(why)replyFailures.set(sentRequest,why);
+   }
    if(savedUser||intakeVerified||window.realityJustSavedWorkRequest?.request_id===sentRequest)
     void loadSaved().catch(()=>{});
    // On authenticated save, keep the text in history rather than putting

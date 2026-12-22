@@ -20,6 +20,7 @@ import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigg
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
+import {workSnapshot,inspectionContext} from '../../src/reality-chat-operational-context-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -894,7 +895,13 @@ export default async function handler(req,res){
   const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
+  const inspectIsolate=!!(ordinaryModel&&wantsContext&&isolated?.strictSecrets&&
+   isolated.url===session.config.url&&isolated.project===process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF);
   const operationalReaders=[
+   ...(inspectIsolate?[{id:'work_qualification',
+    read:async()=>workSnapshot(await shiftRpc(isolated,'reality_read_owner_work_qualification_status_v1',
+     {p_owner:session.user_id},{timeoutMs:1450}),session.user_id),
+    validate:v=>v?.read_only===true,fallback:null}]:[]),
    ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)||isMaintenanceNextStepFollowUp(text)?[{
     id:'maintenance_progress',timeoutMs:6800,
     read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
@@ -1169,6 +1176,7 @@ export default async function handler(req,res){
      originalWork:ownerOriginalWork,reconciledOriginals,weeklyQueue:ownerWeeklyQueue,
      sourceStatus:ctx.status,unavailableSources:ctx.unavailable
     }):null,
+    operationalInspection:inspectIsolate?inspectionContext(operationalContext):null,
     verifiedUniverseObservations:ownerUniverse.observations,
     recordClaimAssessment:async({answer,assessment})=>{
      // Only assessed operational replies use the canonical writer. Ordinary

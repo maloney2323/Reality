@@ -300,7 +300,7 @@ export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,selectedDiscovery=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
- verifiedUniverseObservations=[],operationalTimeHorizon=null,maintenanceProgress=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
+ operationalInspection=null,verifiedUniverseObservations=[],operationalTimeHorizon=null,maintenanceProgress=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
@@ -396,6 +396,8 @@ export async function generateProportionalReadOnlyReply({
    current_owner_request_id:requestId,
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
+   ...(operationalInspection&&!explainDiscovery&&!publicResearchAvailable&&!publicResearchEnabled?
+    {operational_inspection:operationalInspection}:{}),
    integrated_read_only_claim_review:useIntegratedClaims,
    conversation_continuity:{
     status:'AUTHENTICATED_SAVED_CONVERSATION_HISTORY',

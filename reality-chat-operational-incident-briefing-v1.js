@@ -88,12 +88,13 @@
  let holdConversation=null;
  const clearGithubHold=()=>{
   holdConversation=null;githubHold.hidden=true;githubHold.replaceChildren();
-  if(githubHold.parentNode===thread)thread.removeChild(githubHold);
+  if(githubHold.parentNode)githubHold.parentNode.removeChild(githubHold);
  };
  const attachGithubHold=()=>{
   if(githubHold.hidden)return;
   if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==holdConversation){clearGithubHold();return;}
-  if(githubHold.parentNode!==thread)thread.append(githubHold);
+  const work=document.getElementById('realityChatPanelWork')||thread;
+  if(githubHold.parentNode!==work)work.append(githubHold);
  };
  new MutationObserver(attachGithubHold).observe(thread,{childList:true});
 

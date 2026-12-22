@@ -1,3 +1,4 @@
+import {fitOrdinaryRequest} from './reality-chat-operational-context-v1.js';
 import {OPERATIONAL_INQUIRY_COURSE_GUIDANCE,projectStandaloneInquiryHorizons,isSavedInquiryDecisionBasis} from './reality-universe-cognition-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {READ_ONLY_SECTION_ASSERTION_SCHEMA} from './reality-reliability-claim-extraction-v0.1.js';
@@ -194,12 +195,13 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   const blockedResearch=researchRequestedOrAvailable&&containsPrivateResearchCue(currentQuestion);
   if(blockedResearch){publicResearchEnabled=false;publicResearchAvailable=false;}
   // Never combine private Universe function outputs with hosted web search.
-  const handles=universeHandleAccess===true&&publicResearchEnabled!==true&&publicResearchAvailable!==true?
+  const meteredChat=apiKey==='ppf-dedicated-trial-transport'&&!systemContext?.selected_saved_discovery&&conversationalReadBudgetMs!=null;
+  const handles=!meteredChat&&universeHandleAccess===true&&publicResearchEnabled!==true&&publicResearchAvailable!==true?
     compileUniverseHandleWindow(input):null;
   const memory=Array.isArray(input.system_context.authenticated_chat_memory)?
    input.system_context.authenticated_chat_memory.slice(0,240):[];
   delete input.system_context.authenticated_chat_memory;
-  const memoryAvailable=universeHandleAccess===true&&!publicResearchEnabled&&!publicResearchAvailable&&
+  const memoryAvailable=!meteredChat&&universeHandleAccess===true&&!publicResearchEnabled&&!publicResearchAvailable&&
    (memory.length>0||typeof readAuthenticatedChatHistory==='function');
   if(memoryAvailable)input.system_context.universe_history_access={
    scope:'AUTHENTICATED_CURRENT_CONVERSATION_HISTORY_ONLY',available:memory.length,
@@ -221,7 +223,6 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   // until Vercel terminates the function. Preserve fail-closed governance:
   // timeout is an error, never a fabricated answer or execution receipt.
   const integratedClaims=systemContext?.integrated_read_only_claim_review===true&&publicResearchEnabled!==true&&publicResearchAvailable!==true;
-  const meteredChat=apiKey==='ppf-dedicated-trial-transport'&&!systemContext?.selected_saved_discovery&&conversationalReadBudgetMs!=null;
   const payload={
       model,
       ...(systemContext?.selected_saved_discovery?{store:false}:{}),
@@ -282,6 +283,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   if(meteredChat&&!hostedResearch&&!readTools.length){
    payload.input[0].content[0].text+=' Give a complete, concise answer in at most 180 words. Do not rely on a follow-up generation.';
    if(!integratedClaims)payload.max_output_tokens=2400;
+   fitOrdinaryRequest(payload,input);
   }
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
     signal:deadline||AbortSignal.timeout(publicResearchEnabled===true||publicResearchAvailable===true?35000:conversationalBudget??25000),
