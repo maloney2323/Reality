@@ -1,3 +1,10 @@
+-- A passive migration never changes worker settings.
+DO $passive$ BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ OR current_setting('reality.runtime.isolated_diagnostic_test_delivery_enabled',true)='true'
+ THEN RAISE EXCEPTION 'CARRYOVER_MIGRATION_REQUIRES_PASSIVE_ISOLATE'; END IF;
+END $passive$;
+
 CREATE OR REPLACE FUNCTION reality_internal.read_isolated_diagnostic_preparation_authority_v1(
  p_owner uuid,p_shift uuid,p_plan text,p_maintenance uuid,p_source text,p_review text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $isolated_authority$
@@ -807,6 +814,7 @@ BEGIN
  target:=nullif(current_setting('reality.runtime.isolated_diagnostic_test_qualification',true),'')::jsonb;
  IF target IS NULL THEN RETURN;END IF;
  FOR item IN
+  WITH eligible AS (
   SELECT DISTINCT m.original_customer_work_id original_work_id,m.independent_review_receipt_sha256 review
   FROM reality_internal.governed_employee_completion_warrants_v1 w
   JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=w.owner_id AND s.shift_id=w.shift_id
@@ -820,6 +828,7 @@ BEGIN
    AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
    AND grant_entry ? 'internal_start_scope_v1' AND m.maintenance_kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
    AND m.original_job_completed=false AND m.production_changed=false
+  ) SELECT * FROM eligible WHERE (SELECT count(*) FROM eligible)=1
  LOOP
   BEGIN
    staged:=public.reality_produce_isolate_diagnostic_test_release_v1(p_owner,p_shift,item.original_work_id,item.review,target);
@@ -827,6 +836,8 @@ BEGIN
    RAISE WARNING 'ISOLATE_EXACT_START_JOB_DELIVERY_PENDING SQLSTATE %',SQLSTATE;
   END;
  END LOOP;
+EXCEPTION WHEN invalid_text_representation THEN
+ RAISE WARNING 'ISOLATE_EXACT_START_JOB_TARGET_UNREADABLE';
 END $advance$;
 REVOKE ALL ON FUNCTION reality_internal.advance_isolate_exact_start_job_v1(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.advance_isolate_exact_start_job_v1(uuid,uuid) TO service_role;

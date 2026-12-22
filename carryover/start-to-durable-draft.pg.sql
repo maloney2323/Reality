@@ -266,6 +266,10 @@ BEGIN
  IF (SELECT count(*) FROM net.fixture_transport)<>1 OR nonce IS NULL
  OR NOT EXISTS(SELECT FROM reality_internal.shift_continuity_independent_reviews_v1
   WHERE worker_run_id=worker AND shift_id=sh AND receipt_sha256=review AND independent_verdict=verdict)
+ OR NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=ev
+  AND shift_id=sh AND owner_id=o AND original_work_id=work AND source_receipt_sha256=h
+  AND previous_receipt_sha256=evhash AND governed_wake_worker_run_id=worker AND state='SHADOW_OBSERVED')
+ OR NOT EXISTS(SELECT FROM reality_internal.governed_employee_shifts_v1 WHERE shift_id=sh AND closed_at IS NOT NULL)
  THEN RAISE EXCEPTION 'AUTOMATIC_RELEASE_NOT_EXACT_OR_REVIEW_CHANGED';END IF;
  RAISE NOTICE 'PASS actual Start Job -> once-only automatic release and notifier; original review unchanged';
  SET LOCAL ROLE service_role;
