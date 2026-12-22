@@ -51,7 +51,7 @@ function mount(pathname,results,hash=''){
    return {ok:data.ok,json:async()=>data};
   }
  });
- const card=ids[pathname==='/work'?'realityWorkShiftHome':'realityChatShiftHome'].children[0];
+ const card=ids[pathname==='/work'?'realityWorkShiftHome':'realityChatShiftHome'].children[0]??ids.privateTranscript.children[0];
  const all=(e)=>[e,...e.children.flatMap(all)];
  const button=(label)=>all(card).find(n=>n.tag==='button'&&n.textContent===label);
  return {card,calls,button,link:(label)=>all(card).find(n=>n.tag==='a'&&n.textContent===label),title:()=>card.children[0].textContent,
