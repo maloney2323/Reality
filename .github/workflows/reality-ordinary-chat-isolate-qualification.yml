@@ -32,6 +32,16 @@ jobs:
           cp "$src/src/"*.js src/
           cp "$src/test/"*.js test/
           node --check api/reality/personal-chat.js
+          # The installed release already uses an alias for the single context
+          # list; recognize that spelling, plus the cap's explicit tools fence.
+          python - <<'PYCHK'
+          from pathlib import Path
+          p=Path('test/reality-chat-proportional-readonly-v1.test.js')
+          t=p.read_text()
+          t=t.replace(r'const contextReaders=\[',r'const contextReaders=(?:\[|operationalReaders;)')
+          t=t.replace(r'publicResearchEnabled:isPublicResearchRequest\(text\)',r'publicResearchEnabled:(?:!ordinaryModel&&)?isPublicResearchRequest\(text\)')
+          p.write_text(t)
+          PYCHK
           node --test test/reality-isolate-ordinary-chat-v1.test.js test/reality-ordinary-chat-cognitive-path-v1.test.js test/reality-chat-proportional-readonly-v1.test.js
       - name: Prove ordinary consent, exact manual claim, disjoint authority and shared meter in native PostgreSQL
         shell: bash

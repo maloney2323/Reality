@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {generateProportionalReadOnlyReply} from '../src/reality-chat-proportional-readonly-v1.js';
 import {Universe} from '../src/reality-universe-interface-v1.js';
+import {createContinuitySpine} from '../src/reality-continuity-spine-v2.0.js';
 import {bindPpfOpenAiTrial,PPF_TRIAL_MODEL} from '../src/reality-isolate-ppf-openai-trial-v1.js';
 
 test('ordinary signed-in Chat carries the exact origin and existing context through the real cognitive path without provider tools',async()=>{
@@ -34,7 +35,8 @@ test('ordinary signed-in Chat carries the exact origin and existing context thro
   ownerContext:{sourceStatus:{past:'VERIFIED_IN_FIXTURE'}},...model});
  assert.equal(r.answer,'Compare the likely costs and make the assumptions explicit.');
  assert.equal(r.execution_authorized,false);assert.equal(r.installation_authorized,false);
- const u=Universe.forConversation({rootId:worldlineId,worldlineId,worldId:worldlineId});
+ const spine=createContinuitySpine({continuityRootId:worldlineId,worldlineId,subjectId:ownerId});
+ const u=Universe.forConversation({rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,worldId:worldlineId});
  assert.ok(u.contribute({message,answer:r.answer,requestId,sourceRef,originSignal}));
  assert.deepEqual(actions,['read','count','reserve','fake model']);
 });
