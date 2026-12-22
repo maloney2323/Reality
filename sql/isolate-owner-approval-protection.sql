@@ -59,6 +59,8 @@ BEGIN
  -- genuine claim, for the target already binding the approved packet.
  IF NEW.provider_alias_observed_at IS DISTINCT FROM OLD.provider_alias_observed_at
  OR NEW.provider_alias_observed_deployment_id IS DISTINCT FROM OLD.provider_alias_observed_deployment_id THEN
+  IF OLD.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN
+   RAISE EXCEPTION 'ISOLATED_TEST_DELIVERY_ATOMIC_RPC_REQUIRED'; END IF;
   IF OLD.provider_alias_observed_at IS NOT NULL OR OLD.provider_alias_observed_deployment_id IS NOT NULL
    OR NEW.state<>'CLAIMED_ONCE' OR NEW.provider_alias_observed_at IS NULL
    OR NEW.provider_alias_observed_at<NEW.claimed_at OR NEW.provider_alias_observed_at>clock_timestamp()

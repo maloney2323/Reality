@@ -86,12 +86,17 @@ GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 \ir ../sql/start-job-authority-reference.sql
 \ir ../sql/isolate-diagnostic-test-qualification.sql
 \ir ../sql/isolate-diagnostic-test-stage.sql
+\ir ../sql/isolate-diagnostic-test-delivery.sql
+\ir ../sql/signed-release-claim-reference.sql
+\ir ../sql/isolate-release.sql
+\ir ../sql/isolate-owner-approval-protection.sql
+GRANT INSERT,UPDATE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
 GRANT UPDATE ON reality_internal.final_loop_resume_events_v1 TO service_role;
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
  rel uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
- prep_rel uuid:=gen_random_uuid(); prep_ev uuid; nonce uuid:=gen_random_uuid(); prep_worker uuid:=gen_random_uuid(); prep_lease uuid:=gen_random_uuid();
+ prep_rel uuid; prep_ev uuid; prep_request uuid; conflict_ev uuid:=gen_random_uuid(); approval jsonb; delivery jsonb; nonce uuid:=gen_random_uuid(); prep_worker uuid:=gen_random_uuid(); prep_lease uuid:=gen_random_uuid();
  prep_sha text:=repeat('d',40); prep_scope jsonb;
  work text:='work:'||repeat('b',32); h text:='sha256:'||repeat('a',64);
  src text:='https://github.com/maloney2323/Reality/issues/901'; sha text:=repeat('c',40);
@@ -146,28 +151,60 @@ BEGIN
  IF reality_internal.read_qualified_diagnostic_test_scope_v1(sh,work,review) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DB_QUALIFIED';END IF;
  PERFORM set_config('fixture.identity','matched',true);
  RESET ROLE;
- -- Simulate the separately signed and independently observed preparation
- -- release as a persisted fixture. Production must obtain this from the
- -- existing signed release controller; the stage function cannot create it.
+ -- Simulate independently qualified target bytes; exercise real owner
+ -- approval and existing one-use signed release claim rather than seed a
+ -- consumed approval. Provider readback is still synthetic in this fixture.
  prep_scope:=jsonb_build_object('target_environment','ISOLATED_PREVIEW','runtime_database_project_ref','txqgqqievsttobujcsli','target_deployment_id','dpl_prep',
  'diagnostic_only',true,'diagnostic_test_preparation_v1',true,'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,
  'independent_gateway_ci_verified',true,'independent_diagnostic_ci_verified',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
  'diagnostic_incident_id',maint,'diagnostic_evidence_sha256',evhash,'original_work_id',work,'source_ref',src,
  'release_sha',prep_sha,'release_ref','fixture/prep','scheduled_alias','prep.vercel.app','owner_id',o,'shift_id',sh,'grant_receipt_sha256',digest,
  'diagnostic_review_receipt_sha256',review,'continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',4);
+ SET LOCAL ROLE service_role;
  INSERT INTO reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,
- proposal_fingerprint,state,expires_at,approved_at,approval_receipt_sha256,claim_id,claimed_at,runtime_scope,provider_alias_observed_at,provider_alias_observed_deployment_id,
- independent_isolation_proof_sha256)
- VALUES(o,sh,'prep.vercel.app',prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','sha256:'||repeat('e',64),'CLAIMED_ONCE',now_at+interval '15 minutes',
- now_at-interval '30 seconds',h,prep_rel,now_at-interval '20 seconds',prep_scope,now_at-interval '10 seconds','dpl_prep',h);
+ proposal_fingerprint,expires_at,runtime_scope,independent_isolation_proof_sha256,previous_release_sha,previous_release_ref,independent_ci_run_id)
+ VALUES(o,sh,'prep.vercel.app',prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','sha256:'||repeat('e',64),now_at+interval '15 minutes',
+ prep_scope,h,sha,'fixture/review',42) RETURNING request_id INTO prep_request;
+ IF public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep') IS NOT NULL THEN RAISE EXCEPTION 'UNAPPROVED_DELIVERY';END IF;
+ SET LOCAL ROLE authenticated;
+ PERFORM set_config('request.jwt.claim.role','authenticated',true);
+ PERFORM set_config('fixture.uid',o::text,true);
+ approval:=public.reality_owner_approve_governed_signed_worker_release_v1(prep_request,'sha256:'||repeat('e',64));
+ IF approval->>'status' IS DISTINCT FROM 'EXACT_PREVIEW_RELEASE_OWNER_APPROVED' THEN RAISE EXCEPTION 'OWNER_APPROVAL_FAILED: %',approval;END IF;
+ SET LOCAL ROLE service_role;
+ approval:=public.reality_claim_governed_signed_worker_release_v1(o,sh,prep_sha,'fixture/prep','REQUALIFY_EXISTING_CONTINUITY_SOURCE','prep.vercel.app',sha,'fixture/review',42);
+ IF approval->>'status' IS DISTINCT FROM 'EXACT_SIGNED_CAPABILITY_DELIVERY_CLAIMED' THEN RAISE EXCEPTION 'RELEASE_CLAIM_FAILED: %',approval;END IF;
+ prep_rel:=(approval->>'claim_id')::uuid;
+ IF public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_wrong') IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DEPLOYMENT_STAGED';END IF;
+ BEGIN
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id='dpl_prep' WHERE claim_id=prep_rel;
+  RAISE EXCEPTION 'DIRECT_OBSERVATION_ALLOWED';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'ISOLATED_TEST_DELIVERY_ATOMIC_RPC_REQUIRED' THEN RAISE;END IF;
+ END;
+ RESET ROLE;
  IF reality_internal.stage_diagnostic_test_preparation_v1(rel) IS NOT NULL THEN RAISE EXCEPTION 'REVIEW_RELEASE_REUSED_FOR_TEST';END IF;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope||jsonb_build_object('grant_receipt_sha256',h) WHERE claim_id=prep_rel;
- IF reality_internal.stage_diagnostic_test_preparation_v1(prep_rel) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_GRANT_STAGED';END IF;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope WHERE claim_id=prep_rel;
- prep_ev:=reality_internal.stage_diagnostic_test_preparation_v1(prep_rel);
- IF prep_ev IS NULL OR prep_ev IS DISTINCT FROM reality_internal.stage_diagnostic_test_preparation_v1(prep_rel)
-  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION' AND original_work_id=work)<>1
- THEN RAISE EXCEPTION 'EXACT_TEST_PREPARATION_NOT_STAGED_ONCE';END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,shift_id,owner_id,original_work_id,source_ref,state,signal_kind)
+ VALUES(conflict_ev,sh,o,work,src,'SHADOW_PENDING','QUALIFIER_PROOF_CHANGED');
+ SET LOCAL ROLE service_role;
+ BEGIN
+  PERFORM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+  RAISE EXCEPTION 'DELIVERY_CONFLICT_NOT_DETECTED';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'ISOLATE_DIAGNOSTIC_TEST_DELIVERY_NOT_STAGED' THEN RAISE;END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=prep_rel AND provider_alias_observed_at IS NOT NULL) THEN RAISE EXCEPTION 'OBSERVATION_NOT_ROLLED_BACK';END IF;
+ RESET ROLE;
+ DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=conflict_ev;
+ SET LOCAL ROLE service_role;
+ delivery:=public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+ prep_ev:=(delivery->>'event_id')::uuid;
+ IF delivery->>'status' IS DISTINCT FROM 'ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'
+ OR prep_ev IS NULL OR delivery IS DISTINCT FROM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep')
+ OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION' AND original_work_id=work)<>1
+ THEN RAISE EXCEPTION 'EXACT_TEST_PREPARATION_NOT_STAGED_ONCE: %',delivery;END IF;
+ RAISE NOTICE 'PASS actual owner approval and signed release claim; atomic observed delivery rolls back on staging conflict and recovers same event after lost reply';
+ RESET ROLE;
  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=1,governed_wake_queued_at=clock_timestamp(),governed_wake_nonce=nonce WHERE event_id=prep_ev;
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(prep_lease,'preview-governed-employee-shift-worker',NULL,now_at+interval '10 minutes',now_at-interval '5 seconds');
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(prep_worker,'STARTED',NULL,clock_timestamp(),'FIXTURE_SIGNED_PREPARATION');
