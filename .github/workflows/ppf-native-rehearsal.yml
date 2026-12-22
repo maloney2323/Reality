@@ -32,3 +32,24 @@ jobs:
             test "$remaining" = 0
             echo "Native PPF SQL rehearsal passed; fixture rolled back."
           '
+      - name: Check out the pinned isolate application
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 4b6e6275a9910c89348c9aff172012c8328db9f2
+          path: pinned-app
+          persist-credentials: false
+      - name: Exercise the signed application and native Ledger together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd pinned-app
+          git apply --check ../application-patch/isolate-governed-worker.patch
+          git apply ../application-patch/isolate-governed-worker.patch
+          cp ../application-patch/*.mjs test/
+          node --test test/isolate-diagnostic-delivery-route.test.mjs
+          docker run -d --name ppf-worker-test --network none -v "$GITHUB_WORKSPACE:/rehearsal:ro" --entrypoint sleep postgres:17 300
+          trap 'docker rm -f ppf-worker-test' EXIT
+          docker exec ppf-worker-test install -d -m 700 -o postgres -g postgres /tmp/ppf-data /tmp/ppf-socket
+          docker exec ppf-worker-test gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          docker exec ppf-worker-test gosu postgres pg_ctl -D /tmp/ppf-data -o '-h "" -k /tmp/ppf-socket' -l /tmp/ppf-data/log -w start
+          node test/governed-worker-native.mjs
