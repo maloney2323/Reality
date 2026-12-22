@@ -9,7 +9,7 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,exactEmployeeCheckpointOnly=false,now=Date.now}={}){
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
@@ -52,15 +52,41 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
      (!correction&&Object.hasOwn(delivery,'affected_event_id')))
    return {status:'UNIVERSE_EXTERNAL_EVIDENCE_TOPIC_REJECTED',execution_authorized:false};
   const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
+  let exactCheckpoint=null;
   const advisory=await stimulateStandaloneUniverse({delivery:wake,now,review,admitReasoning,selectEvidence,readFreshEvidence,
    ...(draftReview?{reviewDraft:draftReview.review,claimReconsideration:draftReview.claim,recheckReconsideration:draftReview.current}:{}),
    claimExact:async scope=>{
     const receipt=await invoke('claim',scope);
     if(receipt?.status==='UNIVERSE_EXTERNAL_INQUIRY_BUSY')throw Error(receipt.status);
-    return receipt;
+    if(!correction&&['UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_LEASED','UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'].includes(receipt?.status)){
+     const same=(r)=>r?.read_only===true&&r.model_inquiry_authorized===false&&r.execution_authorized===false&&
+      r.installation_authorized===false&&r.external_actions_authorized===false&&r.production_changed===false&&
+      /^provider:reality-employee-work:[0-9a-f]{64}$/.test(scope.source_ref)&&
+      ['kind','owner_id','event_id','source_ref','evidence_receipt_sha256'].every(k=>r[k]===scope[k]);
+     if(!same(receipt))throw Error('EXACT_EMPLOYEE_CHECKPOINT_SCOPE_UNCONFIRMED');
+     if(receipt.status==='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED') exactCheckpoint=receipt;
+     else {
+      if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(receipt.claim_id??''))
+       throw Error('EXACT_EMPLOYEE_CHECKPOINT_CLAIM_UNCONFIRMED');
+      const request={...scope,claim_id:receipt.claim_id};
+      const current=await invoke('read',request);
+      if(!same(current)||current.status!=='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CURRENT'||
+       current.claim_id!==receipt.claim_id||current.checkpoint_id!==receipt.checkpoint_id||
+       !/^sha256:[0-9a-f]{64}$/.test(current.snapshot_sha256??''))
+       throw Error('EXACT_EMPLOYEE_CHECKPOINT_READ_UNCONFIRMED');
+      exactCheckpoint=await invoke('record',{...request,snapshot_sha256:current.snapshot_sha256});
+      if(!same(exactCheckpoint)||exactCheckpoint.status!=='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'||
+       exactCheckpoint.checkpoint_id!==receipt.checkpoint_id||exactCheckpoint.snapshot_sha256!==current.snapshot_sha256)
+       throw Error('EXACT_EMPLOYEE_CHECKPOINT_RECORD_UNCONFIRMED');
+     }
+     // This path is evidence staging. Never supply it to a model or a standing trigger.
+     return null;
+    }
+    return exactEmployeeCheckpointOnly?null:receipt;
    },
    readExact:request=>invoke('read',request),
    recordExact:({decision,...request})=>invoke('record',{...request,decision_text:JSON.stringify(decision)})});
+  if(exactCheckpoint)return exactCheckpoint;
   // No additional inquiry on an inventory record check or its redelivery.
   if(correction||advisory.record_check_only)return advisory;
   // An independent, already committed parent may need publication recovery

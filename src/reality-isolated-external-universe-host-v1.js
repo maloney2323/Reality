@@ -80,15 +80,20 @@ export async function configureIsolatedExternalUniverse({
  if(githubConfigured&&calendarIngress)throw unavailable();
  const trial=calendarIngress?null:readPpfOpenAiTrial(env);
  if(githubConfigured&&!trial)throw unavailable();
+ const exactEmployeeCheckpointOnly=env.REALITY_ISOLATE_EXACT_EMPLOYEE_REVIEW==='1';
+ if(exactEmployeeCheckpointOnly&&(calendarIngress||githubConfigured||trial||
+  !env.REALITY_ISOLATE_EXACT_EMPLOYEE_DELIVERY||env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY||
+  env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION||env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION))
+  throw unavailable();
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
-    (!calendarIngress&&(mode!=='universe'||(!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+    (!calendarIngress&&(mode!=='universe'||(!exactEmployeeCheckpointOnly&&!trial&&!env.REALITY_STANDALONE_OPENAI_API_KEY)))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
  const employeeRaw=calendarIngress?null:env.REALITY_ISOLATE_EXACT_EMPLOYEE_DELIVERY;
  // The first restricted GitHub run must not expose the employee lane.
  if(trial&&employeeRaw!=null)throw unavailable();
  const trialCalls=trial?bindPpfOpenAiTrial({trial,owner:trial.owner,lane:'universe',fetchImpl,
   db:readDatabase({user_id:trial.owner,config:privateChatConfig(env)},env)}):null;
- const modelCalls=trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl};
+ const modelCalls=exactEmployeeCheckpointOnly?null:(trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl});
  const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
  if(!calendarIngress&&(githubConfigured||employeeRaw!=null||env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
@@ -128,7 +133,7 @@ export async function configureIsolatedExternalUniverse({
    employee=bindIsolatedExactEmployeeDelivery({config,auth,fetchImpl,now,queue,
     db:readDatabase({user_id:config.owner,config:auth},env)});
    if(!employee)throw unavailable();
-   if(config.queue_first_save===true) employeeSaveContinuation=bindIsolatedEmployeeSaveContinuation({
+   if(!exactEmployeeCheckpointOnly&&config.queue_first_save===true) employeeSaveContinuation=bindIsolatedEmployeeSaveContinuation({
     queue,invokeIntent:employee.invokeSave,publishExisting:employee.publish
    });
   }
@@ -276,11 +281,11 @@ export async function configureIsolatedExternalUniverse({
    return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
   }:undefined;
   return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,publishEmployeeEvidence:employee?.publish??undefined,
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,publishEmployeeEvidence:employee?.publish??undefined,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
-   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
-   review:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
+   selectEvidence:exactEmployeeCheckpointOnly?undefined:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
+   review:exactEmployeeCheckpointOnly?undefined:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
  }
  const {owner,channel,callLedger}=bindCalendarIsolateLedger({env,fetchImpl,readDatabase,unavailable});
  if(trial&&owner!==trial.owner)throw unavailable();
