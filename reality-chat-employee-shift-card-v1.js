@@ -240,6 +240,12 @@ function mountRealityShiftCard(){
    const {data,existing}=backlogReview?current:await readShift('?hours='+requestedHours);
    if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
    const p=data.requested_shift_draft;
+   if(backlogReview&&data.pre_shift_qualification_required===true&&p===null){
+    title.textContent='No independently qualified backlog plan';
+    info.textContent='No current ACT decision is ready for shift planning.';
+    detail.textContent='Nothing was started. Discoveries can remain under review, on hold, or need no intervention.';
+    return;
+   }
    if(!validDraft(p))throw Error('Exact owner shift draft was not independently verified');
    if(backlogReview&&(p.backlog_source_review?.source_review_only!==true||
       p.backlog_source_review.independently_reconciled_sources!==p.combined_employee_work_orders.task_count))
@@ -270,6 +276,15 @@ function mountRealityShiftCard(){
     title.textContent='Full team planning preview';
     detail.textContent='This preview cannot be authorized from here.';
     info.textContent='All-employee planning preview for '+requestedHours+' hours. The exact signed scope currently covers Riley + Taylor only. No full-team work has been authorized.';
+    return;
+   }
+   if(backlogReview&&p.backlog_source_review?.qualified_plan_read_only===true){
+    approve.hidden=true;approve.disabled=true;scheduling.hidden=true;
+    detail.textContent='Reality independently qualified these assignments. This draft cannot start work; the exact owner-start connection is not ready.';
+    if(standalone){
+     const link=x('a','Review this plan in Reality Chat');link.href='/chat#realityBacklogSourceReview';
+     work.append(link);
+    }
     return;
    }
    if(p.combined_employee_work_orders.task_count>0&&!revisionRequested){
@@ -314,7 +329,7 @@ function mountRealityShiftCard(){
   revisionRequested=false;editing=false;reset.hidden=true;void load();
  });
  approve.addEventListener('click',async()=>{
-  if(standalone||processing||allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
+  if(standalone||processing||allEmployees||editing||revisionRequested||!draft||draft.backlog_source_review?.qualified_plan_read_only===true||!validDraft(draft)||
      draft.combined_employee_work_orders.task_count===0)return;
   processing=true;approve.disabled=true;prepare.disabled=true;
   info.textContent='Verifying the current source fingerprint and recording your one explicit start approval…';

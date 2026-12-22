@@ -42,6 +42,7 @@ import {classifyRealityGovernedContinuityEvidence}
 import {projectRileyExistingBacklog}
  from '../../src/reality-riley-existing-backlog-v1.js';
 import {readFinalLoopGovernedShiftStart,resolveFinalLoopShiftStart} from '../../src/reality-governed-auto-trigger-v1.0.js';
+import {classifyPreShiftPlannerSources} from '../../src/reality-pre-shift-planner-input-v1.js';
 export const maxDuration=60;
 // An owner-authorized shift must begin with the work Reality already knows.
 // These are read-only source priorities; no issue, legacy queue or model
@@ -180,10 +181,16 @@ export async function ownerSettledOriginalSourceRefs({ownerId,db,call=shiftRpc}=
 }
 
 async function prepareBacklogSourceReview({ownerId,db,hours}){
+ if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+    db.project!=='txqgqqievsttobujcsli'||db.strictSecrets!==true)return null;
+ const acts=classifyPreShiftPlannerSources(await shiftRpc(db,'reality_read_owner_current_pre_shift_acts_v1',{p_owner:ownerId}),ownerId);
+ if(acts===null)throw Error('PRE_SHIFT_ACT_READBACK_UNVERIFIED');
+ if(acts.size===0)return null;
  const [catalog,settled]=await Promise.all([
   buildRealityWorkCatalog(),ownerSettledOriginalSourceRefs({ownerId,db})
  ]);
- const source=selectBacklogSourceReviewCandidates(catalog,settled);
+ const qualified={...catalog,items:catalog.items.filter(x=>acts.has(x.evidence_refs?.[0]))};
+ const source=selectBacklogSourceReviewCandidates(qualified,settled);
  const wanted=new Set(source.shortlist.map(x=>x.evidence_refs[0]));
  const matched=catalog.items.filter(x=>wanted.has(x.evidence_refs?.[0]));
  const prior=await ownerExistingRileySourcePriority({ownerId,db,catalog:{...catalog,items:matched},
@@ -192,7 +199,9 @@ async function prepareBacklogSourceReview({ownerId,db,hours}){
   verifiedFreshIssueRefs:prior.fresh_issue_refs,hours});
  const fingerprint=computeShiftFingerprint(plan);
  const combined=buildRileyTaylorCombinedWorkOrders({plan,fingerprint});
- return {plan,fingerprint,combined,review};
+ if(combined.task_count===0)return null;
+ return {plan,fingerprint,combined,review:{...review,qualified_plan_read_only:true,
+   qualification_receipts:combined.tasks.map(t=>({source_ref:t.source_ref,receipt_sha256:acts.get(t.source_ref)}))}};
 }
 const activeOwnerShift=s=>['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status)&&!s.closed_at;
 
@@ -252,6 +261,7 @@ export default async function handler(req,res){
     return res.status(200).json({ok:true,...read,shifts:active.slice(0,5),
      requested_shift_draft:prepared?{...prepared.plan,expected_fingerprint:prepared.fingerprint,
       combined_employee_work_orders:prepared.combined,backlog_source_review:prepared.review}:null,
+     pre_shift_qualification_required:true,
      job_started_by_read:false,shift_approval_does_not_authorize_installation:true});
    }
    let handoffs=[],handoff_status='NO_VERIFIED_SHIFT_BOUND_CAPABILITY_REQUEST';
@@ -843,13 +853,11 @@ export default async function handler(req,res){
   }
   const isBacklogStart=b.action===BACKLOG_SOURCE_REVIEW_ACTION;
   if(isBacklogStart){
-   const current=assertShiftReadback(await shiftRpc(db,'reality_read_owner_employee_shifts_v1',
-    {p_owner_id:session.user_id}));
-   if(current.shifts.some(activeOwnerShift))return res.status(409).json({ok:false,
-    error:'OWNER_ALREADY_HAS_ACTIVE_SIGNED_SHIFT_NO_DUPLICATE'});
+   // Planner qualification is not an atomic native shift authorization.
+   return res.status(409).json({ok:false,error:'PRE_SHIFT_PLANNER_READ_ONLY_OWNER_START_NOT_CONNECTED',
+    job_started:false,installation_authorized:false,production_changed:false});
   }
-  const {plan,fingerprint,combined}=isBacklogStart?
-   await prepareBacklogSourceReview({ownerId:session.user_id,db,hours:b.requested_hours}):
+  const {plan,fingerprint,combined}=
    await (async()=>{
     const catalog=await buildRealityWorkCatalog();
     const brief=buildRealityWorkdayOpportunityBrief(catalog);
