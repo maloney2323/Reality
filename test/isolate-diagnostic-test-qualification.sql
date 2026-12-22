@@ -183,6 +183,19 @@ BEGIN
   IF SQLERRM IS DISTINCT FROM 'ISOLATED_TEST_DELIVERY_ATOMIC_RPC_REQUIRED' THEN RAISE;END IF;
  END;
  RESET ROLE;
+ -- A grant digest that differs from the existing exact Start Job warrant
+ -- must fail atomically, even if the signed release otherwise matches.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope||jsonb_build_object('grant_receipt_sha256',h) WHERE claim_id=prep_rel;
+ SET LOCAL ROLE service_role;
+ BEGIN
+  PERFORM public.reality_record_review_release_alias_observation_v1(o,sh,prep_sha,'fixture/prep','prep.vercel.app','dpl_prep');
+  RAISE EXCEPTION 'WRONG_GRANT_STAGED';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'ISOLATE_DIAGNOSTIC_TEST_DELIVERY_NOT_STAGED' THEN RAISE;END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=prep_rel AND provider_alias_observed_at IS NOT NULL) THEN RAISE EXCEPTION 'WRONG_GRANT_OBSERVATION_NOT_ROLLED_BACK';END IF;
+ RESET ROLE;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=prep_scope WHERE claim_id=prep_rel;
  IF reality_internal.stage_diagnostic_test_preparation_v1(rel) IS NOT NULL THEN RAISE EXCEPTION 'REVIEW_RELEASE_REUSED_FOR_TEST';END IF;
  INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,shift_id,owner_id,original_work_id,source_ref,state,signal_kind)
  VALUES(conflict_ev,sh,o,work,src,'SHADOW_PENDING','QUALIFIER_PROOF_CHANGED');

@@ -1,0 +1,84 @@
+--- a/api/reality/governed-worker-release-control-plane.js
++++ b/api/reality/governed-worker-release-control-plane.js
+@@ -336,7 +336,7 @@
+   !req.body||typeof req.body!=='object'||
+   Array.isArray(req.body)||Object.getPrototypeOf(req.body)!==Object.prototype||
+   Object.keys(req.body).join(',')!=='intent'||
+-  !['INSPECT','PREPARE_EXACT_RELEASE','SWITCH_EXACT_APPROVED_RELEASE'].includes(req.body.intent)))
++  !['INSPECT','PREPARE_EXACT_RELEASE','SWITCH_EXACT_APPROVED_RELEASE','RECONCILE_EXACT_ISOLATED_DIAGNOSTIC_TEST_DELIVERY'].includes(req.body.intent)))
+   return result(res,400,'GOVERNED_RELEASE_CONTROL_INTENT_INVALID');
+  let adapters=null;
+  try{
+@@ -397,6 +397,17 @@
+   });
+   if(adapters.ready!==true)
+    return result(res,503,'RELEASE_CONTROL_TRUSTED_ADAPTERS_NOT_READY');
++  // An operator may reconcile an already claimed, independently observed
++  // isolated diagnostic release. This branch cannot prepare, approve or
++  // switch a release and exits before all benchmark/provider-write routes.
++  if(req.body.intent==='RECONCILE_EXACT_ISOLATED_DIAGNOSTIC_TEST_DELIVERY'){
++   if(ownerChannel||benchmarkTransport||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
++    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE')
++    return result(res,403,'ISOLATED_TEST_DELIVERY_SCOPE_UNVERIFIED',{release_switch_attempted:false,dispatch_attempted:false});
++   const delivery=await adapters.reconcileIsolatedDiagnosticTestDelivery();
++   return result(res,200,delivery.status,{delivery,release_switch_attempted:false,dispatch_attempted:false,
++    provider_write_attempted:false});
++  }
+   const transportAuth=benchmarkTransport?await adapters.authenticateBenchmarkTransport(req.body):null;
+   if(benchmarkTransport&&!transportAuth)
+    return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
+--- a/src/reality-governed-signed-worker-control-plane-adapters-v1.js
++++ b/src/reality-governed-signed-worker-control-plane-adapters-v1.js
+@@ -299,7 +299,8 @@
+     'reality_record_review_release_alias_observation_v1','reality_record_exact_target_reviewer_alias_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
+    throw Error('RELEASE_CONTROL_RPC_NOT_ALLOWLISTED');
+   return requestJson(fetchImpl,db.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
+-   method:'POST',headers:dbHeaders,body:JSON.stringify(payload)
++   method:'POST',headers:name==='reality_record_review_release_alias_observation_v1'&&db.secretKey.startsWith('sb_secret_')&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'?
++    {apikey:db.secretKey,'Content-Type':'application/json',Accept:'application/json'}:dbHeaders,body:JSON.stringify(payload)
+   },name);
+  };
+  const deployment=async id=>{
+@@ -1084,6 +1085,33 @@
+   if(result.alias!==alias)fail(releaseIdentityFailure('RELEASE_PROVIDER_ASSIGNMENT_ACK_UNVERIFIED','VERCEL_ALIAS_ASSIGN',result,['alias']));
+   return Object.freeze({provider:'VERCEL',alias,release_sha,claim_id});
+  }
++ // Isolated diagnostic preparation is already independently deployed and
++ // claimed. This is reconciliation only: never request an alias switch or
++ // create an approval. The database rechecks the signed review and warrant.
++ async function reconcileIsolatedDiagnosticTestDelivery(){
++  const owner=env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,shift=env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID;
++  if(inspectionOnly||env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
++   db.project!=='txqgqqievsttobujcsli'||env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==db.project||
++   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
++   env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true'||!UUID.test(owner||'')||!UUID.test(shift||''))
++   throw Error('ISOLATED_TEST_DELIVERY_SCOPE_UNVERIFIED');
++  const a=await observeAlias(env.REALITY_SIGNED_WORKER_STABLE_ALIAS);
++  if(a.deployment_id!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
++   a.resolved_release_sha!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||
++   a.resolved_branch!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF)
++   throw Error('ISOLATED_TEST_DELIVERY_ALIAS_DRIFT_NO_REPLAY');
++  const r=await serviceRpc('reality_record_review_release_alias_observation_v1',{
++   p_owner_id:owner,p_shift_id:shift,p_release_sha:a.resolved_release_sha,p_release_ref:a.resolved_branch,
++   p_scheduled_alias:a.alias,p_deployment_id:a.deployment_id
++  });
++  if(r?.status!=='ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'||r.owner_id!==owner||r.shift_id!==shift||
++   r.release_sha!==a.resolved_release_sha||r.release_ref!==a.resolved_branch||r.scheduled_alias!==a.alias||
++   r.deployment_id!==a.deployment_id||!UUID.test(r.claim_id||'')||!UUID.test(r.event_id||'')||
++   !/^work:[a-f0-9]{32}$/.test(r.original_work_id||'')||
++   ['execution_authorized','installation_authorized','original_job_completed','production_changed','replay_authorized'].some(k=>r[k]!==false))
++   throw Error('ISOLATED_TEST_DELIVERY_READBACK_UNVERIFIED');
++  return Object.freeze(r);
++ }
+  async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null}={}){
+   const exactTarget=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+    maintenanceTargetApproval?.capability_key===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+@@ -1113,7 +1141,7 @@
+  return Object.freeze({
+   status:'TRUSTED_SIGNED_WORKER_RELEASE_ADAPTERS_CONFIGURED',
+   ready:true,read_only:inspectionOnly===true,
+-  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
++  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,reconcileIsolatedDiagnosticTestDelivery,persistProviderCheckpoint,
+   readLastProviderFailure:()=>lastFailure,
+   confirmedDiagnosticReadFailure:error=>error&&error===confirmedReadError?
+    (releaseFailureReceipt(error).classification==='TIMEOUT'?'TIMEOUT':'UNAVAILABLE'):null,
