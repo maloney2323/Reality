@@ -55,7 +55,7 @@ function fixture({loss='before_record',providerFailure=false,retain=true}={}){
  let retry;
  const handler=bindExternalUniverseEvidenceQueue({
   queue:{handleNodeCallback(fn,opts){retry=opts.retry;return fn;}},
-  now:()=>Date.parse(at),review:context=>reviewExactEmployeeInquiry({...context,...transport}),
+  now:()=>Date.parse(at),...(retain?{draftReview:{review:async()=>({status:'RETAIN',checks:validReview})}}:{}),review:context=>reviewExactEmployeeInquiry({...context,...transport}),
   async invokeLedger(phase,request){
    assert.deepEqual(request.event_id,delivery.event_id);assert.deepEqual(request.owner_id,delivery.owner_id);
    const common={...delivery,read_only:true,execution_authorized:false,installation_authorized:false,
