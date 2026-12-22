@@ -45,7 +45,7 @@ BEGIN
  OR coalesce(r->>'universe_return_event_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
  OR coalesce(r->>'final_receipt_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
  OR coalesce(r->>'final_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
- OR coalesce(r#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}','')!~'^[a-f0-9]{64}
+ OR coalesce(r#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}','')!~'^[a-f0-9]{64}$'
  OR r#>>'{verified_experience_anchor,return_event_id}' IS DISTINCT FROM r->>'universe_return_event_id'
  OR r#>>'{verified_experience_anchor,parent_settlement_receipt_id}' IS DISTINCT FROM r->>'final_receipt_id'
  THEN RETURN held; END IF;
