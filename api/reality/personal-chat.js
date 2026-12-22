@@ -16,7 +16,7 @@ import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPr
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion,isMaintenanceNextStepFollowUp}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
-import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
+import {collectOptionalChatEvidence,incidentReadCheck,composeChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
@@ -954,12 +954,7 @@ export default async function handler(req,res){
     validate:Array.isArray,fallback:[]
    }],{timeoutMs:1800}):null
   ]);
-  const ctx=economicContext?{...operationalContext,
-   values:{...operationalContext.values,...economicContext.values},
-   unavailable:[...operationalContext.unavailable,...economicContext.unavailable],
-   status:operationalContext.unavailable.length||economicContext.unavailable.length?
-    'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'OPTIONAL_EVIDENCE_READBACKS_VERIFIED'
-  }:operationalContext;
+  const ctx=composeChatEvidence(operationalContext,economicContext);
   optionalContextWaitMs=Date.now()-contextStarted;
   if(comprehensiveRead)console.info('REALITY_CHAT_UNIVERSE_READBACK',ctx.status,
    'unavailable_sources',ctx.unavailable.join(','),'elapsed_ms',optionalContextWaitMs);
