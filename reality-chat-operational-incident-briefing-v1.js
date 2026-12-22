@@ -51,6 +51,10 @@
  // model turns. Reuse the original evidence readers and the existing
  // session/visibility events; no polling schedule or hidden commands.
  const discovery=node('details','rx-owner-incidents');
+ function placeDiscovery(hasAdvisory){
+  const host=hasAdvisory?thread:(document.getElementById('realityChatPanelWork')||thread);
+  if(discovery.parentNode!==host)host.append(discovery);
+ }
  discovery.id='realityOwnerUniverseDiscovery';
  discovery.hidden=true;
  const discoveryHeading=node('summary','','Universe · Understanding cycle');
@@ -487,7 +491,7 @@
    discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',
     'Discovery readback unavailable until the current evidence loads.'));
    discovery.hidden=false;
-   if(discovery.parentNode!==thread)thread.append(discovery);
+   placeDiscovery(false);
    const result=await fetch(
     '/api/reality/personal-chat?conversation_id='+encodeURIComponent(id)+
      '&incident_readback=1',{
@@ -779,7 +783,7 @@
     if(!fingerprint)discovery.open=false;
     seenDiscovery=fingerprint;
     discovery.hidden=false;
-    if(discovery.parentNode!==thread)thread.append(discovery);
+    placeDiscovery(Boolean(fingerprint));
    }
    const feed=data?.operational_incidents_readback;
    if(!result.ok||data.ok!==true||
