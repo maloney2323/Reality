@@ -14,7 +14,7 @@ const message=m=>only(m,['role','content'])&&role(m.role)&&
  (typeof m.content==='string'||(Array.isArray(m.content)&&m.content.length>0&&m.content.every(textPart)));
 const fail=code=>{const error=new Error(code);error.status=503;return error;};
 export const ppfTrialConfigured=env=>env.REALITY_ISOLATE_PPF_OPENAI_TRIAL!==undefined||
- env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY!==undefined;
+ env.REALITY_ISOLATE_PPF_OPENAI_TRIAL_KEY!==undefined||env.REALITY_ISOLATE_GITHUB_TRIAL_RELEASE!==undefined;
 
 export function githubTrialSourceExclusive(env=process.env){
  if(env.REALITY_ISOLATE_GITHUB_DISCOVERY===undefined)return false;
@@ -49,7 +49,19 @@ export function readPpfOpenAiTrial(env=process.env){
   !/^[a-f0-9]{64}$/.test(v.attestation??'')||v.count_is_free!==true||
   typeof selectedKey!=='string'||!/^sk-[A-Za-z0-9_-]{10,350}$/.test(selectedKey))
   throw fail('PPF_OPENAI_TRIAL_NOT_CONFIGURED');
- return Object.freeze({trial:v.trial,owner:v.owner,attestation:v.attestation,count_is_free:v.count_is_free,
+ // A separately staged GitHub release replaces only the trial identity and
+ // capability. The existing exact owner and OpenAI project/key remain pinned.
+ // A stale or incomplete release fails closed, never falls back to an old trial.
+ let binding=v;
+ if(env.REALITY_ISOLATE_GITHUB_TRIAL_RELEASE!==undefined){
+  let next;
+  try{next=JSON.parse(env.REALITY_ISOLATE_GITHUB_TRIAL_RELEASE);}catch{throw fail('PPF_GITHUB_TRIAL_RELEASE_INVALID');}
+  if(!github||!only(next,['trial','owner','attestation'])||!uuid.test(next.trial??'')||
+   next.trial===v.trial||next.owner!==v.owner||!(/^[a-f0-9]{64}$/).test(next.attestation??'')||
+   next.attestation===v.attestation)throw fail('PPF_GITHUB_TRIAL_RELEASE_INVALID');
+  binding=next;
+ }
+ return Object.freeze({trial:binding.trial,owner:binding.owner,attestation:binding.attestation,count_is_free:v.count_is_free,
   deployment:env.VERCEL_DEPLOYMENT_ID,key:selectedKey,providerProject});
 }
 
