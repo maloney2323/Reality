@@ -554,14 +554,18 @@ export function routeIsolateDiagnosticTestWake({db,scope,env,headers,graph}){
   headers['x-reality-isolate-delivery-stage']!=='DIAGNOSTIC_TEST_PREPARATION'||
   headers['x-reality-governed-source-check']!=='0'||scope?.kind!=='DIAGNOSTIC'||
   scope.event_id===scope.shift_id||scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
-  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||!signedShiftUUID.test(scope.shift_id||'')||
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
   !/^dpl_[A-Za-z0-9_-]{8,75}$/.test(env.VERCEL_DEPLOYMENT_ID||'')||
-  env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
+  (env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID&&env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID)||
   env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA!==scope.release_sha||
   env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
   db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||
   String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'').length<20)return null;
+ // Start Job creates the execution shift. Bind it by exact live Ledger graph
+ // and the subsequent atomic receipt claim, not an earlier deployment setting.
+ // The native claim always compares the actual deployment ID to the
+ // independently bound release, including when no duplicate env pin is set.
  if(graph===undefined)return 'READ_GRAPH';
  return verifyFinalLoopGovernedWakeScope(scope,graph)?'CLAIM_EXACT_DIAGNOSTIC_TEST':null;
 }

@@ -86,17 +86,19 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false});
    try{
     const env=process.env,scope=parseFinalLoopGovernedWake(req.headers);
+    const exactTestWake=req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION';
     const project=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
     if(scope?.kind!=='DIAGNOSTIC'||env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
      project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
      !/^[a-z]{20}$/.test(project||'')||env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF!==project||
      env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==project||!env.REALITY_UNIVERSE_PERSISTENCE_KEY||
      !/^[a-z0-9-]{6,145}[.]vercel[.]app$/.test(env.REALITY_SIGNED_WORKER_STABLE_ALIAS||'')||
-     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+     (!exactTestWake&&scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID)||
      scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA)
      return reject('ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED');
     const db=shiftDatabase(env);
-    if(req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION'){
+    if(exactTestWake){
      const args={db,env,scope,headers:req.headers};
      if(routeIsolateDiagnosticTestWake(args)!=='READ_GRAPH')return reject('ISOLATE_TEST_WAKE_DISABLED_OR_UNBOUND');
      return await receiveIsolatedDiagnosticTest(args,res);

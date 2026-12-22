@@ -138,7 +138,9 @@ export function matchesReviewedDiagnosticTestDraftScope(claim,expected,isolatedE
     e.status!=='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'||
     e.next_action!==REVIEWED_TEST_ACTION||
     (isolatedEvent===null?e.authority_basis!=='STANDING_DIAGNOSTIC_MAINTENANCE_GRANT':
-     (!UUID.test(isolatedEvent)||claim.diagnostic_event_id!==isolatedEvent||e.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'))||
+     (!UUID.test(isolatedEvent)||claim.diagnostic_event_id!==isolatedEvent||e.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'||
+      !UUID.test(e.origin_shift_id||'')||e.origin_shift_id!==expected.origin_shift_id||
+      claim.origin_shift_id!==e.origin_shift_id))||
     e.registered_existing_capability!=='RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'||
     !['owner_id','shift_id','maintenance_id','continuity_root_id','review_worker_run_id'].every(k=>UUID.test(e[k]||''))||
     !['source_proof_sha256','continuity_head_sha256','review_receipt_sha256','investigation_receipt_sha256',
