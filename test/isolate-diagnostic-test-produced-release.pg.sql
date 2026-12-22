@@ -146,6 +146,7 @@ CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id 
  reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text);
 SET LOCAL fixture.identity='matched';
 \ir ../sql/isolate-reviewed-maintenance.sql
+\ir ../sql/isolate-review-closeout.sql
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -181,7 +182,7 @@ BEGIN
  source_receipt_sha256,previous_receipt_sha256,continuity_head_sha256,continuity_revision,signal_kind)
  VALUES(ev,o,sh,work,src,'SHADOW_OBSERVED',worker,rel,h,evhash,h,4,'VERIFIED_INVESTIGATION_REVIEW');
  -- The original fixture constrains to one kind; add this existing review kind.
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'COMPLETED',now_at-interval '1 minute',now_at-interval '3 minutes','INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION');
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'STARTED',NULL,now_at-interval '3 minutes','INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION');
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(worker,o,sh,rel,conflict_ev,sha,
  ARRAY['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'],now_at-interval '3 minutes','NORMAL_SIGNED_SHIFT');
  INSERT INTO reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,
@@ -191,6 +192,9 @@ BEGIN
  jsonb_build_object('target_environment','ISOLATED_PREVIEW','runtime_database_project_ref','txqgqqievsttobujcsli','target_deployment_id','dpl_fixture',
  'diagnostic_only',true,'diagnostic_review_continuation_v1',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
  'diagnostic_incident_id',maint,'diagnostic_evidence_sha256',evhash,'original_work_id',work,'source_ref',src),now_at-interval '4 minutes','dpl_fixture');
+ INSERT INTO reality_internal.fixture_current_demands VALUES(o,sh,'fixture-current',source_ev);
+ BEGIN
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=worker;
  IF reality_internal.observe_isolate_reviewed_maintenance_v1(o,sh,review) THEN RAISE EXCEPTION 'MISSING_ROUTE_ACCEPTED'; END IF;
  proof:=jsonb_build_object('shift_id',sh,'original_candidate_work_id',work,'source_head_sha',sha,
  'independently_reviewed_diagnostic_input',jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',h));
@@ -210,7 +214,6 @@ BEGIN
   RAISE EXCEPTION 'UNKNOWN_KIND_ACCEPTED';
  EXCEPTION WHEN check_violation THEN NULL; END;
  RAISE NOTICE 'PASS reviewed maintenance discovery, closed enums and digest checks';
- INSERT INTO reality_internal.fixture_current_demands VALUES(o,sh,'fixture-current',source_ev);
  SET LOCAL ROLE service_role;
  observed_result:=reality_internal.read_qualified_diagnostic_test_scope_v1(sh,work,review);
  IF NOT coalesce(observed_result @> jsonb_build_object('status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
@@ -253,7 +256,36 @@ BEGIN
  IF public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,h,prep_scope) IS NOT NULL OR
     public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope||'{"deployment_id":"dpl_wrongtarget"}') IS NOT NULL
  THEN RAISE EXCEPTION 'WRONG_REVIEW_OR_DEPLOYMENT_PRODUCED_RELEASE';END IF;
+ RESET ROLE;
+ RAISE EXCEPTION 'RESET_QUALIFICATION_FIXTURE';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'RESET_QUALIFICATION_FIXTURE' THEN RAISE; END IF;
+ END;
+ IF EXISTS(SELECT FROM reality_internal.owner_internal_maintenance_jobs_v1) THEN RAISE EXCEPTION 'JOB_ALREADY_PRESENT'; END IF;
+ proof:=jsonb_build_object('shift_id',sh,'original_candidate_work_id',work,'source_head_sha',sha,
+ 'independently_reviewed_diagnostic_input',jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',h));
+ INSERT INTO reality_internal.owner_continuity_qualification_routes_v1 VALUES(o,src,'SIGNED_SHIFT_SOURCE',proof,h);
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_receipt_sha256='sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex');
+ -- Only provider qualification inputs are simulated. The producer must
+ -- create and consume its own release under the saved Start Job scope.
+ prep_scope:=jsonb_build_object('preview_only',true,'independent_ci_verified',true,
+  'independent_gateway_ci_verified',true,'independent_diagnostic_ci_verified',true,'production_changed',false,
+  'release_sha',prep_sha,'release_ref','fixture/prep','scheduled_alias','prep-isolate.vercel.app',
+  'deployment_id','dpl_fixtureprep','independent_ci_run_id',42,'provider_proof_sha256',h,'isolation_proof_sha256',h);
+ PERFORM set_config('reality.runtime.isolated_diagnostic_test_qualification',prep_scope::text,true);
+ PERFORM set_config('reality.runtime.isolated_diagnostic_test_delivery_enabled','true',true);
+ PERFORM set_config('reality.runtime.isolated_checkpoint_wake_enabled','true',true);
+ PERFORM set_config('reality.runtime.isolated_checkpoint_release_sha',prep_sha,true);
+ PERFORM set_config('reality.runtime.isolated_diagnostic_test_deployment_id','dpl_fixtureprep',true);
+ SET LOCAL ROLE service_role;
  PERFORM set_config('fixture.drop_enqueue','yes',true);
+ PERFORM public.reality_record_signed_worker_actual_run_v1(worker,'COMPLETED','INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION');
+ RESET ROLE;
+ IF (SELECT count(*) FROM reality_internal.governed_worker_release_approvals_v1 WHERE release_sha=prep_sha AND state='CLAIMED_ONCE')<>1
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION')<>1
+ THEN RAISE EXCEPTION 'AUTOMATIC_CLOSEOUT_RELEASE_MISSING'; END IF;
+ RAISE NOTICE 'PASS automatic review closeout produced release, claim and event before reconciliation';
+ SET LOCAL ROLE service_role;
  delivery:=public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope);
  IF delivery->>'status' IS DISTINCT FROM 'ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'
   OR delivery IS DISTINCT FROM public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope)
