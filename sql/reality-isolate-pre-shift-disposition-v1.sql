@@ -38,7 +38,7 @@ BEGIN
  EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
  IF state='ACT' THEN
   IF jsonb_typeof(p->'execution_plan') IS DISTINCT FROM 'object'
-   OR (p->'execution_plan'-ARRAY['success_test','failure_condition','verification_source_ref','authority_required','expected_cost','expected_benefit'])<>'{}'::jsonb
+   OR ((p->'execution_plan')-ARRAY['success_test','failure_condition','verification_source_ref','authority_required','expected_cost','expected_benefit'])<>'{}'::jsonb
    OR coalesce(length(btrim(p#>>'{execution_plan,success_test}')),0) NOT BETWEEN 1 AND 650
    OR coalesce(length(btrim(p#>>'{execution_plan,failure_condition}')),0) NOT BETWEEN 1 AND 650
    OR coalesce(length(btrim(p#>>'{execution_plan,authority_required}')),0) NOT BETWEEN 1 AND 400
