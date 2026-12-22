@@ -165,7 +165,8 @@ CREATE TABLE reality_internal.riley_pr_review_originals_v1(
  attempts int,model_response_id text,review_body text,provider_comment_id bigint,settlement_receipt_id uuid);
 GRANT SELECT,INSERT ON reality_internal.governed_employee_shifts_v1,reality_internal.governed_employee_shift_steps_v1,
  reality_internal.governed_employee_completion_warrants_v1 TO service_role;
-GRANT SELECT ON reality_internal.riley_pr_review_originals_v1,reality_internal.riley_commit_reference_triage_originals_v1 TO service_role;
+GRANT SELECT ON reality_internal.riley_pr_review_originals_v1,reality_internal.riley_commit_reference_triage_originals_v1,
+ reality_internal.owner_continuity_qualification_routes_v1 TO service_role;
 GRANT UPDATE ON reality_internal.governed_employee_completion_warrants_v1 TO service_role;
 \ir ../carryover/canonical-shift-authorizer.sql
 \ir ../carryover/hosted-active-graph.sql
