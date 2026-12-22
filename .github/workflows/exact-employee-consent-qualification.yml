@@ -15,14 +15,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e0fd714923669ba43b8b349a4e431c6302512c48
+          ref: d41642c5643aa83a56b16259b22a365a85d7c550
           path: review-app
           persist-credentials: false
       - name: Validate the signed Chat adapter without granting anything
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = e0fd714923669ba43b8b349a4e431c6302512c48
+          test "$(git rev-parse HEAD)" = d41642c5643aa83a56b16259b22a365a85d7c550
           node --check api/reality/personal-chat.js
+          node --check src/reality-external-universe-inquiry-queue-v1.js
+          node --check src/reality-isolated-external-universe-host-v1.js
           node --test test/reality-exact-employee-evidence-consent-v1.test.js test/reality-inline-discovery-review.test.mjs
       - name: Rehearse exact initial consent and release of the same pending evidence in native PostgreSQL
         shell: bash
@@ -30,12 +32,13 @@ jobs:
           set -euo pipefail
           mkdir -p source-rehearsal/sql source-rehearsal/test
           cp exact-employee-consent-qualification/employee-exact.pg.sql exact-employee-consent-qualification/installed-employee-definitions.sql source-rehearsal/test/
-          cp review-app/sql/reality-isolate-exact-employee-evidence-consent-v1.sql source-rehearsal/sql/
+          cp exact-employee-consent-qualification/exact-universe-native.pg.sql exact-employee-consent-qualification/installed-universe-inquiry-definitions.sql source-rehearsal/test/
+          cp review-app/sql/reality-isolate-exact-employee-evidence-consent-v1.sql review-app/sql/reality-isolate-exact-employee-universe-checkpoint-v1.sql source-rehearsal/sql/
           docker run --rm --network none -v "$PWD/source-rehearsal:/review:ro" --entrypoint bash postgres:17 -ceu '
           install -d -m 700 -o postgres -g postgres /tmp/emp-db /tmp/emp-socket
           gosu postgres initdb -D /tmp/emp-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
           gosu postgres pg_ctl -D /tmp/emp-db -o "-h \"\" -k /tmp/emp-socket" -w start
-          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/emp-socket -U postgres -d postgres -f /review/test/employee-exact.pg.sql
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/emp-socket -U postgres -d postgres -f /review/test/exact-universe-native.pg.sql
           '
   exact-verdict-to-later-universe:
     runs-on: ubuntu-24.04
@@ -46,7 +49,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e0fd714923669ba43b8b349a4e431c6302512c48
+          ref: d41642c5643aa83a56b16259b22a365a85d7c550
           path: review-app
           persist-credentials: false
       - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry
