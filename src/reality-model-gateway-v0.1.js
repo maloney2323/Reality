@@ -221,6 +221,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   // until Vercel terminates the function. Preserve fail-closed governance:
   // timeout is an error, never a fabricated answer or execution receipt.
   const integratedClaims=systemContext?.integrated_read_only_claim_review===true&&publicResearchEnabled!==true&&publicResearchAvailable!==true;
+  const meteredChat=apiKey==='ppf-dedicated-trial-transport'&&!systemContext?.selected_saved_discovery&&conversationalReadBudgetMs!=null;
   const payload={
       model,
       ...(systemContext?.selected_saved_discovery?{store:false}:{}),
@@ -277,6 +278,10 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   }
   if(integratedClaims){
    payload.input[0].content[0].text+='\n\nReturn one complete natural answer in coherent short sections using the requested schema. Each section has its text and candidate assertions about that section. Keep design explanations, conditional plans and recommendations in separate sections from actual operational facts. Do not repeat quotations in assertion metadata; Reality binds assertions to their section text. Answer the user directly. Ordinary explanations, design knowledge, corrections, proposals and conditional reasoning are not operational assertions. For actual current or past operational state, authority, provenance or effects, include all concrete claims for that section and use the supplied operational_assertion_reference_facts keys when the meanings correspond. Use unmatched keys rather than inventing evidence. Mark denials and hypotheses as such. Source presence is not runtime proof. No candidate assertion grants authority or proves completion. If readiness is unknown, state that uncertainty and continue with the substantive analysis. Avoid unnecessary historical receipts and status summaries.';
+  }
+  if(meteredChat&&!hostedResearch&&!readTools.length){
+   payload.input[0].content[0].text+=' Give a complete, concise answer in at most 180 words. Do not rely on a follow-up generation.';
+   if(!integratedClaims)payload.max_output_tokens=2400;
   }
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
     signal:deadline||AbortSignal.timeout(publicResearchEnabled===true||publicResearchAvailable===true?35000:conversationalBudget??25000),
@@ -369,6 +374,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   let completedBody=body;
   let continuedFromTruncation=false;
   if(body?.status==='incomplete'){
+    if(meteredChat)throw Error('CHAT_TRIAL_ANSWER_INCOMPLETE');
     if(integratedClaims)throw Error('MODEL_INTEGRATED_ANSWER_INCOMPLETE');
     if(readTools.length)throw Error('UNIVERSE_TOOL_FINAL_RESPONSE_UNVERIFIED');
     if(body?.incomplete_details?.reason!=='max_output_tokens'||

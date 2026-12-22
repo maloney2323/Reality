@@ -601,7 +601,7 @@
         (window.matchMedia && window.matchMedia('(pointer:fine)').matches);
       if(!keyboardSubmit || !prompt.value.trim())return;
       event.preventDefault();
-      if(!send.disabled)send.click();
+      if(!send.disabled&&event.isTrusted)send.onclick?.(event);
     });
     const originalLabel=send.textContent;
     const updateBusy=()=>{

@@ -143,6 +143,10 @@ export default async function handler(req,res){
   const advisory=await generateProportionalReadOnlyReply(options);
   return advisory;
  };
+ function localSalutation(text){
+  const hit=/^(hello|hi|hey|good morning|good afternoon|good evening)(?:[, ]+reality)?[.!?… ]*$/i.exec(text.trim());
+  return hit?hit[1][0].toUpperCase()+hit[1].slice(1).toLowerCase()+'!':null;
+ }
  const finish=(status,body)=>{
   if(!live)return res.status(status).json(body);
   if(!res.writableEnded&&!res.destroyed)
@@ -230,6 +234,7 @@ export default async function handler(req,res){
   const trialRoute=trialChatRoute({method:req.method,query:req.query,body:req.body,owner:session.user_id,
    trial:ppfTrial,isDiscovery:isDiscoveryQuestionRequestId(req.body?.request_id)});
   const exactOrdinary=trialRoute==='ordinary';
+  if(req.headers?.['x-reality-reply']==='exact'&&!exactOrdinary)fail('CHAT_SCOPE_UNCONFIRMED',409);
   if(trialRoute==='denied'||(exactOrdinary&&process.env.REALITY_ISOLATE_ORDINARY_CHAT_REVIEW!=='1'))
    fail('PPF_OPENAI_TRIAL_SELECTED_DISCOVERY_ONLY',409);
   const selectedModel=()=>ppfTrial?bindPpfOpenAiTrial({trial:ppfTrial,owner:session.user_id,lane:'chat',
@@ -278,7 +283,7 @@ export default async function handler(req,res){
    }
   }
   if(req.method==='GET'&&String(req.query?.list||'')==='1')
-   return res.status(200).json({ok:true,conversations:await listPrivateConversations(session)});
+   return res.status(200).json({ok:true,ordinary_send:ppfTrial?.owner===session.user_id&&process.env.REALITY_ISOLATE_ORDINARY_CHAT_REVIEW==='1',conversations:await listPrivateConversations(session)});
   const conversationId=String((req.method==='GET'?req.query?.conversation_id:req.body?.conversation_id)||'');
   if(!validUuid(conversationId))fail('CHAT_CONVERSATION_ID_INVALID',400);
   stage='AUTHENTICATED_HISTORY';
@@ -705,6 +710,18 @@ export default async function handler(req,res){
   // The immutable saved row fixes identity across retry and publication.
   const originSignal=Universe.receiveAuthenticatedOrigin({message:text,requestId,
    sourceRef:recordedUser.source_ref,observedAt:recordedUser.created_at});
+  const salutation=exactOrdinary&&isRoutineSocialTurn(text)&&localSalutation(text);
+  if(salutation){
+   stage='LOCAL_GREETING';
+   const finalSignal=universe.contribute({message:text,answer:salutation,requestId,sourceRef:recordedUser.source_ref,originSignal});
+   const savedGreeting=await publishPrivateConversationReply(session,{conversationId,requestId,
+    sourceRef:recordedUser.source_ref,text:salutation,db:isolated});
+   if(!savedGreeting)fail('CHAT_GREETING_SAVE_UNCONFIRMED',503);
+   return finish(200,{ok:true,conversation_id:conversationId,original_request_id:requestId,
+    answer:salutation,read_only_conversation:true,execution_authorized:false,
+    provider_read_performed:false,final_signal_integrity:finalSignal,
+    continuity:{current_answer_persisted:true},reliability:{chat_lane:'LOCAL_GREETING'}});
+  }
   if(exactOrdinary)stage='ORDINARY_CHAT_CONSENT';
   const ordinaryModel=exactOrdinary?await ordinaryChatConsent({session,trial:ppfTrial,db:isolated,call:shiftRpc,
    conversationId,requestId,action:'claim',sourceRef:recordedUser.source_ref}):null;
