@@ -475,6 +475,77 @@
   }catch{if(current())clearGithubReview();}
   finally{if(githubReviewRead?.generation===generation)githubReviewRead=null;}
  };
+ // The exact employee review is separate from GitHub discovery consent
+ // and from all Start/worker/install controls. The server decides readiness.
+ const employeeReview=node('article','bubble bot rx-owner-incident');
+ employeeReview.id='realityEmployeeEvidenceReviewMessage';
+ employeeReview.hidden=true;
+ let employeeRenderConversation=null,employeeGeneration=0,employeePending=false;
+ const clearEmployeeReview=()=>{
+  employeeRenderConversation=null;employeeReview.hidden=true;employeeReview.replaceChildren();
+  if(employeeReview.parentNode===thread)thread.removeChild(employeeReview);
+ };
+ const attachEmployeeReview=()=>{
+  if(employeeReview.hidden)return;
+  if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==employeeRenderConversation){clearEmployeeReview();return;}
+  if(employeeReview.parentNode!==thread)thread.append(employeeReview);
+ };
+ new MutationObserver(attachEmployeeReview).observe(thread,{childList:true});
+ new MutationObserver(()=>{if(!isSigned()){employeeGeneration++;clearEmployeeReview();}}).observe(signed,{attributes:true,attributeFilter:['style']});
+ async function showEmployeeEvidenceReview(){
+  if(employeePending||!isSigned()||!isChat()||document.visibilityState==='hidden')return;
+  const conversation=window.realityActiveConversationId?.();
+  if(!/^[a-f0-9-]{36}$/.test(conversation??''))return;
+  const generation=++employeeGeneration;
+  const current=()=>generation===employeeGeneration&&isSigned()&&isChat()&&
+   window.realityActiveConversationId?.()===conversation;
+  const path='/api/reality/personal-chat?employee_evidence_consent=1';
+  const decode=async r=>{
+   const a=r.ok?(await r.json())?.employee_evidence_consent:null;
+   return a&&a.evidence_only===true&&a.model_authorized===false&&a.execution_authorized===false&&
+    a.installation_authorized===false&&/^[a-f0-9-]{36}$/.test(a.checkpoint_id??'')&&
+    /^sha256:[a-f0-9]{64}$/.test(a.fingerprint??'')&&
+    /^https:\/\/github\.com\/maloney2323\/Reality\/issues\/[1-9][0-9]{0,7}$/.test(a.source_ref??'')&&
+    ['PENDING','APPROVED_EXACT_SOURCE_PENDING_PUBLICATION','WITHDRAWN','EXPIRED','TRANSPORT_NOT_READY','STALE_EVIDENCE'].includes(a.status)&&
+    Number.isFinite(Date.parse(a.expires_at))?a:null;
+  };
+  const render=a=>{
+   if(!current())return;
+   if(!a){clearEmployeeReview();return;}
+   const currentWindow=Date.parse(a.expires_at)>Date.now();
+   const mayApprove=currentWindow&&a.status==='PENDING';
+   const canWithdraw=currentWindow&&a.status==='APPROVED_EXACT_SOURCE_PENDING_PUBLICATION';
+   const status=node('p','rx-owner-incidents-caption',
+    mayApprove?'Waiting for your approval to use this exact saved Work observation.':
+    canWithdraw?'Approved for this evidence only. Publication is pending.':
+    a.status==='STALE_EVIDENCE'?'The saved evidence changed, so this request cannot be approved.':
+    a.status==='WITHDRAWN'?'Consent was withdrawn.':'This evidence request is not currently available for approval.');
+   employeeReview.replaceChildren(node('strong','','Reality · Evidence access request'),
+    node('p','','Use this one saved Work observation in Universe: '+a.source_ref),
+    node('p','','This does not authorize a model call, a job, or an installation.'),
+    node('p','rx-owner-incidents-caption','Expires '+when(a.expires_at)+'.'),status);
+   employeeRenderConversation=conversation;employeeReview.hidden=false;attachEmployeeReview();
+   if(!mayApprove&&!canWithdraw)return;
+   const button=node('button','rx-owner-incidents-refresh',mayApprove?'Approve this evidence only':'Withdraw evidence approval');
+   button.type='button';
+   button.addEventListener('click',async()=>{
+    if(employeePending||!current()||employeeReview.hidden||document.visibilityState==='hidden'||
+       Date.now()>=Date.parse(a.expires_at))return;
+    employeePending=true;button.disabled=true;
+    try{
+     const r=await decode(await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
+      signal:AbortSignal.timeout(6000),headers:{'content-type':'application/json'},
+      body:JSON.stringify({action:mayApprove?'approve':'withdraw',scope_fingerprint:a.fingerprint})}));
+     if(!r||r.checkpoint_id!==a.checkpoint_id)throw Error('EVIDENCE_APPROVAL_NOT_CONFIRMED');
+     render(r);
+    }catch{if(current())status.textContent='The decision could not be confirmed. Reopen Chat to check the saved request.';}
+    finally{employeePending=false;button.disabled=false;}
+   });
+   employeeReview.append(button);
+  };
+  try{render(await decode(await fetch(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5500)})));}
+  catch{if(current())clearEmployeeReview();}
+ }
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
@@ -949,15 +1020,16 @@
   }finally{busy=false;refresh.disabled=false;}
  };
  refresh.addEventListener('click',()=>{void update()});
- window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
+ window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress();void showGithubReview();void showEmployeeEvidenceReview()});
  document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();void showGithubReview();}
+  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();void showGithubReview();void showEmployeeEvidenceReview();}
  });
  window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible'){void update();void showGithubReview();}});
  void update();
  void showGithubReview();
+ void showEmployeeEvidenceReview();
  // Auth may finish after the view script loads; read the same owner ledger on
  // the next visible signed-in refresh rather than pretending the user logged in.
- window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
+ window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress();void showGithubReview();void showEmployeeEvidenceReview()});
  void updateMaintenanceProgress();
 })();

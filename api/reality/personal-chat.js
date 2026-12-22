@@ -193,7 +193,8 @@ export default async function handler(req,res){
   if(req.query?.employee_evidence_consent!==undefined){
    const sameOrigin=req.headers?.['sec-fetch-site']!=='cross-site';
    const read=req.method==='GET'&&sameOrigin;
-   const post=req.method==='POST'&&sameOrigin&&!!req.headers?.origin&&
+   const previewOrigin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
+   const post=req.method==='POST'&&sameOrigin&&previewOrigin!==null&&req.headers?.origin===previewOrigin&&
     /^application\/json(?:;|$)/i.test(req.headers['content-type']??'')&&
     Object.keys(req.body??{}).sort().join(',')==='action,scope_fingerprint'&&
     ['approve','withdraw'].includes(req.body.action);

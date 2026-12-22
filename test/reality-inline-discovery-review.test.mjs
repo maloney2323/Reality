@@ -26,7 +26,7 @@ class Element {
  setAttribute(key,value){this[key]=value;}
  all(){return [this,...this.children.flatMap(x=>x.all())];}
 }
-function setup({pending=proof(), read, loadIncident=false,signedIn=true,incident={ok:true}}={}){
+function setup({pending=proof(), read, loadIncident=false,signedIn=true,incident={ok:true},employee=null}={}){
  const wrap=new Element(),thread=new Element(),auth=new Element(), events={},requests=[],observers=[],timers=[];
  const messages=[new Element('article'),new Element('article')];
  messages[0].textContent='My chat message';messages[1].textContent='Existing Reality reply';
@@ -43,6 +43,14 @@ function setup({pending=proof(), read, loadIncident=false,signedIn=true,incident
   MutationObserver:class{constructor(fn){this.fn=fn;}observe(target){observers.push({target,fn:this.fn});}},
   fetch:async(url,opts)=>{
    requests.push([url,opts.method,opts.body]);
+   if(url.includes('employee_evidence_consent')){
+    if(!employee)return response({},false);
+    if(opts.method==='POST'){
+     assert.deepEqual(JSON.parse(opts.body),{action:'approve',scope_fingerprint:employee.fingerprint});
+     return response({employee_evidence_consent:{...employee,status:'APPROVED_EXACT_SOURCE_PENDING_PUBLICATION'}});
+    }
+    return response({employee_evidence_consent:employee});
+   }
    if(url.includes('maintenance_update'))return response({ok:false},false);
    if(url.includes('github_trial_review'))return read??response({github_trial_review:currentReview});
    if(url.includes('github_trial_consent')){
@@ -153,5 +161,27 @@ test('hold does not surface for stale active conversation or an unverified autho
   const p=setup({loadIncident:true,incident:{ok:true,conversation_id:id,universe_discovery_holds:[h]}});
   await flush();
   assert.equal(p.thread.children.some(x=>x.id==='realityGithubDiscoveryHoldMessage'),false);
+ }
+});
+
+const exactEmployee=()=>({status:'PENDING',checkpoint_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+ fingerprint:'sha256:'+'e'.repeat(64),source_ref:'https://github.com/maloney2323/Reality/issues/188',
+ expires_at:new Date(Date.now()+60000).toISOString(),evidence_only:true,model_authorized:false,
+ execution_authorized:false,installation_authorized:false});
+test('exact employee consent is an inline owner message, not a Start action',async()=>{
+ const p=setup({employee:exactEmployee(),read:response({},false)});await flush();
+ const card=p.thread.children.find(x=>x.id==='realityEmployeeEvidenceReviewMessage');
+ assert.ok(card);assert.match(card.className,/bubble bot/);
+ assert.equal(p.requests.filter(([,m])=>m==='POST').length,0);
+ await p.find('Approve this evidence only').events.click();await flush();
+ assert.equal(p.requests.filter(([,m])=>m==='POST').length,1);
+ assert.ok(p.find('Approved for this evidence only. Publication is pending.'));
+ assert.equal(p.requests.some(([u])=>u.includes('github_trial_capture')),false);
+ p.logout();await flush();assert.equal(p.thread.children.includes(card),false);
+});
+test('stale or transport-unready employee evidence cannot be approved',async()=>{
+ for(const patch of [{status:'STALE_EVIDENCE'},{status:'TRANSPORT_NOT_READY'},{model_authorized:true},
+  {expires_at:new Date(Date.now()-1000).toISOString()}]){
+  const p=setup({employee:{...exactEmployee(),...patch}});await flush();assert.equal(p.find('Approve this evidence only'),undefined);
  }
 });
