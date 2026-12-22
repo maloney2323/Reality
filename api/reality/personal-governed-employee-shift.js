@@ -207,7 +207,9 @@ export default async function handler(req,res){
  const queryKeys=Object.keys(req.query||{});
  const fullReview=req.query?.view==='full_workforce_draft';
  const backlogReview=req.query?.view===BACKLOG_SOURCE_REVIEW;
- if(queryKeys.some(k=>k!=='hours'&&(k!=='view'||(!fullReview&&!backlogReview)))||queryKeys.length>2)
+ const workStatus=req.query?.view==='work_status';
+ if(workStatus&&(req.method!=='GET'||queryKeys.length!==1))return res.status(400).json({ok:false,error:'WORK_STATUS_READ_ONLY'});
+ if(queryKeys.some(k=>k!=='hours'&&(k!=='view'||(!fullReview&&!backlogReview&&!workStatus)))||queryKeys.length>2)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
  if(req.method==='POST'&&queryKeys.length)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
@@ -220,6 +222,17 @@ export default async function handler(req,res){
    resolvePrivateConversationDatabase(session):shiftDatabase(process.env);
   if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'SHIFT_OWNER_PROJECT_MISMATCH'});
+  if(workStatus){
+   if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+      db.project!=='txqgqqievsttobujcsli'||db.strictSecrets!==true)
+     return res.status(403).json({ok:false,error:'WORK_STATUS_ISOLATE_REQUIRED'});
+   const result=await shiftRpc(db,'reality_read_owner_work_qualification_status_v1',{p_owner:session.user_id},{timeoutMs:4000});
+   if(result?.status!=='OWNER_WORK_QUALIFICATION_STATUS_READ_ONLY'||result.owner_id!==session.user_id||
+      result.read_only!==true||result.job_started!==false||result.execution_authorized!==false||
+      result.installation_authorized!==false||result.production_changed!==false)
+    return res.status(503).json({ok:false,error:'WORK_STATUS_UNVERIFIED'});
+   return res.status(200).json({ok:true,work_status:result});
+  }
   if(req.method==='GET'){
    const hours=req.query?.hours===undefined?null:Number(req.query.hours);
    if(hours!==null&&(!Number.isSafeInteger(hours)||hours<1||hours>12))

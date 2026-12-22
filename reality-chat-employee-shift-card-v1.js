@@ -163,7 +163,7 @@ function mountRealityShiftCard(){
    list.append(li);
   }
   work.append(list);
-  work.append(x('p',standalone?'These are candidate assignments, not shifts ready to start. Reality can only authorize one verified shift at a time from Work.':'The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
+  work.append(x('p',standalone?'These are candidate assignments, not shifts ready to start. Review any exact plan in Reality Chat.':'The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
  }
  async function renderFullWorkforce(){
   info.textContent='Reviewing the Work backlog and checking which sources are already settled…';
@@ -273,7 +273,11 @@ function mountRealityShiftCard(){
     return;
    }
    if(p.combined_employee_work_orders.task_count>0&&!revisionRequested){
-    approve.hidden=false;approve.disabled=false;scheduling.hidden=false;
+    if(standalone){
+     const chatApproval=x('a','Review this plan in Reality Chat');
+     chatApproval.href=backlogReview?'/chat#realityBacklogSourceReview':'/chat#realityCreateShift';
+     work.append(chatApproval);
+    }else{approve.hidden=false;approve.disabled=false;scheduling.hidden=false;}
    }
   }catch(err){
    draft=null;
@@ -310,7 +314,7 @@ function mountRealityShiftCard(){
   revisionRequested=false;editing=false;reset.hidden=true;void load();
  });
  approve.addEventListener('click',async()=>{
-  if(processing||allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
+  if(standalone||processing||allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
      draft.combined_employee_work_orders.task_count===0)return;
   processing=true;approve.disabled=true;prepare.disabled=true;
   info.textContent='Verifying the current source fingerprint and recording your one explicit start approval…';
@@ -349,8 +353,10 @@ function mountRealityShiftCard(){
    edit.hidden=true;work.replaceChildren();
   }finally{processing=false;prepare.disabled=false;approve.disabled=false;}
  });
+ const linkedShift=()=>['#realityCreateShift','#realityBacklogSourceReview'].includes(location.hash);
  function revealLinkedShift(){
-  if(standalone||location.hash!=='#realityCreateShift')return;
+  if(standalone||!linkedShift())return;
+  backlogReview=location.hash==='#realityBacklogSourceReview';fullWorkforce=false;allEmployees=false;
   // A direct link opens the SAME Chat card; it never authorizes work.
   showPlan();block.scrollIntoView({block:'nearest'});
   // A deep link must not ask the shift API before Chat has restored its
@@ -362,14 +368,14 @@ function mountRealityShiftCard(){
   const observer=new MutationObserver(()=>{
    if(ready.style.display!=='block')return;
    observer.disconnect();revealLinkedShift.authObserver=null;
-   if(location.hash==='#realityCreateShift')void load();
+   if(linkedShift())void load();
   });
   revealLinkedShift.authObserver=observer;
   observer.observe(ready,{attributes:true,attributeFilter:['style']});
  }
  window.addEventListener('hashchange',revealLinkedShift);
  revealLinkedShift();
- if(!standalone&&location.hash!=='#realityCreateShift'&&document.body?.dataset.realityChatPanel==='work'&&
+ if(!standalone&&!linkedShift()&&document.body?.dataset.realityChatPanel==='work'&&
     !document.getElementById('realityChatPanelWork')?.hidden)openWork();
 }
 if(/^\/work\/?$/.test(location.pathname)&&!document.getElementById('realityWorkShiftHome')){

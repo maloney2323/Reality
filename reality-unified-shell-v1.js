@@ -131,10 +131,10 @@
   intro.id='realityUnifiedView';
   intro.append(n('p','rx-eyebrow','REALITY · SOURCE-BACKED WORK'),
    n('h1','','Work'),
-   n('p','rx-route-lead','Browse what Reality found, then ask it to put together a shift. These findings aren’t approved jobs yet.'));
+   n('p','rx-route-lead','Review eligible work, active shifts, and independent receipts. Discoveries stay separate from work that can be authorized.'));
   const bar=n('div','rx-quick-actions');
   for(const [text,url] of [
-   ['Plan a shift','#realityWorkShiftPlanner'],
+   ['Review decisions in Chat','/chat'],
    ['See past receipts','/value#results']
   ]){const a=n('a','rx-action',text);a.href=url;bar.append(a);}
   intro.append(bar);
@@ -143,13 +143,20 @@
   const categories=get('wcCategories');
   const layout=center?.querySelector('.wc-layout');
   if(center&&categories&&layout){
+   const operational=n('section','rx-shift-card');
+   operational.id='realityWorkQualificationStatus';
+   operational.append(n('h2','','Work status'),n('p','rx-route-lead','Checking verified work status…'));
+   center.prepend(operational);
+   import('/reality-work-qualification-status-v1.js')
+    .then(({mountWorkQualification})=>mountWorkQualification(operational))
+    .catch(()=>{operational.lastElementChild.textContent='Verified Work status unavailable.';});
    layout.style.gridTemplateColumns='minmax(0,1fr)';
    const continuation=n('section','rx-shift-card');
    continuation.id='realityWorkContinuation';
    continuation.setAttribute('aria-label','Continue your shift');
    continuation.append(n('h2','','Continue your shift'),
     n('p','rx-route-lead','Checking for unfinished work on your existing shift…'));
-   center.prepend(continuation);
+   operational.insertAdjacentElement('afterend',continuation);
    const unfinished=get('wcUnfinishedCenter');
    if(unfinished){
     const history=n('details','rx-shift-card');
@@ -175,7 +182,7 @@
    const heading=center.querySelector('.wc-head h2');
    if(heading)heading.textContent='Work by category';
    const caption=center.querySelector('.wc-head h2 + p');
-   if(caption)caption.textContent='Open a category to see the findings. Reality checks which ones belong in a shift.';
+   if(caption)caption.textContent='Open a category to see the findings. Findings shown here are diagnostics, not qualified jobs.';
    const planner=n('section','rx-shift-card');
    planner.id='realityWorkShiftPlanner';
    planner.setAttribute('aria-labelledby','realityWorkShiftTitle');
@@ -190,8 +197,18 @@
    }
    const card=n('div','');card.id='realityWorkShiftHome';
    planner.append(plannerTitle,plannerNote,buttons,card);
-   layout.insertAdjacentElement('afterend',planner);
-   planner.insertAdjacentElement('afterend',technical);
+   const discovery=n('details','rx-shift-card');
+   discovery.append(n('summary','','Inspect discovery backlog (diagnostics only)'));
+   const discoveryHeading=categories.previousElementSibling;
+   const discoveryHead=center.querySelector('.wc-head');
+   layout.insertAdjacentElement('afterend',discovery);
+   if(discoveryHead)discovery.append(discoveryHead);
+   if(discoveryHeading?.matches('.wc-section-title'))discovery.append(discoveryHeading);
+   discovery.append(categories,layout);
+   const drafts=n('details','rx-shift-card');
+   drafts.append(n('summary','','Optional planning previews'),planner);
+   discovery.insertAdjacentElement('beforebegin',drafts);
+   discovery.insertAdjacentElement('afterend',technical);
    window.dispatchEvent(new CustomEvent('reality:work-shift-host-ready'));
   }
  }
