@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {collectOptionalChatEvidence} from '../src/reality-chat-optional-evidence-v1.js';
+import {collectOptionalChatEvidence,composeChatEvidence} from '../src/reality-chat-optional-evidence-v1.js';
 
 test('available context is returned with verified provenance and zero authority',async()=>{
  const result=await collectOptionalChatEvidence([
@@ -52,9 +52,12 @@ test('invalid registry or timeout is rejected',async()=>{
 test('authenticated Chat GET and POST use bounded optional evidence, not raw dashboard calls',()=>{
  const source=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.match(source,/if\(req.method==='GET'\)\{\s*const context=await collectOptionalChatEvidence/);
- assert.match(source,/stage='READ_ONLY_BOUNDED_CONTEXT';[\s\S]*const contextReaders=\[/);
- assert.match(source,/await collectOptionalChatEvidence\(contextReaders,/);
- assert.equal((source.match(/const contextReaders=\[/g)||[]).length,1);
+ assert.match(source,/stage='READ_ONLY_BOUNDED_CONTEXT';[\s\S]*const operationalReaders=\[/);
+ assert.match(source,/const contextReaders=operationalReaders;/);
+ assert.match(source,/await Promise\.all\(\[\s*wantsContext&&isolated\?collectOptionalChatEvidence\(contextReaders,/);
+ assert.match(source,/const ctx=composeChatEvidence\(operationalContext,economicContext\);/);
+ assert.match(source,/sourceStatus:ctx.status,unavailableSources:ctx.unavailable/);
+ assert.equal((source.match(/const contextReaders=/g)||[]).length,1);
  assert.match(source,/scopeOwnerOriginalWorkToShift/);
  assert.match(source,/timeoutMs:2500/);
  assert.match(source,/stage='ATOMIC_ASSISTANT_PUBLICATION'/);
@@ -108,4 +111,45 @@ test('intentionally excluded inputs and verified empty results cannot become rea
  assert.deepEqual(r.unavailable,['durable_universe']);
  assert.deepEqual(r.readback_gaps,[]);
  assert.deepEqual(r.values.operational_incidents,[]);
+});
+
+const economicRead=()=>collectOptionalChatEvidence([{
+ id:'owner_economic_coverage',read:async()=>[],validate:Array.isArray,fallback:[]
+}]);
+const visibilityRead=current=>collectOptionalChatEvidence([{
+ id:'self_visibility',read:async()=>({current,observations:[{source:'inventory'}]}),
+ validate:v=>Array.isArray(v.observations),fallback:null
+}]);
+test('economic success never proves a skipped operational read',async()=>{
+ const ctx=composeChatEvidence({status:'CONVERSATION_ONLY_CONTEXT',
+  unavailable:[],values:{self_visibility:null}},await economicRead());
+ assert.equal(ctx.status,'CONVERSATION_ONLY_CONTEXT');
+ assert.equal(ctx.all_sources_verified,false);
+ assert.deepEqual(ctx.unavailable,[]);
+ assert.deepEqual(ctx.values.owner_economic_coverage,[]);
+ assert.equal(ctx.grants_execution_authority,false);
+});
+test('a source inventory survives unavailable current continuity without certifying it',async()=>{
+ const ctx=composeChatEvidence(await visibilityRead(null),await economicRead());
+ assert.equal(ctx.status,'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE');
+ assert.deepEqual(ctx.unavailable,['current_continuity']);
+ assert.equal(ctx.all_sources_verified,false);
+ assert.equal(ctx.values.self_visibility.observations[0].source,'inventory');
+ assert.deepEqual(ctx.readback_gaps,[]);
+});
+test('a verified empty current window differs from missing continuity',async()=>{
+ const ctx=composeChatEvidence(await visibilityRead({observations:[]}),null);
+ assert.equal(ctx.status,'OPTIONAL_EVIDENCE_READBACKS_VERIFIED');
+ assert.equal(ctx.all_sources_verified,true);
+ assert.deepEqual(ctx.unavailable,[]);
+ assert.equal(ctx.installation_authorized,false);
+});
+test('failed economic coverage preserves current evidence and limits overall status',async()=>{
+ const failed=await collectOptionalChatEvidence([{id:'owner_economic_coverage',
+  read:async()=>null,validate:Array.isArray,fallback:[]}]);
+ const ctx=composeChatEvidence(await visibilityRead({observations:[]}),failed);
+ assert.equal(ctx.status,'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE');
+ assert.deepEqual(ctx.unavailable,['owner_economic_coverage']);
+ assert.equal(ctx.all_sources_verified,false);
+ assert.deepEqual(ctx.values.self_visibility.current.observations,[]);
 });
