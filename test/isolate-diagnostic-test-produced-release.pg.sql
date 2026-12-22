@@ -131,6 +131,21 @@ GRANT INSERT,UPDATE ON reality_internal.governed_preview_shift_worker_leases_v1,
 GRANT UPDATE ON reality_internal.governed_employee_shifts_v1 TO service_role;
 \ir isolate-worker-runtime-reference.sql
 \ir ../sql/isolate-diagnostic-test-handoff.sql
+ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1
+ ADD UNIQUE(incident_id), ADD COLUMN assignee text, ADD COLUMN independent_reviewer text,
+ ADD COLUMN independent_review_status text NOT NULL,
+ ALTER COLUMN original_job_completed SET DEFAULT false, ALTER COLUMN production_changed SET DEFAULT false,
+ ALTER COLUMN installation_authorized_by_discovery SET DEFAULT false, ALTER COLUMN external_action_authorized_by_discovery SET DEFAULT false,
+ ADD CONSTRAINT owner_internal_maintenance_jobs_v1_maintenance_kind_check CHECK(maintenance_kind IN ('EMPLOYEE_QUALIFICATION_HANDOFF_STALLED','QUALIFIED_EVIDENCE_JOB_BLOCKED')),
+ ADD CONSTRAINT owner_internal_maintenance_jobs_independent_review_status_check CHECK(independent_review_status IN ('NO_ORIGINAL_ADMISSION_CONFIRMED','SOURCE_CHANGED_NEEDS_FROZEN_TEST'));
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN assigned_employee text DEFAULT 'investigator',
+ ADD COLUMN repair_executed boolean DEFAULT false, ADD COLUMN installation_authorized boolean DEFAULT false, ADD COLUMN production_changed boolean DEFAULT false;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1 ADD COLUMN original_job_completed boolean DEFAULT false,
+ ADD COLUMN installation_authorized boolean DEFAULT false, ADD COLUMN production_changed boolean DEFAULT false;
+CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,
+ reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text);
+SET LOCAL fixture.identity='matched';
+\ir ../sql/isolate-reviewed-maintenance.sql
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -159,7 +174,6 @@ BEGIN
  'frozen_test_window_starts_at',now_at-interval '30 minutes','private_only',true,'installation_authorized',false,'production_changed',false)));
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(sh,o,h,now_at-interval '30 minutes',NULL,now_at-interval '1 hour',now_at+interval '1 hour');
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(sh,o,h,'ACTIVE',warrant_scope,'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS');
- INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1(incident_id,owner_id,origin_shift_id,investigation_receipt_sha256,original_customer_work_id,source_ref,independent_review_receipt_sha256,maintenance_kind,phase,independent_frozen_test_receipt_sha256,exact_install_approval_receipt_sha256,repaired_capability_receipt_sha256,original_job_completed,production_changed,installation_authorized_by_discovery,external_action_authorized_by_discovery) VALUES(maint,o,sh,h,work,src,review,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','BLOCKED_NEEDS_OWNER_AUTHORITY',NULL,NULL,NULL,false,false,false,false);
  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1 VALUES(maint,o,sh,h,'reviewer',evhash,'fixture-current',source_ev,
  'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','investigator','independent-reviewer');
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(maint,o,sh,work,src,review,h,'reviewer','SOURCE_MATCHED_NEEDS_FROZEN_TEST',sha,sha,ev,h,worker,now_at-interval '2 minutes',verdict);
@@ -177,6 +191,25 @@ BEGIN
  jsonb_build_object('target_environment','ISOLATED_PREVIEW','runtime_database_project_ref','txqgqqievsttobujcsli','target_deployment_id','dpl_fixture',
  'diagnostic_only',true,'diagnostic_review_continuation_v1',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
  'diagnostic_incident_id',maint,'diagnostic_evidence_sha256',evhash,'original_work_id',work,'source_ref',src),now_at-interval '4 minutes','dpl_fixture');
+ IF reality_internal.observe_isolate_reviewed_maintenance_v1(o,sh,review) THEN RAISE EXCEPTION 'MISSING_ROUTE_ACCEPTED'; END IF;
+ proof:=jsonb_build_object('shift_id',sh,'original_candidate_work_id',work,'source_head_sha',sha,
+ 'independently_reviewed_diagnostic_input',jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',h));
+ INSERT INTO reality_internal.owner_continuity_qualification_routes_v1 VALUES(o,src,'SIGNED_SHIFT_SOURCE',proof,h);
+ IF reality_internal.observe_isolate_reviewed_maintenance_v1(o,sh,review) THEN RAISE EXCEPTION 'BAD_DIGEST_ACCEPTED'; END IF;
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_receipt_sha256='sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex');
+ SET LOCAL ROLE service_role;
+ IF NOT reality_internal.observe_isolate_reviewed_maintenance_v1(o,sh,review) THEN RAISE EXCEPTION 'REVIEW_NOT_DISCOVERED'; END IF;
+ IF reality_internal.observe_isolate_reviewed_maintenance_v1(o,sh,review) THEN RAISE EXCEPTION 'DUPLICATE_JOB'; END IF;
+ RESET ROLE;
+ BEGIN
+  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET independent_review_status='UNKNOWN';
+  RAISE EXCEPTION 'UNKNOWN_STATUS_ACCEPTED';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET maintenance_kind='UNKNOWN';
+  RAISE EXCEPTION 'UNKNOWN_KIND_ACCEPTED';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ RAISE NOTICE 'PASS reviewed maintenance discovery, closed enums and digest checks';
  INSERT INTO reality_internal.fixture_current_demands VALUES(o,sh,'fixture-current',source_ev);
  SET LOCAL ROLE service_role;
  observed_result:=reality_internal.read_qualified_diagnostic_test_scope_v1(sh,work,review);
