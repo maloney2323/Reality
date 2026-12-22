@@ -66,6 +66,6 @@ jobs:
           cmp supabase/migrations/20261222140500_isolate_signed_corrective_test_preparation.sql ../migration/isolate-passive.sql
           while read -r path; do cmp "$path" "../pinned-app/$path"; done < <(sed -n 's#^+++ b/##p' ../application-patch/isolate-governed-worker.patch)
           test -s package.json && test -s vercel.json
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --package-lock=false --ignore-scripts --no-audit --no-fund
           cp ../application-patch/governed-worker-passive-native.mjs test/
           node test/governed-worker-passive-native.mjs
