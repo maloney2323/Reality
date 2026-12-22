@@ -46,7 +46,7 @@ CREATE TABLE reality_internal.isolate_ppf_openai_trial_calls_v1 (
  trial_id uuid,attempt_id uuid,lane text,request_sha256 text,input_tokens integer,max_output_tokens integer,
  reserved_microusd integer,PRIMARY KEY(trial_id,attempt_id));
 CREATE TABLE reality_internal.isolate_github_trial_owner_reviews_v1 (
- trial_id uuid,owner_id uuid,deployment_id text,startup_capture_id uuid,approved_at timestamptz,
+ trial_id uuid,owner_id uuid,deployment_id text,startup_capture_id uuid,approved_at timestamptz,approval_receipt_sha256 text,
  startup_requested_at timestamptz,expires_at timestamptz,revoked_at timestamptz);
 CREATE TABLE reality_internal.isolate_github_evidence_capture_intents_v1 (
  capture_id uuid,trial_id uuid,owner_id uuid,event_id uuid,delegation_activated_at timestamptz,
