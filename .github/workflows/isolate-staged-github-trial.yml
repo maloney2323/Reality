@@ -15,13 +15,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 6780a00ca024cf0d72a5504bc487320ac85423a1
+          ref: 5a7f2ecbcd7e0ccdd335626325c197392a3edff1
           persist-credentials: false
           path: review-app
       - name: Verify exact candidate binding and existing chat card
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = 6780a00ca024cf0d72a5504bc487320ac85423a1
+          test "$(git rev-parse HEAD)" = 5a7f2ecbcd7e0ccdd335626325c197392a3edff1
           node --test test/reality-isolate-github-trial-release-binding-v1.test.js test/reality-isolate-ppf-openai-trial-v1.test.js test/reality-inline-discovery-review.test.mjs
       - name: Rehearse approval and separate Start in network-disabled PostgreSQL
         shell: bash
