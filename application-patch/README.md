@@ -10,7 +10,7 @@ saved application dependency tree plus the pinned capability and switch modules.
 The existing release-control endpoint accepts a bounded, operator-authenticated
 reconciliation intent for an already claimed isolated diagnostic test release.
 No new owner permission, release switch, provider mutation or external test
-dispatch occurs. The existing observation RPC name connects to the native atomic
+dispatch occurs. The restricted isolate observation RPC connects to the native atomic
 stage, which rechecks current authority and denies cross-project use. No browser
 or model-supplied scope is accepted. Disabled delivery does not reach the RPC.
 

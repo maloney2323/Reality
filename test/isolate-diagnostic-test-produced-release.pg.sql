@@ -22,7 +22,7 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  governed_wake_request_id bigint,governed_wake_queued_at timestamptz,source_receipt_sha256 text,
  continuity_head_sha256 text,continuity_revision bigint,observed_at timestamptz,
  governed_wake_requested_at timestamptz,signal_kind text,previous_receipt_sha256 text,event_causality_sha256 text,
- CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN ('QUALIFIER_PROOF_CHANGED','VERIFIED_INVESTIGATION_REVIEW','VERIFIED_DIAGNOSTIC_TEST_PREPARATION')));
+ CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN ('QUALIFIER_PROOF_CHANGED','VERIFIED_INVESTIGATION_REVIEW')));
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid();
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
 CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
@@ -30,7 +30,7 @@ CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,next_qualified_action text,
  unresolved_proof_gates jsonb,proposed_transition text,state text,last_signaled_receipt_sha256 text,updated_at timestamptz,
  PRIMARY KEY(shift_id,original_work_id,condition_kind),
- CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN ('QUALIFIER_PROOF_CHANGED','VERIFIED_DIAGNOSTIC_TEST_PREPARATION')));
+ CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN ('QUALIFIER_PROOF_CHANGED')));
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
  worker_run_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
  running_release_sha text,registered_capabilities text[],recorded_at timestamptz);
@@ -83,6 +83,7 @@ RETURNS SETOF reality_internal.fixture_current_demands LANGUAGE sql STABLE AS $d
  SELECT * FROM reality_internal.fixture_current_demands WHERE shift_id=p_shift
 $d$;
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+\ir ../sql/isolate-evidence.sql
 \ir ../sql/start-job-authority-reference.sql
 \ir ../sql/isolate-diagnostic-test-qualification.sql
 \ir ../sql/isolate-diagnostic-test-stage.sql
@@ -106,7 +107,7 @@ CREATE SCHEMA net;
 CREATE TABLE net.fixture_transport(id bigint GENERATED ALWAYS AS IDENTITY, url text, headers jsonb, body jsonb);
 CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer)
  RETURNS bigint LANGUAGE sql AS $capture$
- INSERT INTO net.fixture_transport(url,headers,body) VALUES($1,$3,$2) RETURNING id
+ INSERT INTO net.fixture_transport(url,headers,body) SELECT $1,$3,$2 WHERE current_setting('fixture.drop_enqueue',true) IS DISTINCT FROM 'yes' RETURNING id
  $capture$;
 \ir ../sql/isolate-notifier-with-diagnostic-test.sql
 \ir ../sql/isolate-diagnostic-test-worker-receive.sql
@@ -120,16 +121,8 @@ GRANT SELECT ON reality_internal.governed_employee_shift_worker_pulses_v1 TO ser
 GRANT UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1 TO service_role;
 \ir frozen-test-native-reference.sql
 
--- Represent the existing INSERT wake event boundary; reuse the actual notifier.
-CREATE FUNCTION reality_internal.fixture_normal_wake_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $wake$
-BEGIN
- UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_requested_at=clock_timestamp() WHERE event_id=NEW.event_id;
- PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
- RETURN NEW;
-END $wake$;
-CREATE TRIGGER fixture_existing_wake_insert AFTER INSERT ON reality_internal.final_loop_resume_events_v1
- FOR EACH ROW WHEN (NEW.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION')
- EXECUTE FUNCTION reality_internal.fixture_normal_wake_insert();
+-- Hosted insert and lease release triggers catch transport failures.
+\ir isolate-hosted-wake-reference.sql
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -219,6 +212,7 @@ BEGIN
  IF public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,h,prep_scope) IS NOT NULL OR
     public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope||'{"deployment_id":"dpl_wrongtarget"}') IS NOT NULL
  THEN RAISE EXCEPTION 'WRONG_REVIEW_OR_DEPLOYMENT_PRODUCED_RELEASE';END IF;
+ PERFORM set_config('fixture.drop_enqueue','yes',true);
  delivery:=public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope);
  IF delivery->>'status' IS DISTINCT FROM 'ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'
   OR delivery IS DISTINCT FROM public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope)
@@ -226,6 +220,17 @@ BEGIN
  RESET ROLE;
  prep_ev:=(delivery->>'event_id')::uuid;
  prep_rel:=(delivery->>'claim_id')::uuid;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=prep_ev
+  AND governed_wake_requested_at IS NOT NULL AND governed_wake_request_id IS NULL AND governed_wake_worker_run_id IS NULL)
+ OR EXISTS(SELECT 1 FROM net.fixture_transport) THEN RAISE EXCEPTION 'MISSED_NOTIFICATION_NOT_PENDING';END IF;
+ PERFORM set_config('fixture.drop_enqueue','no',true);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(conflict_ev,'preview-governed-employee-shift-worker',NULL,now_at+interval '5 minutes',now_at);
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=conflict_ev;
+ SET LOCAL ROLE service_role;
+ IF delivery IS DISTINCT FROM public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope)
+ THEN RAISE EXCEPTION 'RECOVERED_EVENT_CHANGED'; END IF;
+ RESET ROLE;
+ RAISE NOTICE 'PASS hosted trigger retained unqueued event and lease release recovered original delivery';
  SELECT (headers->>'x-reality-governed-wake-nonce')::uuid INTO STRICT nonce FROM net.fixture_transport
  WHERE headers->>'x-reality-governed-event-id'=prep_ev::text
  AND headers->>'x-reality-isolate-delivery-stage'='DIAGNOSTIC_TEST_PREPARATION';

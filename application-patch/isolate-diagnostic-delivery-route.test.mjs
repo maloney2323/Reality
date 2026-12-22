@@ -28,7 +28,7 @@ async function run({envPatch={},reqPatch={},badDeployment=false,dbProof=proof,db
   if(url.startsWith('https://api.vercel.com/v13/deployments/')&&opts.method==='GET')
    return response({id,projectId:env.REALITY_VERIFIED_VERCEL_PROJECT_ID,readyState:'READY',target:'preview',
     meta:{githubOrg:'fixture',githubRepo:'repo',githubCommitSha:badDeployment?'d'.repeat(40):sha,githubCommitRef:ref}});
-  if(url==='https://'+project+'.supabase.co/rest/v1/rpc/reality_record_review_release_alias_observation_v1'&&opts.method==='POST'){
+  if(url==='https://'+project+'.supabase.co/rest/v1/rpc/reality_record_isolate_diagnostic_test_delivery_v1'&&opts.method==='POST'){
    assert.deepEqual(JSON.parse(opts.body),{p_owner_id:owner,p_shift_id:shift,p_release_sha:sha,p_release_ref:ref,p_scheduled_alias:alias,p_deployment_id:id});
    assert.equal(opts.headers.Authorization,undefined);
    if(dbError)throw Error('simulated lost response');
