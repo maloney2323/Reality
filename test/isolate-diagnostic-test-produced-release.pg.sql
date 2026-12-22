@@ -123,6 +123,14 @@ GRANT UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1 TO service_r
 
 -- Hosted insert and lease release triggers catch transport failures.
 \ir isolate-hosted-wake-reference.sql
+ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN next_wake_at timestamptz, ADD UNIQUE(worker_key);
+ALTER TABLE reality_internal.governed_employee_shifts_v1 ADD COLUMN status text DEFAULT 'RUNNING';
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ALTER COLUMN started_at SET DEFAULT clock_timestamp(), ADD UNIQUE(run_id);
+ALTER TABLE reality_internal.governed_employee_shift_worker_pulses_v1 ADD UNIQUE(shift_id), ADD COLUMN first_worker_seen_at timestamptz, ADD COLUMN last_worker_completed_at timestamptz, ADD COLUMN wake_count int, ADD COLUMN last_worker_safe_result text;
+GRANT INSERT,UPDATE ON reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1,reality_internal.governed_employee_shift_worker_pulses_v1 TO service_role;
+GRANT UPDATE ON reality_internal.governed_employee_shifts_v1 TO service_role;
+\ir isolate-worker-runtime-reference.sql
+\ir ../sql/isolate-diagnostic-test-handoff.sql
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();
  worker uuid:=gen_random_uuid(); prev_worker uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -130,7 +138,7 @@ DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); maint uuid:=gen_r
  prep_rel uuid; prep_ev uuid; prep_request uuid; conflict_ev uuid:=gen_random_uuid(); approval jsonb; delivery jsonb; nonce uuid:=gen_random_uuid(); prep_worker uuid:=gen_random_uuid(); prep_lease uuid:=gen_random_uuid();
  prep_sha text:=repeat('d',40); prep_scope jsonb;
  work text:='work:'||repeat('b',32); h text:='sha256:'||repeat('a',64);
- src text:='https://github.com/maloney2323/Reality/issues/901'; sha text:=repeat('c',40);
+ src text:='https://github.com/maloney2323/Reality/pull/901'; sha text:=repeat('c',40);
  verdict jsonb; review text; source_ev jsonb; evhash text; warrant_scope jsonb; entry jsonb; proof jsonb; digest text; actions text[];
  now_at timestamptz:=statement_timestamp(); observed_result jsonb;
 BEGIN
@@ -141,7 +149,7 @@ BEGIN
  'review_worker_run_id',worker,'investigation_worker_run_id',prev_worker);
  review:='sha256:'||encode(sha256(convert_to(verdict::text,'UTF8')),'hex');
  source_ev:=jsonb_build_object('schema','reality-qualifier-architecture-blocker-v1','source_proof_sha256',h,'continuity_root_id',root,
- 'original_work_id',work,'source_ref',src,'source_head_sha',sha,'continuity_head_sha256',h,'continuity_revision',4,'unresolved_proof_gates','[]'::jsonb);
+ 'original_work_id',work,'source_ref',src,'source_head_sha',sha,'continuity_head_sha256',h,'continuity_revision',4,'unresolved_proof_gates','["INDEPENDENT_FROZEN_CI_RECEIPT_MISSING"]'::jsonb);
  evhash:='sha256:'||encode(sha256(convert_to(source_ev::text,'UTF8')),'hex');
  entry:=jsonb_build_object('maintenance_id',maint,'origin_shift_id',sh,'source_ref',src,'independent_review_receipt_sha256',review);
  digest:='sha256:'||encode(sha256(convert_to('EXACT_INTERNAL_MAINTENANCE_START_V2|'||o::text||'|'||h||'|'||
@@ -160,7 +168,7 @@ BEGIN
  VALUES(ev,o,sh,work,src,'SHADOW_OBSERVED',worker,rel,h,evhash,h,4,'VERIFIED_INVESTIGATION_REVIEW');
  -- The original fixture constrains to one kind; add this existing review kind.
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'COMPLETED',now_at-interval '1 minute',now_at-interval '3 minutes','INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION');
- INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(worker,o,sh,rel,gen_random_uuid(),sha,
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(worker,o,sh,rel,conflict_ev,sha,
  ARRAY['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'],now_at-interval '3 minutes','NORMAL_SIGNED_SHIFT');
  INSERT INTO reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,
  proposal_fingerprint,state,expires_at,approved_at,approval_receipt_sha256,claim_id,claimed_at,runtime_scope,provider_alias_observed_at,provider_alias_observed_deployment_id)
@@ -224,8 +232,9 @@ BEGIN
   AND governed_wake_requested_at IS NOT NULL AND governed_wake_request_id IS NULL AND governed_wake_worker_run_id IS NULL)
  OR EXISTS(SELECT 1 FROM net.fixture_transport) THEN RAISE EXCEPTION 'MISSED_NOTIFICATION_NOT_PENDING';END IF;
  PERFORM set_config('fixture.drop_enqueue','no',true);
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(conflict_ev,'preview-governed-employee-shift-worker',NULL,now_at+interval '5 minutes',now_at);
- UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=conflict_ev;
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(conflict_ev,'preview-governed-employee-shift-worker',NULL,now_at+interval '5 minutes',now_at-interval '4 minutes',now_at);
+ PERFORM public.reality_release_governed_shift_worker_run_v1(conflict_ev);
+ IF public.reality_claim_governed_shift_worker_run_v1(prep_lease)->>'status' IS DISTINCT FROM 'WAKE_COALESCED_ACTIVE_OR_COOLDOWN' THEN RAISE EXCEPTION 'ORDINARY_COOLDOWN_LOST';END IF;
  SET LOCAL ROLE service_role;
  IF delivery IS DISTINCT FROM public.reality_produce_isolate_diagnostic_test_release_v1(o,sh,work,review,prep_scope)
  THEN RAISE EXCEPTION 'RECOVERED_EVENT_CHANGED'; END IF;
@@ -238,26 +247,26 @@ BEGIN
   OR (SELECT count(*) FROM reality_internal.governed_worker_release_approvals_v1 WHERE release_sha=prep_sha)<>1
   OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION')<>1
  THEN RAISE EXCEPTION 'PRODUCER_DUPLICATED_PACKET_OR_EVENT';END IF;
- -- Seed actual worker process/lease inputs only; receiver produces the
- -- signed claim and witness from the notifier's committed event and nonce.
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
-  VALUES(prep_lease,'preview-governed-employee-shift-worker',NULL,now_at+interval '10 minutes',now_at-interval '5 seconds');
- INSERT INTO reality_internal.signed_worker_actual_runs_v1
-  VALUES(prep_worker,'STARTED',NULL,clock_timestamp(),'EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION');
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=gen_random_uuid();
  SET LOCAL ROLE service_role;
- IF public.reality_claim_isolate_diagnostic_test_worker_v1(o,sh,prep_ev,gen_random_uuid(),prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
+ IF public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
+ THEN RAISE EXCEPTION 'FOREIGN_LEASE_TRANSFERRED';END IF;
+ RESET ROLE;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=conflict_ev;
+ SET LOCAL ROLE service_role;
+ IF public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,gen_random_uuid(),prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
  THEN RAISE EXCEPTION 'WRONG_NONCE_CLAIMED';END IF;
  RESET ROLE;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
  SET LOCAL ROLE service_role;
- IF public.reality_claim_isolate_diagnostic_test_worker_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
+ IF public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
  THEN RAISE EXCEPTION 'REVOKED_CLAIMED';END IF;
  RESET ROLE;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
  SET LOCAL ROLE service_role;
- proof:=public.reality_claim_isolate_diagnostic_test_worker_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep');
+ proof:=public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep');
  IF proof->>'status' IS DISTINCT FROM 'ISOLATED_DIAGNOSTIC_TEST_WORKER_CLAIMED' OR proof->'scope' IS DISTINCT FROM observed_result
-  OR public.reality_claim_isolate_diagnostic_test_worker_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
+  OR public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
   OR NOT EXISTS (SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1
     WHERE worker_run_id=prep_worker AND release_claim_id=prep_rel AND worker_lease_id=prep_lease)
  THEN RAISE EXCEPTION 'SIGNED_PREPARATION_ADMISSION_OR_DUPLICATE_FAILED: %',proof;END IF;
@@ -265,7 +274,8 @@ BEGIN
  RESET ROLE;
  -- Process pulse and generated bytes are the HTTP/model boundary fixture,
  -- not a release, claim, draft lease, prepared receipt, or observed event.
- INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(o,sh,'WAKE_RECEIVED',clock_timestamp());
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shift_worker_pulses_v1 WHERE shift_id=sh AND last_worker_status='WAKE_RECEIVED') THEN RAISE EXCEPTION 'NATIVE_PULSE_MISSING';END IF;
+ RAISE NOTICE 'PASS exact lease handoff across cooldown, foreign lease denied, native worker run and pulse';
  SET LOCAL ROLE service_role;
  DECLARE leased jsonb; saved jsonb; attempt uuid; sample jsonb;
  BEGIN
@@ -273,6 +283,7 @@ BEGIN
   IF leased->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_TEST_DRAFT_LEASED' OR leased->>'maintenance_id' IS DISTINCT FROM maint::text
   THEN RAISE EXCEPTION 'PRODUCED_RELEASE_DID_NOT_REACH_DRAFT_BUILDER: %',leased;END IF;
   attempt:=(leased->>'request_id')::uuid;
+  IF public.reality_read_signed_maintenance_frozen_test_draft_scope_v1(maint,attempt,prep_sha)->>'status' IS DISTINCT FROM 'SIGNED_MAINTENANCE_CANDIDATE_SOURCE_BROKER_SCOPE_VERIFIED' THEN RAISE EXCEPTION 'BROKER_SCOPE_MISSING';END IF;
   sample:=jsonb_build_object('state','DRAFT','model_response_id','resp_local_fixture','target_path','src/fixture.js',
    'target_blob_sha',repeat('e',40),'test_source',
    'import assert from "node:assert/strict"; import test from "node:test"; test("fixture output", () => assert.equal(1, 1));',
@@ -288,6 +299,9 @@ BEGIN
    OR public.reality_claim_signed_maintenance_frozen_test_draft_v1(sh,prep_worker,prep_sha)->>'status'
      IS DISTINCT FROM 'NO_NEW_SIGNED_FROZEN_TEST_DRAFT_READY'
   THEN RAISE EXCEPTION 'GENERATED_DRAFT_NOT_DURABLE_OR_REPLAYED: %',saved;END IF;
+  IF public.reality_record_employee_shift_worker_pulse_v1(sh,'WAKE_COMPLETED','DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')->>'worker_status' IS DISTINCT FROM 'WAKE_COMPLETED'
+   OR public.reality_record_signed_worker_actual_run_v1(prep_worker,'COMPLETED','DIAGNOSTIC_TEST_RESPONSE_PUBLICATION')->>'status' IS DISTINCT FROM 'SIGNED_WORKER_RUN_COMPLETED'
+   OR public.reality_release_governed_shift_worker_run_v1(prep_lease)->>'status' IS DISTINCT FROM 'WAKE_RELEASED' THEN RAISE EXCEPTION 'NATIVE_CLOSEOUT_FAILED';END IF;
   RAISE NOTICE 'PASS same-original frozen-test draft durably recorded once by the existing builder and journal';
  END;
 
