@@ -100,7 +100,7 @@ GRANT INSERT ON reality_internal.governed_signed_worker_release_wakes_v1 TO serv
 CREATE SCHEMA vault;
 CREATE TABLE vault.decrypted_secrets(name text PRIMARY KEY,decrypted_secret text);
 INSERT INTO vault.decrypted_secrets VALUES
- ('reality_final_loop_isolated_worker_url_v1','https://prep.vercel.app/api/reality/governed-employee-shift-worker'),
+ ('reality_final_loop_isolated_worker_url_v1','https://prep-isolate.vercel.app/api/reality/governed-employee-shift-worker'),
  ('reality_final_loop_isolated_worker_token_v1',repeat('f',64)),('reality_final_loop_isolated_worker_bypass_v1','fixture-only-key');
 CREATE SCHEMA net;
 CREATE TABLE net.fixture_transport(id bigint GENERATED ALWAYS AS IDENTITY, url text, headers jsonb, body jsonb);
@@ -185,7 +185,7 @@ BEGIN
  -- create and consume its own release under the saved Start Job scope.
  prep_scope:=jsonb_build_object('preview_only',true,'independent_ci_verified',true,
   'independent_gateway_ci_verified',true,'independent_diagnostic_ci_verified',true,'production_changed',false,
-  'release_sha',prep_sha,'release_ref','fixture/prep','scheduled_alias','prep.vercel.app',
+  'release_sha',prep_sha,'release_ref','fixture/prep','scheduled_alias','prep-isolate.vercel.app',
   'deployment_id','dpl_fixtureprep','independent_ci_run_id',42,'provider_proof_sha256',h,'isolation_proof_sha256',h);
  PERFORM set_config('reality.runtime.isolated_diagnostic_test_qualification',prep_scope::text,true);
  PERFORM set_config('reality.runtime.isolated_diagnostic_test_delivery_enabled','true',true);
