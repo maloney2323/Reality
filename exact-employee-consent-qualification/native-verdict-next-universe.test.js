@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
@@ -55,4 +56,23 @@ test('the real native verifier projection reaches a later unfamiliar inquiry wit
  assert.notEqual(present.read().receipt.decision.reason,control.read().receipt.decision.reason);
  assert.deepEqual(present.read().receipt.decision.evidence_ids,['evidence_1','evidence_2']);
  assert.deepEqual(control.read().receipt.decision.evidence_ids,['evidence_1']);
+});
+
+test('reasoning records paired Cleaner receipts, but withheld review releases no decision',async()=>{
+ const pass=subsequentInquiry(proof);
+ const r=await stimulateStandaloneUniverse(pass.args);
+ assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ const {receipt}=pass.read();
+ assert.match(receipt.advisory_signal.intake_packet,/^rsp:[0-9a-f]{32}$/);
+ assert.match(receipt.advisory_signal.output_packet,/^rsp:[0-9a-f]{32}$/);
+ assert.notEqual(receipt.advisory_signal.intake_packet,receipt.advisory_signal.output_packet);
+ for(const field of ['intake_transformation','output_transformation'])
+  assert.match(receipt.advisory_signal[field],/^tr:[0-9a-f]{32}$/);
+ assert.equal(receipt.advisory_signal.output_sha256,'sha256:'+createHash('sha256')
+  .update(JSON.stringify(JSON.stringify(receipt.decision))).digest('hex'));
+ const withheld=subsequentInquiry(proof);
+ const x=await stimulateStandaloneUniverse({...withheld.args,reviewDraft:async()=>({status:'UNCERTAIN'})});
+ assert.equal(x.status,'UNIVERSE_DRAFT_REVIEW_UNCERTAIN');
+ assert.equal(withheld.read().receipt,undefined);
+ assert.equal(withheld.read().calls,1);
 });

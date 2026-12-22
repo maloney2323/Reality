@@ -122,7 +122,13 @@ BEGIN
   OR (current_evidence->>'observation')::jsonb->>'disposition' IS DISTINCT FROM 'NEEDS_CURRENT_VALIDATION'
   OR current_evidence->'authorized_read_options' IS DISTINCT FROM '[]'::jsonb THEN
   RAISE EXCEPTION 'EXACT_READ_DID_NOT_RETURN_AUTHORIZED_ORIGINAL: %',current_evidence; END IF;
- record_request:=read_request||jsonb_build_object('snapshot_sha256',current_evidence->>'snapshot_sha256');
+ record_request:=read_request||jsonb_build_object('snapshot_sha256',current_evidence->>'snapshot_sha256',
+  'intake_signal',jsonb_build_object('packet_id','rsp:'||repeat('1',32),'transformation_receipt_id','tr:'||repeat('2',32),
+   'raw_content_digest','sha256:'||encode(sha256(convert_to(to_json(current_evidence->>'observation')::text,'UTF8')),'hex')));
+ IF public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',record_request-'intake_signal') IS NOT NULL
+  OR public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',
+     jsonb_set(record_request,'{intake_signal,raw_content_digest}',to_jsonb('sha256:'||repeat('9',64)))) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNBOUND_EVIDENCE_INTAKE_ACCEPTED'; END IF;
  IF public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',
       record_request||jsonb_build_object('decision_text','{}')) IS NOT NULL
    OR public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',
