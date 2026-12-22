@@ -56,7 +56,23 @@ GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 \ir ../sql/isolate-evidence.sql
 \ir ../sql/isolate-release.sql
-GRANT INSERT,UPDATE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
+-- Intentionally give the service role broad table DML in this disposable fixture:
+-- the protection must deny writes even under an overprivileged runtime grant.
+GRANT INSERT,UPDATE,DELETE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
+DO $acl$
+BEGIN
+ IF NOT has_function_privilege('authenticated','public.reality_owner_approve_governed_signed_worker_release_v1(uuid,text)','EXECUTE')
+ OR has_function_privilege('service_role','public.reality_owner_approve_governed_signed_worker_release_v1(uuid,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_owner_approve_governed_signed_worker_release_v1(uuid,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_prepare_isolate_recovery_release_v1(jsonb)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_prepare_isolate_recovery_release_v1(jsonb)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_claim_isolate_recovery_release_v1(uuid,text,jsonb,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_claim_isolate_recovery_release_v1(uuid,text,jsonb,text)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.reality_claim_isolate_recovery_release_v1(uuid,text,jsonb,text)','EXECUTE')
+ OR has_function_privilege('service_role','reality_internal.current_isolate_recovery_v1(jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'ISOLATE_ROLE_MATRIX_DRIFT'; END IF;
+ RAISE NOTICE 'PASS native ACL owner-only approval, service-only prepare/claim, private predicate';
+END $acl$;
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
  h text:='sha256:'||repeat('a',64); work text:='work:'||repeat('b',32);
@@ -84,12 +100,26 @@ BEGIN
  IF public.reality_prepare_isolate_recovery_release_v1(s||'{"authority_lane":"ISOLATED_HISTORICAL_CHECKPOINT"}') IS NOT NULL
  OR public.reality_prepare_isolate_recovery_release_v1(s||jsonb_build_object('original_work_id','work:'||repeat('d',32))) IS NOT NULL
  THEN RAISE EXCEPTION 'SCOPE_DRIFT'; END IF;
+ IF public.reality_prepare_isolate_recovery_release_v1(s||jsonb_build_object('runtime_database_project_ref','hvkfreoagbrphwghjajw')) IS NOT NULL THEN RAISE EXCEPTION 'BENCHMARK_SCOPE_ACCEPTED'; END IF;
+ PERFORM set_config('fixture.identity','wrong',true);
+ IF public.reality_prepare_isolate_recovery_release_v1(s) IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DB_PREPARED'; END IF;
+ PERFORM set_config('fixture.identity','matched',true);
  p:=public.reality_prepare_isolate_recovery_release_v1(s);
  rid:=(p->>'request_id')::uuid; fp:=p->>'proposal_fingerprint';
  IF rid IS NULL OR p IS DISTINCT FROM public.reality_prepare_isolate_recovery_release_v1(s) THEN RAISE EXCEPTION 'PREPARE_FAILED'; END IF;
  BEGIN
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='APPROVED_ONCE' WHERE request_id=rid;
  RAISE EXCEPTION 'DIRECT_WRITE';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'PROTECTED_RECOVERY_RELEASE' THEN RAISE; END IF; END;
+ BEGIN
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=rid;
+ RAISE EXCEPTION 'DIRECT_DELETE';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'PROTECTED_RECOVERY_RELEASE' THEN RAISE; END IF; END;
+ BEGIN
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,proposal_fingerprint,runtime_scope,expires_at,state,approval_receipt_sha256)
+ VALUES(o,sh,'other.vercel.app',repeat('5',40),'fixture/forged',cap,'sha256:'||repeat('9',64),s,clock_timestamp()+interval '5 minutes','APPROVED_ONCE',h);
+ RAISE EXCEPTION 'DIRECT_INSERT';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'PROTECTED_RECOVERY_RELEASE' THEN RAISE; END IF; END;
  BEGIN
  PERFORM public.reality_owner_approve_governed_signed_worker_release_v1(rid,fp);
@@ -104,6 +134,38 @@ BEGIN
  SET LOCAL ROLE service_role;
  r:=public.reality_read_governed_signed_worker_release_approval_v1(o,sh,sha,host,cap);
  IF r->>'authority_origin' IS DISTINCT FROM 'EXACT_ISOLATED_RECOVERY_CHAT_APPROVAL' OR r->>'receipt_sha256' IS DISTINCT FROM a->>'receipt_sha256' THEN RAISE EXCEPTION 'APPROVAL_FAILED'; END IF;
+ RESET ROLE;
+ -- Expired approval must not be consumed; roll back the expiry mutation here.
+ BEGIN
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=clock_timestamp()-interval '1 second' WHERE request_id=rid;
+ SET LOCAL ROLE service_role;
+ IF public.reality_claim_isolate_recovery_release_v1(rid,r->>'receipt_sha256',s,'dpl_fixture') IS NOT NULL THEN RAISE EXCEPTION 'EXPIRED_CLAIM'; END IF;
+ RAISE SQLSTATE 'ZX002';
+ EXCEPTION WHEN SQLSTATE 'ZX002' THEN NULL; END;
+ RESET ROLE;
+ -- Force the real stage function to refuse the successor after the claim UPDATE
+ -- has happened: the conflicting conditional subscription must not advance.
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1(
+  owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,continuity_revision,
+  subscribed_receipt_sha256,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
+ VALUES(o,sh,work,src||'0','VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE',h,4,h,cap,'[]','RECOVER','SHADOW_SIGNALED');
+ BEGIN
+ SET LOCAL ROLE service_role;
+ PERFORM public.reality_claim_isolate_recovery_release_v1(rid,r->>'receipt_sha256',s,'dpl_fixture');
+ RAISE EXCEPTION 'STAGING_FAILURE_NOT_PROPAGATED';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'NO_EXACT_WAKE' THEN RAISE; END IF; END;
+ RESET ROLE;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=rid AND state='APPROVED_ONCE'
+  AND claim_id IS NULL AND claimed_at IS NULL AND provider_alias_observed_at IS NULL AND provider_alias_observed_deployment_id IS NULL)
+ OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE owner_id=o AND shift_id=sh AND original_work_id=work)
+ THEN RAISE EXCEPTION 'PARTIAL_CLAIM_COMMITTED'; END IF;
+ DELETE FROM reality_internal.final_loop_resume_conditions_v1 WHERE owner_id=o AND shift_id=sh AND original_work_id=work;
+ RAISE NOTICE 'PASS native failed stage rolls claim and provider observation back without losing owner approval';
+ SET LOCAL ROLE service_role;
+ PERFORM set_config('fixture.identity','wrong',true);
+ IF public.reality_claim_isolate_recovery_release_v1(rid,r->>'receipt_sha256',s,'dpl_fixture') IS NOT NULL THEN RAISE EXCEPTION 'WRONG_DB_CLAIM'; END IF;
+ PERFORM set_config('fixture.identity','matched',true);
+ IF public.reality_claim_isolate_recovery_release_v1(rid,h,s,'dpl_fixture') IS NOT NULL THEN RAISE EXCEPTION 'WRONG_RECEIPT'; END IF;
  RESET ROLE;
  BEGIN
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
