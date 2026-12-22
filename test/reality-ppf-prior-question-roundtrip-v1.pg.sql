@@ -249,3 +249,4 @@ BEGIN
 END $reapply$;
 ROLLBACK;
 \ir reality-exact-original-delivery-v1.sql
+\ir isolate.sql
