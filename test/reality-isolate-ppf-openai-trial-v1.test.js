@@ -126,8 +126,20 @@ test('explicit existing preview key is never a fallback and pins both requests t
    fetchImpl:async(endpoint,options)=>{
     const body=JSON.parse(options.body);
     if(endpoint.startsWith(db.url)){
-     assert.equal(body.p_lane,lane);
      assert.equal(options.headers['OpenAI-Project'],undefined);
+     if(endpoint.endsWith('/reality_isolate_github_evidence_intake_v1')){
+      assert.equal(lane,'universe');
+      if(body.p_phase==='provider_checkpoint_read'){
+       order.push('checkpoint read');
+       return Response.json({state:'NEW'});
+      }
+      assert.equal(body.p_phase,'provider_checkpoint_write');
+      assert.equal(body.p_payload.state,'COMPLETED');
+      assert.equal(body.p_payload.attempt_id,id(3));
+      order.push('checkpoint save');
+      return Response.json({state:'COMPLETED'});
+     }
+     assert.equal(body.p_lane,lane);
      order.push(body.p_attempt?'reserve':'consent');
      if(!permitted)return Response.json(null);
      const exact={trial_id:body.p_trial,request_sha256:body.p_request_sha256};
@@ -138,13 +150,16 @@ test('explicit existing preview key is never a fallback and pins both requests t
     assert.equal(options.headers['OpenAI-Project'],project);
     assert.equal(options.headers.authorization,'Bearer '+fake);
     order.push(endpoint===url?'generate':'count');
-    return Response.json(endpoint===url?{status:'completed'}:{object:'response.input_tokens',input_tokens:1000});
+    return Response.json(endpoint===url?{status:'completed',model:PPF_TRIAL_MODEL,id:'resp_fixture',
+     output:[{type:'message',content:[{type:'output_text',text:'{}'}]}]}:
+     {object:'response.input_tokens',input_tokens:1000});
    }});
   await assert.rejects(call(route),/CAP_OR_AUTHORITY_UNAVAILABLE/);
-  assert.deepEqual(order,['consent']);
+  assert.deepEqual(order,lane==='universe'?['checkpoint read','consent']:['consent']);
   order.length=0;
   permitted=true;
   assert.equal((await call(route)).ok,true);
-  assert.deepEqual(order,['consent','count','reserve','generate']);
+  assert.deepEqual(order,lane==='universe'?['checkpoint read','consent','count','reserve','generate','checkpoint save']:
+   ['consent','count','reserve','generate']);
  }
 });
