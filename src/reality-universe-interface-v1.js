@@ -1019,7 +1019,8 @@ async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,con
 async function prepareClaimedDiagnosticFrozenTest({
  db,claim,delivery,release,workerRunId,env=process.env,fetchImpl=fetch,generate,requestBuilderRecovery
 }={}){
- const scope=claim?.diagnostic_test_scope;
+ const isolated=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW';
+ const scope=isolated?claim?.scope:claim?.diagnostic_test_scope;
  const key='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
  const format=(status,draft=null,recovery=null)=>freeze({
   status,diagnostic_test_preparation_only:true,draft,
@@ -1032,17 +1033,21 @@ async function prepareClaimedDiagnosticFrozenTest({
     delivery?.kind!=='DIAGNOSTIC'||!UUID.test(delivery.owner_id||'')||
     !UUID.test(delivery.shift_id||'')||!UUID.test(delivery.event_id||'')||!UUID.test(workerRunId||'')||
     !/^[a-f0-9]{40}$/.test(delivery.release_sha||'')||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
-    claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.diagnostic_test_preparation_only!==true||
+    (isolated?(claim?.status!=='ISOLATED_DIAGNOSTIC_TEST_WORKER_CLAIMED'||db?.project!=='txqgqqievsttobujcsli'||
+      claim.release_sha!==delivery.release_sha||claim.deployment_id!==env.VERCEL_DEPLOYMENT_ID||
+      !UUID.test(claim.claim_id||'')||!UUID.test(claim.lease_id||'')||scope?.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'||
+      !hash(scope.grant_receipt_sha256)||env.REALITY_ISOLATED_DIAGNOSTIC_TEST_DELIVERY_ENABLED!=='true'):
+      (claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.diagnostic_test_preparation_only!==true))||
     claim.event_id!==delivery.event_id||claim.owner_id!==delivery.owner_id||claim.shift_id!==delivery.shift_id||
     claim.worker_run_id!==workerRunId||claim.execution_authorized!==false||claim.installation_authorized!==false||
     claim.original_job_completed!==false||claim.production_changed!==false||claim.replay_authorized!==false||
-    release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+    (isolated?release!==claim:(release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
     release.shift_id!==delivery.shift_id||release.release_sha!==delivery.release_sha||
-    release.original_job_completed!==false||release.production_changed!==false||
+    release.original_job_completed!==false||release.production_changed!==false))||
     scope?.schema!=='reality-qualified-diagnostic-test-scope-v1'||scope.status!=='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'||
     scope.next_action!==key||scope.owner_id!==claim.owner_id||scope.shift_id!==claim.shift_id||
-    !validRef(scope.original_work_id)||scope.original_work_id!==claim.original_work_id||
-    !validRef(scope.source_ref)||scope.source_ref!==claim.source_ref||!UUID.test(scope.maintenance_id||'')||
+    !validRef(scope.original_work_id)||(!isolated&&scope.original_work_id!==claim.original_work_id)||
+    !validRef(scope.source_ref)||(!isolated&&scope.source_ref!==claim.source_ref)||!UUID.test(scope.maintenance_id||'')||
     !UUID.test(scope.review_worker_run_id||'')||scope.review_worker_run_id===workerRunId||
     !hash(scope.review_receipt_sha256)||!hash(scope.investigation_receipt_sha256)||
     scope.read_only!==true||scope.test_preparation_authorized!==true||scope.local_read_only_test_authorized!==true||
@@ -1050,7 +1055,7 @@ async function prepareClaimedDiagnosticFrozenTest({
      'installation_authorized','business_execution_authorized','original_job_completed','production_changed',
      'replay_authorized','root_cause_verified','frozen_red_verified'].some(k=>scope[k]!==false))return hold();
  const build=generate??(await import('./reality-signed-maintenance-repair-model-candidate-v1.js')).generateOneSignedMaintenanceFrozenTestDraft;
- const draft=await build({db,env,shiftId:scope.shift_id,workerRunId,fetchImpl,expectedDiagnosticScope:scope});
+ const draft=await build({db,env,shiftId:scope.shift_id,workerRunId,fetchImpl,expectedDiagnosticScope:scope,...(isolated?{expectedDiagnosticEvent:delivery.event_id}:{})});
  if(draft?.status!=='SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED'||draft.maintenance_id!==scope.maintenance_id||
     !hash(draft.receipt_sha256)||!['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)||
     ['independent_ci_verified','installation_authorized','original_job_completed','production_changed'].some(k=>draft[k]!==false))

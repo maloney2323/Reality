@@ -541,6 +541,30 @@ export function parseFinalLoopGovernedWake(headers={}){
   !['START','RESUME','SOURCE_ADMISSION','DIAGNOSTIC'].includes(kind)||typeof release_sha!=='string'||!/^[a-f0-9]{40}$/.test(release_sha))fail('WAKE_EVENT_INVALID');
  return Object.freeze({owner_id,shift_id,plan_fingerprint,event_id,nonce,kind,release_sha});
 }
+// The notifier carries only an event identity. Current authority and the
+// independent review are checked again in the atomic Ledger claim.
+export function routeIsolateDiagnosticTestWake({db,scope,env,headers,graph}){
+ if(!finalLoopEventTriggerEnabled(db,env)||db.project!=='txqgqqievsttobujcsli'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+  env.REALITY_ISOLATED_DIAGNOSTIC_TEST_DELIVERY_ENABLED!=='true'||
+  env.REALITY_ISOLATED_CHECKPOINT_SIGNED_WORKER_ENABLED!=='true'||
+  env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
+  env.REALITY_SIGNED_CAPABILITY_DELIVERY_ENABLED!=='true'||
+  env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
+  headers['x-reality-isolate-delivery-stage']!=='DIAGNOSTIC_TEST_PREPARATION'||
+  headers['x-reality-governed-source-check']!=='0'||scope?.kind!=='DIAGNOSTIC'||
+  scope.event_id===scope.shift_id||scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+  !/^dpl_[A-Za-z0-9_-]{8,75}$/.test(env.VERCEL_DEPLOYMENT_ID||'')||
+  env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
+  env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA!==scope.release_sha||
+  env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
+  db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||
+  String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'').length<20)return null;
+ if(graph===undefined)return 'READ_GRAPH';
+ return verifyFinalLoopGovernedWakeScope(scope,graph)?'CLAIM_EXACT_DIAGNOSTIC_TEST':null;
+}
 export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
  return env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&!!scope&&
   scope.owner_id===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID&&scope.shift_id===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID&&

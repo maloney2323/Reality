@@ -336,7 +336,7 @@ export default async function handler(req,res){
   !req.body||typeof req.body!=='object'||
   Array.isArray(req.body)||Object.getPrototypeOf(req.body)!==Object.prototype||
   Object.keys(req.body).join(',')!=='intent'||
-  !['INSPECT','PREPARE_EXACT_RELEASE','SWITCH_EXACT_APPROVED_RELEASE'].includes(req.body.intent)))
+  !['INSPECT','PREPARE_EXACT_RELEASE','SWITCH_EXACT_APPROVED_RELEASE','RECONCILE_EXACT_ISOLATED_DIAGNOSTIC_TEST_DELIVERY'].includes(req.body.intent)))
   return result(res,400,'GOVERNED_RELEASE_CONTROL_INTENT_INVALID');
  let adapters=null;
  try{
@@ -392,6 +392,17 @@ export default async function handler(req,res){
   });
   if(adapters.ready!==true)
    return result(res,503,'RELEASE_CONTROL_TRUSTED_ADAPTERS_NOT_READY');
+  // An operator may reconcile an already claimed, independently observed
+  // isolated diagnostic release. This branch cannot prepare, approve or
+  // switch a release and exits before all benchmark/provider-write routes.
+  if(req.body.intent==='RECONCILE_EXACT_ISOLATED_DIAGNOSTIC_TEST_DELIVERY'){
+   if(ownerChannel||benchmarkTransport||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE')
+    return result(res,403,'ISOLATED_TEST_DELIVERY_SCOPE_UNVERIFIED',{release_switch_attempted:false,dispatch_attempted:false});
+   const delivery=await adapters.reconcileIsolatedDiagnosticTestDelivery();
+   return result(res,200,delivery.status,{delivery,release_switch_attempted:false,dispatch_attempted:false,
+    provider_write_attempted:false});
+  }
   const transportAuth=benchmarkTransport?await adapters.authenticateBenchmarkTransport(req.body):null;
   if(benchmarkTransport&&!transportAuth)
    return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
