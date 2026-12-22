@@ -173,6 +173,13 @@ BEGIN
  IF NOT FOUND THEN RETURN NULL; END IF;
  existing:=history->-1;
  IF existing-'recorded_at'=q THEN RETURN existing; END IF;
+ -- Serialize against the actual latest proposal. A verifier can arrive after
+ -- a replacement, or before the original pending write becomes visible.
+ IF p_verifier_event IS NOT NULL AND (
+    existing->>'status' IS DISTINCT FROM 'PRE_SHIFT_PENDING_VERIFICATION'
+    OR existing->>'basis_sha256' IS DISTINCT FROM q->>'basis_sha256'
+    OR existing->'proposal' IS DISTINCT FROM q->'proposal'
+ ) THEN RETURN NULL; END IF;
  IF existing->'independently_qualified'='true'::jsonb AND q->'independently_qualified'<>'true'::jsonb THEN RETURN NULL; END IF;
  IF jsonb_array_length(history)>=8 THEN RETURN NULL; END IF;
  q:=q||jsonb_build_object('recorded_at',clock_timestamp());

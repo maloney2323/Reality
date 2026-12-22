@@ -33,7 +33,10 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
      'attempt_id,attempt_number,model_response_id,original_work_id,owner_id,proposed_sha256,shift_id,source_commit_sha':
      'model_response_id,original_work_id,owner_id,proposed_sha256,shift_id,source_commit_sha')))
   return safe('ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_INVALID');
- if(version===2&&(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expectedScope.attempt_id||'')||
+ if(version===2&&(!['owner_id','shift_id'].every(k=>typeof expectedScope[k]==='string'&&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expectedScope[k]))||
+    !/^resp_[A-Za-z0-9_-]{4,160}$/.test(expectedScope.model_response_id||'')||
+    !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expectedScope.attempt_id||'')||
     !Number.isSafeInteger(expectedScope.attempt_number)||expectedScope.attempt_number<2||expectedScope.attempt_number>8||
     !SHA.test(expectedScope.source_commit_sha||'')||!/^sha256:[a-f0-9]{64}$/.test(expectedScope.proposed_sha256||'')||
     !/^work:[a-f0-9]{32}$/.test(expectedScope.original_work_id||'')))
@@ -55,6 +58,11 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
     r.installation_authorized!==false||r.production_changed!==false||
     typeof r.status!=='string'||!validStatus.test(r.status))
   return safe('ISOLATED_CORRECTIVE_CI_PROVIDER_READBACK_UNVERIFIED');
+ const terminal=['CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
+  'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN'].includes(r.status);
+ if(terminal&&(!res.ok||r.independent_ci_verified!==true||
+    typeof r.candidate_commit_sha!=='string'||!SHA.test(r.candidate_commit_sha)))
+  return safe('ISOLATED_CORRECTIVE_CI_INDEPENDENT_PROOF_INVALID');
  if(!res.ok)return safe(r.status);
  // A no-candidate result may be unscoped, but cannot carry positive proof.
  if(version===2&&r.status.startsWith('NO_')&&r.independent_ci_verified===true)
@@ -69,7 +77,7 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
     !Number.isSafeInteger(r.attempt_number)||
     r.attempt_number<2||r.attempt_number>8))
   return safe('ISOLATED_CORRECTIVE_CI_RECOVERY_ATTEMPT_ID_INVALID');
- if(r.independent_ci_verified===true&&(
+ if(r.independent_ci_verified===true&&(!terminal||
     !/^work:[a-f0-9]{32}$/.test(r.original_work_id||'')||
     !/^https:\/\/github\.com\/maloney2323\/Reality\/actions\/runs\/[1-9]\d*$/.test(
       r.independent_run_url||'')))

@@ -42,7 +42,7 @@ import {classifyRealityGovernedContinuityEvidence}
 import {projectRileyExistingBacklog}
  from '../../src/reality-riley-existing-backlog-v1.js';
 import {readFinalLoopGovernedShiftStart,resolveFinalLoopShiftStart} from '../../src/reality-governed-auto-trigger-v1.0.js';
-import {classifyPreShiftPlannerSources} from '../../src/reality-pre-shift-planner-input-v1.js';
+import {classifyPreShiftPlannerSources,bindCurrentPlannerReceipts} from '../../src/reality-pre-shift-planner-input-v1.js';
 export const maxDuration=60;
 // An owner-authorized shift must begin with the work Reality already knows.
 // These are read-only source priorities; no issue, legacy queue or model
@@ -183,7 +183,8 @@ export async function ownerSettledOriginalSourceRefs({ownerId,db,call=shiftRpc}=
 async function prepareBacklogSourceReview({ownerId,db,hours}){
  if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
     db.project!=='txqgqqievsttobujcsli'||db.strictSecrets!==true)return null;
- const acts=classifyPreShiftPlannerSources(await shiftRpc(db,'reality_read_owner_current_pre_shift_acts_v1',{p_owner:ownerId}),ownerId);
+ const readCurrent=()=>shiftRpc(db,'reality_read_owner_current_pre_shift_acts_v1',{p_owner:ownerId});
+ const acts=classifyPreShiftPlannerSources(await readCurrent(),ownerId);
  if(acts===null)throw Error('PRE_SHIFT_ACT_READBACK_UNVERIFIED');
  if(acts.size===0)return null;
  const [catalog,settled]=await Promise.all([
@@ -200,8 +201,9 @@ async function prepareBacklogSourceReview({ownerId,db,hours}){
  const fingerprint=computeShiftFingerprint(plan);
  const combined=buildRileyTaylorCombinedWorkOrders({plan,fingerprint});
  if(combined.task_count===0)return null;
- return {plan,fingerprint,combined,review:{...review,qualified_plan_read_only:true,
-   qualification_receipts:combined.tasks.map(t=>({source_ref:t.source_ref,receipt_sha256:acts.get(t.source_ref)}))}};
+ const binding=await bindCurrentPlannerReceipts({ownerId,acts,combined,fingerprint,readCurrent});
+ if(!binding)throw Error('PRE_SHIFT_SELECTED_ACT_CHANGED');
+ return {plan,fingerprint,combined,review:{...review,qualified_plan_read_only:true,...binding}};
 }
 const activeOwnerShift=s=>['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status)&&!s.closed_at;
 
