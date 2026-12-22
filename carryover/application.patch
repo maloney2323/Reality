@@ -1,0 +1,33 @@
+--- a/src/reality-governed-auto-trigger-v1.0.js
++++ b/src/reality-governed-auto-trigger-v1.0.js
+@@ -554,7 +554,7 @@
+   headers['x-reality-isolate-delivery-stage']!=='DIAGNOSTIC_TEST_PREPARATION'||
+   headers['x-reality-governed-source-check']!=='0'||scope?.kind!=='DIAGNOSTIC'||
+   scope.event_id===scope.shift_id||scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+-  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
++  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||!signedShiftUUID.test(scope.shift_id||'')||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   !/^dpl_[A-Za-z0-9_-]{8,75}$/.test(env.VERCEL_DEPLOYMENT_ID||'')||
+   env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
+@@ -562,6 +562,8 @@
+   env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
+   db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||
+   String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'').length<20)return null;
++ // Start Job creates the execution shift. Bind it by exact live Ledger graph
++ // and the subsequent atomic receipt claim, not an earlier deployment setting.
+  if(graph===undefined)return 'READ_GRAPH';
+  return verifyFinalLoopGovernedWakeScope(scope,graph)?'CLAIM_EXACT_DIAGNOSTIC_TEST':null;
+ }
+--- a/src/reality-signed-maintenance-repair-model-candidate-v1.js
++++ b/src/reality-signed-maintenance-repair-model-candidate-v1.js
+@@ -138,7 +138,9 @@
+     e.status!=='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'||
+     e.next_action!==REVIEWED_TEST_ACTION||
+     (isolatedEvent===null?e.authority_basis!=='STANDING_DIAGNOSTIC_MAINTENANCE_GRANT':
+-     (!UUID.test(isolatedEvent)||claim.diagnostic_event_id!==isolatedEvent||e.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'))||
++     (!UUID.test(isolatedEvent)||claim.diagnostic_event_id!==isolatedEvent||e.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'||
++      !UUID.test(e.origin_shift_id||'')||e.origin_shift_id!==expected.origin_shift_id||
++      claim.origin_shift_id!==e.origin_shift_id))||
+     e.registered_existing_capability!=='RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'||
+     !['owner_id','shift_id','maintenance_id','continuity_root_id','review_worker_run_id'].every(k=>UUID.test(e[k]||''))||
+     !['source_proof_sha256','continuity_head_sha256','review_receipt_sha256','investigation_receipt_sha256',

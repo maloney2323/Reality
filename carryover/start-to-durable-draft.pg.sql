@@ -115,14 +115,14 @@ GRANT UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1 TO service_r
 \ir ../migration/hosted-builder-baseline.sql
 
 -- Hosted insert and lease release triggers catch transport failures.
-\ir isolate-hosted-wake-reference.sql
+\ir ../test/isolate-hosted-wake-reference.sql
 ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN next_wake_at timestamptz, ADD UNIQUE(worker_key);
 ALTER TABLE reality_internal.governed_employee_shifts_v1 ADD COLUMN status text DEFAULT 'RUNNING';
 ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ALTER COLUMN started_at SET DEFAULT clock_timestamp(), ADD UNIQUE(run_id);
 ALTER TABLE reality_internal.governed_employee_shift_worker_pulses_v1 ADD UNIQUE(shift_id), ADD COLUMN first_worker_seen_at timestamptz, ADD COLUMN last_worker_completed_at timestamptz, ADD COLUMN wake_count int, ADD COLUMN last_worker_safe_result text;
 GRANT INSERT,UPDATE ON reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1,reality_internal.governed_employee_shift_worker_pulses_v1 TO service_role;
 GRANT UPDATE ON reality_internal.governed_employee_shifts_v1 TO service_role;
-\ir isolate-worker-runtime-reference.sql
+\ir ../test/isolate-worker-runtime-reference.sql
 ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1
  ADD UNIQUE(incident_id), ADD COLUMN assignee text, ADD COLUMN independent_reviewer text,
  ADD COLUMN independent_review_status text NOT NULL,
@@ -156,15 +156,19 @@ ALTER TABLE reality_internal.governed_employee_shifts_v1
 ALTER TABLE reality_internal.governed_employee_completion_warrants_v1
  ALTER COLUMN state SET DEFAULT 'ACTIVE';
 CREATE TABLE reality_internal.governed_employee_shift_steps_v1(shift_id uuid,step_index int,stage text,
- source_ref text,source_title text,duration_minutes int,offset_start_minutes int,offset_end_minutes int);
+ source_ref text,source_title text,duration_minutes int,offset_start_minutes int,offset_end_minutes int, source_status text, state text DEFAULT 'QUEUED', proof_sha256 text, proof jsonb);
+CREATE TABLE reality_internal.riley_commit_reference_triage_originals_v1(shift_id uuid,owner_id uuid,source_ref text,
+ source_proof_sha256 text,original_work_id text,phase text,production_changed boolean,final_receipt_id uuid,execution_origin text,provider_comment_id bigint);
+
 CREATE TABLE reality_internal.riley_pr_review_originals_v1(
  shift_id uuid,owner_id uuid,original_work_id text,source_ref text,source_proof_sha256 text,phase text,
  attempts int,model_response_id text,review_body text,provider_comment_id bigint,settlement_receipt_id uuid);
 GRANT SELECT,INSERT ON reality_internal.governed_employee_shifts_v1,reality_internal.governed_employee_shift_steps_v1,
  reality_internal.governed_employee_completion_warrants_v1 TO service_role;
-GRANT SELECT ON reality_internal.riley_pr_review_originals_v1 TO service_role;
+GRANT SELECT ON reality_internal.riley_pr_review_originals_v1,reality_internal.riley_commit_reference_triage_originals_v1 TO service_role;
 GRANT UPDATE ON reality_internal.governed_employee_completion_warrants_v1 TO service_role;
 \ir ../carryover/canonical-shift-authorizer.sql
+\ir ../carryover/hosted-active-graph.sql
 \ir ../carryover/continuation-passive.sql
 DO $test$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); run_shift uuid; steps jsonb; maint uuid:=gen_random_uuid();
