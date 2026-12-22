@@ -56,9 +56,29 @@
  const discoveryHeading=node('summary','','Universe · Understanding cycle');
  const discoveryItems=node('div','rx-owner-incidents-items');
  let seenDiscovery='';
- const githubReview=node('article','rx-owner-incident');
+ // A server-backed Reality message, not a generated assistant turn and
+ // never a modal. Do not expand the discovery panel or move chat focus.
+ const githubReview=node('article','bubble bot rx-owner-incident');
+ githubReview.id='realityGithubDiscoveryReviewMessage';
+ githubReview.setAttribute('aria-label','Reality · GitHub discovery approval');
  githubReview.hidden=true;
- discovery.append(discoveryHeading,discoveryItems,githubReview);
+ let githubReviewConversation=null,githubReviewExpiry=0,githubReviewTimer=null,githubReviewGeneration=0;
+ let githubReviewRead=null,githubReviewDecision=false;
+ const clearGithubReview=()=>{
+  if(githubReviewTimer!==null)clearTimeout(githubReviewTimer);
+  githubReviewTimer=null;
+  githubReviewConversation=null;githubReviewExpiry=0;
+  githubReview.hidden=true;githubReview.replaceChildren();
+  if(githubReview.parentNode===thread)thread.removeChild(githubReview);
+ };
+ const attachGithubReview=()=>{
+  if(githubReview.hidden)return;
+  if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==githubReviewConversation||
+     Date.now()>=githubReviewExpiry){clearGithubReview();return;}
+  if(githubReview.parentNode!==thread)thread.append(githubReview);
+ };
+ new MutationObserver(attachGithubReview).observe(thread,{childList:true});
+ discovery.append(discoveryHeading,discoveryItems);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
  progressCard.setAttribute('aria-label','Reality maintenance shift update');
@@ -149,7 +169,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){githubReview.hidden=true;githubReview.replaceChildren();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){githubReviewGeneration++;githubReviewRead=null;clearGithubReview();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -345,38 +365,54 @@
   return article;
  };
  const githubTrial='PPF-GITHUB-OWNER-TRIAL-01';
- const showGithubReview=async id=>{
-  const current=()=>isSigned()&&isChat()&&!discovery.hidden&&id===window.realityActiveConversationId?.();
+ const showGithubReview=async()=>{
+  const id=window.realityActiveConversationId?.();
+  if(!isSigned()||!isChat()||document.visibilityState==='hidden'||
+     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id??'')){
+   githubReviewGeneration++;githubReviewRead=null;clearGithubReview();return;
+  }
+  attachGithubReview();
+  if(githubReviewDecision||githubReviewRead?.id===id)return;
+  const generation=++githubReviewGeneration;
+  githubReviewRead={id,generation};
+  const current=()=>generation===githubReviewGeneration&&isSigned()&&isChat()&&id===window.realityActiveConversationId?.();
+  const mayAct=a=>current()&&document.visibilityState!=='hidden'&&
+   githubReviewConversation===id&&!githubReview.hidden&&Date.parse(a.expires_at)>Date.now()&&!githubReviewDecision;
   const decode=async r=>{
    const envelope=r.ok?await r.json():null;
    const a=envelope?.github_trial_review;
    return a?.kind===githubTrial&&a.repository_id==='1388852445'&&a.repository==='maloney2323/Reality'&&
     a.model==='gpt-5.4-2026-03-05'&&a.maximum_usd==='1.00'&&
     /^sha256:[a-f0-9]{64}$/.test(a.scope_fingerprint??'')&&a.trial_started===false&&a.provider_called===false&&
-    a.installation_authorized===false&&['PENDING','APPROVED','REVOKED'].includes(a.state)?{...a,firstCapture:envelope.github_first_capture?.status}:null;
+    a.installation_authorized===false&&Date.parse(a.expires_at)>Date.now()&&
+    ['PENDING','APPROVED','REVOKED'].includes(a.state)?{...a,firstCapture:envelope.github_first_capture?.status}:null;
   };
   const render=a=>{
    if(!current())return;
-   if(!a){githubReview.hidden=true;githubReview.replaceChildren();return;}
+   if(!a){clearGithubReview();return;}
    const message=node('p','rx-owner-incidents-caption',
     a.state==='PENDING'?'Awaiting your decision.':a.state==='APPROVED'?
     a.firstCapture==='QUEUED'?'First GitHub capture queued. Discovery is not confirmed yet.':
     a.firstCapture==='READY'?'Consent recorded. Start below when you’re ready.':
     'Consent recorded. This did not start the trial.':'Consent withdrawn. It cannot start or continue this trial.');
    const reviewedScope=a.advisory_review_scope==='REVIEW_EXACT_CAPTURE_V1';
-   githubReview.replaceChildren(node('strong','','Approve the isolated GitHub discovery scope'),
+   githubReview.replaceChildren(node('strong','','Reality · Approval request'),
+    node('p','','Review the isolated GitHub discovery scope'),
     node('p','','Read only public issues and pull requests in maloney2323/Reality, up to 20 of each. Compact public excerpts and your optional follow-up on a saved finding may be sent to OpenAI gpt-5.4-2026-03-05. The shared limit for discovery and its Chat follow-up is $1 total, at most eight calls. No repository writes, private logs, other repositories, or shifts.'),
     node('p','',reviewedScope?'This includes one evidence review of a finding from the exact capture under the same $1 cap. It does not allow a new investigation or a reconsideration call.':'This older scope does not authorize the advisory review required for a new run.'),
     node('p','rx-owner-incidents-caption','Expires '+when(a.expires_at)+'. This does not install or activate anything.'),message);
+   githubReviewConversation=id;githubReviewExpiry=Date.parse(a.expires_at);
+   if(githubReviewTimer!==null)clearTimeout(githubReviewTimer);
+   githubReviewTimer=setTimeout(attachGithubReview,Math.max(0,githubReviewExpiry-Date.now()));
    githubReview.hidden=false;
-   if(a.state==='PENDING')discovery.open=true;
+   attachGithubReview();
    if(a.state==='REVOKED')return;
    if(reviewedScope&&a.state==='APPROVED'&&a.firstCapture==='READY'){
     const start=node('button','rx-owner-incidents-refresh','Start one GitHub discovery run');
     start.type='button';
     start.addEventListener('click',async()=>{
-     if(!current()||start.disabled)return;
-     start.disabled=true;
+     if(!mayAct(a)||start.disabled)return;
+     githubReviewDecision=true;start.disabled=true;
      try{
       const r=await fetch('/api/reality/personal-chat?github_trial_capture='+githubTrial,{
        method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(9000),
@@ -388,7 +424,7 @@
       render({...a,firstCapture:'QUEUED'});
      }catch{
       if(current())message.textContent='Queue delivery is unconfirmed. Retry checks the same exact capture, never creates another.';
-     }finally{start.disabled=false;}
+     }finally{start.disabled=false;githubReviewDecision=false;}
     });
     githubReview.append(start);
    }
@@ -396,8 +432,8 @@
     const button=node('button','rx-owner-incidents-refresh',action==='approve'?'Approve this exact scope':a.state==='PENDING'?'Decline':'Withdraw consent');
     button.type='button';
     button.addEventListener('click',async()=>{
-     if(!current()||button.disabled)return;
-     button.disabled=true;
+     if(!mayAct(a)||button.disabled)return;
+     githubReviewDecision=true;button.disabled=true;
      try{
       const r=await fetch('/api/reality/personal-chat?github_trial_consent='+githubTrial,{
        method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000),
@@ -408,10 +444,10 @@
       render(result);
       // Redraw the existing findings from Ledger after a successful withdrawal.
       if(action==='revoke')void update();
-      else void showGithubReview(id);
+      else {githubReviewDecision=false;void showGithubReview();}
      }catch{
       if(current())message.textContent='The decision could not be confirmed. Reopen Reality Chat to recheck the exact scope.';
-     }finally{button.disabled=false;}
+     }finally{button.disabled=false;githubReviewDecision=false;}
     });
     githubReview.append(button);
    }
@@ -421,7 +457,8 @@
     method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)
    });
    render(await decode(r));
-  }catch{if(current()){githubReview.hidden=true;githubReview.replaceChildren();}}
+  }catch{if(current())clearGithubReview();}
+  finally{if(githubReviewRead?.generation===generation)githubReviewRead=null;}
  };
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
@@ -433,11 +470,8 @@
     throw Error('OWNER_CONVERSATION_SCOPE_UNVERIFIED');
    discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',
     'Discovery readback unavailable until the current evidence loads.'));
-   githubReview.hidden=true;githubReview.replaceChildren();
    discovery.hidden=false;
    if(discovery.parentNode!==thread)thread.append(discovery);
-   // An unavailable incident feed must not hide an independently scoped owner review.
-   void showGithubReview(id);
    const result=await fetch(
     '/api/reality/personal-chat?conversation_id='+encodeURIComponent(id)+
      '&incident_readback=1',{
@@ -699,7 +733,7 @@
     }
     const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
     if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;
-    if(!fingerprint&&githubReview.hidden)discovery.open=false;
+    if(!fingerprint)discovery.open=false;
     seenDiscovery=fingerprint;
     discovery.hidden=false;
     if(discovery.parentNode!==thread)thread.append(discovery);
@@ -871,14 +905,15 @@
   }finally{busy=false;refresh.disabled=false;}
  };
  refresh.addEventListener('click',()=>{void update()});
- window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress()});
+ window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
  document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();}
+  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();void showGithubReview();}
  });
- window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible')void update()});
+ window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible'){void update();void showGithubReview();}});
  void update();
+ void showGithubReview();
  // Auth may finish after the view script loads; read the same owner ledger on
  // the next visible signed-in refresh rather than pretending the user logged in.
- window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress()});
+ window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
  void updateMaintenanceProgress();
 })();
