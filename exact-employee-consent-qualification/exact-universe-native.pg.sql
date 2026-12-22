@@ -12,7 +12,7 @@ CREATE TABLE reality_internal.external_business_observation_outbox_v1 (
 CREATE TABLE reality_internal.external_observation_source_scope_v1 (
  event_id uuid PRIMARY KEY,owner_id uuid,source_system text,source_ref text,evidence_receipt_sha256 text,scope_id uuid,
  scope_revision text,grant_activated_at timestamptz,expires_at timestamptz,revoked_at timestamptz,
- business_delivery_capability_sha256 text,employee_refresh_vault_key_id uuid,employee_refresh_preview_origin text,employee_parent_event_id uuid);
+ release_delivery_capability_sha256 text,business_delivery_capability_sha256 text,employee_refresh_vault_key_id uuid,employee_refresh_preview_origin text,employee_parent_event_id uuid);
 CREATE TABLE reality_internal.owner_routine_delegations_v1 (
  owner_id uuid,scope text,enabled boolean,activated_at timestamptz,expires_at timestamptz);
 CREATE FUNCTION reality_internal.ppf_employee_delivery_secret_v1(uuid) RETURNS jsonb LANGUAGE sql AS
