@@ -43,6 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           cd pinned-app
+          (cd .. && sha256sum --strict -c migration.sha256)
           git apply --check ../application-patch/isolate-governed-worker.patch
           git apply ../application-patch/isolate-governed-worker.patch
           cp ../application-patch/*.mjs test/
@@ -53,3 +54,6 @@ jobs:
           docker exec ppf-worker-test gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
           docker exec ppf-worker-test gosu postgres pg_ctl -D /tmp/ppf-data -o '-h "" -k /tmp/ppf-socket' -l /tmp/ppf-data/log -w start
           node test/governed-worker-native.mjs
+          docker exec ppf-worker-test gosu postgres psql -qX -v ON_ERROR_STOP=1 \
+            -h /tmp/ppf-socket -U postgres -d postgres -f /rehearsal/test/isolate-diagnostic-passive-install.pg.sql
+          node test/governed-worker-passive-native.mjs
