@@ -3,6 +3,8 @@
 BEGIN;
 DO $guard$ BEGIN
  IF current_user<>'postgres' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ OR encode(sha256(convert_to(pg_get_functiondef('public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb)'::regprocedure),'UTF8')),'hex')
+ IS DISTINCT FROM '243044556263d6ba4e590da8cb48f976aad570bfd3fa316ba2faaf5b505c6fc0'
  THEN RAISE EXCEPTION 'EXACT_ISOLATE_PRE_SHIFT_REQUIRED'; END IF;
 END $guard$;
 ALTER TABLE reality_internal.external_universe_inquiry_v1
@@ -100,15 +102,16 @@ BEGIN
  IF validity<=now_at OR validity> w.expires_at THEN RETURN NULL; END IF;
  basis:='sha256:'||encode(sha256(convert_to(jsonb_build_array('pre-shift-disposition-v1',p_owner,p_event,
   a.evidence_receipt_sha256,a.provider_revision_sha256,w.scope_id,w.scope_revision,p)::text,'UTF8')),'hex');
- IF state='HOLD' AND p_verifier_event IS NULL THEN
-  RETURN jsonb_build_object('status','PRE_SHIFT_PENDING_VERIFICATION','decision',state,'basis_sha256',basis,
-    'source_ref',ref,'proposal',p,'independently_qualified',false,'execution_authorized',false,'installation_authorized',false);
- END IF;
- IF p_verifier_event IS NULL OR p_verifier_event=p_event THEN RETURN NULL; END IF;
- -- A verifier's prior success on the raw discovery is NOT qualification.
- -- Its separately admitted claim must cover the exact proposed disposition.
  verifier_claim:=jsonb_build_object('schema','pre-shift-qualification-claim-v1','basis_sha256',basis,
   'inquiry_event_id',p_event,'decision_receipt_sha256',p->>'decision_receipt_sha256','disposition',state)::text;
+ IF p_verifier_event IS NULL THEN
+  -- Persist a pending verification without exposing the suggested outcome
+  -- as an independently qualified decision or planner input.
+  RETURN jsonb_build_object('status','PRE_SHIFT_PENDING_VERIFICATION','decision','HOLD','basis_sha256',basis,
+    'source_ref',ref,'proposal',p,'qualification_target_claim',verifier_claim,
+    'independently_qualified',false,'execution_authorized',false,'installation_authorized',false);
+ END IF;
+ IF p_verifier_event=p_event THEN RETURN NULL; END IF;
  SELECT * INTO t FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=p_verifier_event
   AND owner_id=p_owner AND observation=verifier_claim AND known_at>=a.known_at AND known_at<=now_at;
  IF NOT FOUND THEN RETURN NULL; END IF;
@@ -206,4 +209,119 @@ BEGIN
 END $read$;
 REVOKE ALL ON FUNCTION public.reality_read_owner_current_pre_shift_acts_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_read_owner_current_pre_shift_acts_v1(uuid) TO service_role;
+-- Only after the existing independent verifier commits its exact result.
+-- Ignore all unrelated verified observations and do not turn a failed
+-- qualification into a verified no-action decision.
+CREATE FUNCTION reality_internal.return_exact_pre_shift_qualification_v1(p_owner uuid,p_target uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $return$
+DECLARE a reality_internal.external_business_observation_outbox_v1%ROWTYPE; c jsonb; pending jsonb;
+BEGIN
+ SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=p_target AND owner_id=p_owner
+  AND source_provider='reality-qualification';
+ IF NOT FOUND OR a.observation IS NULL OR left(a.observation,1)<>'{' OR length(a.observation)>500 THEN RETURN NULL; END IF;
+ BEGIN c:=a.observation::jsonb;
+ EXCEPTION WHEN invalid_text_representation THEN RETURN NULL; END;
+ IF c->>'schema' IS DISTINCT FROM 'pre-shift-qualification-claim-v1'
+  OR coalesce(c->>'inquiry_event_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR coalesce(c->>'basis_sha256','')!~'^sha256:[a-f0-9]{64}$' THEN RETURN NULL; END IF;
+ SELECT h.item INTO pending FROM reality_internal.external_universe_inquiry_v1 u
+  JOIN LATERAL jsonb_array_elements(u.pre_shift_decision_history) WITH ORDINALITY h(item,seq) ON true
+  WHERE u.event_id=(c->>'inquiry_event_id')::uuid AND h.item->>'basis_sha256'=c->>'basis_sha256'
+   AND h.item->>'qualification_target_claim'=a.observation AND h.item->>'status'='PRE_SHIFT_PENDING_VERIFICATION'
+  ORDER BY h.seq DESC LIMIT 1;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN public.reality_record_isolate_pre_shift_disposition_v1(p_owner,(c->>'inquiry_event_id')::uuid,pending->'proposal',p_target);
+END $return$;
+REVOKE ALL ON FUNCTION reality_internal.return_exact_pre_shift_qualification_v1(uuid,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION public.reality_isolate_external_outcome_verifier_v1(p_capability text, p_owner uuid, p_target uuid, p_receipt text, p_phase text, p_payload jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE binding reality_internal.isolate_external_outcome_verifier_v1%rowtype; a jsonb;
+ scope_rev text; returned jsonb; hold_basis jsonb; sealed_hold jsonb;
+ consent reality_internal.isolate_ppf_release_consent_v1%ROWTYPE;
+BEGIN
+ IF p_owner IS NULL OR p_target IS NULL OR coalesce(p_receipt,'') !~ '^sha256:[0-9a-f]{64}$'
+  OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
+  OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','dispatch','ack','ppf_experience','ppf_reconsideration',
+    'forecast_recheck_ready','adaptive_admit','adaptive_target','adaptive_allowance','adaptive_replay','adaptive_record','adaptive_unresolved','adaptive_followup')
+  OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+ SELECT * INTO binding FROM reality_internal.isolate_external_outcome_verifier_v1
+ WHERE capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
+  AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF starts_with(p_phase,'adaptive_') THEN
+  RETURN reality_internal.isolate_adaptive_verifier_check_v1(
+   binding.source_grant_id,p_owner,p_target,p_receipt,p_phase,p_payload);
+ END IF;
+ IF p_phase NOT IN ('dispatch','ack') AND EXISTS(
+   SELECT 1 FROM reality_internal.external_verifier_recheck_judgment_v1 j WHERE j.check_source_grant_id=binding.source_grant_id
+ ) THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.external_outcome_source_allowance_v1 g
+  WHERE g.source_grant_id=binding.source_grant_id AND g.revalidation_of_receipt_sha256 IS NOT NULL)
+ THEN RETURN reality_internal.isolate_verifier_correction_v1(
+  binding.source_grant_id,p_owner,p_target,p_receipt,p_phase,p_payload); END IF;
+ IF p_phase IN ('dispatch','ack') THEN RETURN NULL; END IF;
+ a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_target,p_receipt);
+ IF a IS NULL OR a->>'source_grant_id' IS DISTINCT FROM binding.source_grant_id::text
+  OR binding.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+ IF p_phase='target' AND p_payload='{}' THEN
+  RETURN reality_internal.read_external_outcome_verification_target_v1(p_owner,p_target,p_receipt);
+ ELSIF p_phase='allowance' AND p_payload='{}' THEN
+  RETURN a;
+ ELSIF p_phase='forecast_recheck_ready' AND a->>'source_system'='github-actions'
+  AND p_payload=jsonb_build_object('receipt_sha256',p_payload->>'receipt_sha256')
+  AND coalesce(p_payload->>'receipt_sha256','')~'^sha256:[a-f0-9]{64}$' THEN
+  RETURN reality_internal.read_ppf_forecast_recheck_delivery_v1(p_owner,p_target,p_payload->>'receipt_sha256');
+ ELSIF p_phase='replay' AND p_payload=a THEN
+  RETURN reality_internal.read_external_outcome_verifier_replay_v1(p_owner,p_target,p_receipt,a);
+ ELSIF p_phase IN ('ppf_experience','ppf_reconsideration') AND
+       p_payload=jsonb_build_object('verification_id',p_payload->'verification_id','receipt_sha256',p_payload->'receipt_sha256') THEN
+  SELECT w.scope_revision INTO scope_rev FROM reality_internal.read_external_observation_source_scope_v1(
+    p_target,p_owner,p_receipt) w WHERE w.scope_id=binding.source_grant_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT x.item INTO returned FROM jsonb_array_elements(reality_internal.read_ppf_verified_experiences_v1(
+    p_owner,clock_timestamp(),binding.source_grant_id,scope_rev,NULL,NULL,'reality-release')) x(item)
+  WHERE x.item->'verification'->>'verification_id'=p_payload->>'verification_id'
+    AND x.item->'verification'->>'receipt_sha256'=p_payload->>'receipt_sha256';
+  IF p_phase='ppf_experience' THEN RETURN returned; END IF;
+  -- Only the existing independent, committed DISPROVEN receipt can trigger
+  -- this native PPF hold. An observed pass cannot open governed work.
+  IF returned->'verification'->>'disposition' IS DISTINCT FROM 'DISPROVEN' THEN RETURN NULL; END IF;
+  SELECT * INTO consent FROM reality_internal.isolate_ppf_release_consent_v1
+  WHERE scope_fingerprint=scope_rev AND owner_id=p_owner AND review_id='PPF-RELEASE-01'
+    AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE;
+  IF NOT FOUND OR binding.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+  hold_basis:=jsonb_build_object('status','PPF_EXACT_RELEASE_HOLD_RECORDED',
+    'reason','PINNED_ACCEPTANCE_CLAIM_DISPROVEN','target_observation_id',p_target,
+    'target_receipt_sha256',p_receipt,'verification_id',p_payload->'verification_id',
+    'verification_receipt_sha256',p_payload->'receipt_sha256',
+    'verification_known_at',returned->'verification'->'known_at',
+    'source_scope_revision',scope_rev,'execution_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false);
+  INSERT INTO reality_internal.external_universe_inquiry_v1
+   (event_id,claim_id,claim_until,source_scope_id,source_scope_revision,grant_activated_at,receipt)
+  VALUES(p_target,gen_random_uuid(),consent.expires_at,binding.source_grant_id,scope_rev,consent.approved_at,
+   hold_basis||jsonb_build_object('recorded_at',clock_timestamp(),'decision_receipt_sha256',
+    'sha256:'||encode(sha256(convert_to(hold_basis::text,'UTF8')),'hex')))
+  ON CONFLICT(event_id) DO NOTHING;
+  SELECT i.receipt INTO sealed_hold FROM reality_internal.external_universe_inquiry_v1 i
+  WHERE i.event_id=p_target AND i.source_scope_id=binding.source_grant_id
+   AND i.source_scope_revision=scope_rev AND i.grant_activated_at=consent.approved_at
+   AND i.receipt @> hold_basis
+   AND i.receipt->>'decision_receipt_sha256'='sha256:'||encode(sha256(convert_to(hold_basis::text,'UTF8')),'hex');
+  RETURN sealed_hold;
+ ELSIF p_phase='record' AND p_payload->'allowance'=a
+  AND p_payload->'proof'->>'target_receipt_sha256'=p_receipt THEN
+  returned:=reality_internal.record_external_outcome_under_allowance_v1(p_owner,p_target,p_payload->'proof',a);
+  IF returned->>'standing'='CURRENT_VERIFIED' AND returned->>'disposition'='CONFIRMED' THEN
+   PERFORM reality_internal.return_exact_pre_shift_qualification_v1(p_owner,p_target);
+  END IF;
+  RETURN returned;
+ END IF;
+ RETURN NULL;
+END $function$;
 COMMIT;
