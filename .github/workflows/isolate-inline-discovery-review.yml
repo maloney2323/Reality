@@ -1,0 +1,42 @@
+name: Isolate inline discovery approval
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: ["inline-discovery/**",".github/workflows/isolate-inline-discovery-review.yml"]
+permissions:
+  contents: read
+jobs:
+  verify-passive-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3f58e9195b45cb61486fee3f8a25c2df7b172d6c
+          persist-credentials: false
+          path: review-app
+      - name: Verify inline owner transcript and separate approval and start
+        run: |
+          cd review-app
+          test "$(git rev-parse HEAD)" = 3f58e9195b45cb61486fee3f8a25c2df7b172d6c
+          node --test test/reality-inline-discovery-review.test.mjs
+      - name: Verify passive staging and exact-build card readback without hosted writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rehearsal/test
+          cp inline-discovery/test/*.sql rehearsal/test/
+          cp review-app/ops/isolate-discovery/stage-pending-review.sql rehearsal/
+          docker run --rm --network none -v "$PWD/rehearsal:/review:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/review-db /tmp/review-socket
+          gosu postgres initdb -D /tmp/review-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/review-db -o "-h \"\" -k /tmp/review-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/review-socket -U postgres -d postgres -f /review/test/stage-pending-review.pg.sql
+          if gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/review-socket -U postgres -d postgres -f /review/test/stage-second-preview-refusal.pg.sql >/tmp/refusal 2>&1; then
+            echo "Competing preview incorrectly received a review"; exit 1
+          fi
+          grep -F ACTIVE_TRIAL_SCOPE_MUST_NOT_BE_REPLACED /tmp/refusal
+          '
