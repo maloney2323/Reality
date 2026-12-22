@@ -1,0 +1,30 @@
+name: Isolate exact outcome source preflight
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: ["isolate-outcome-source-preflight/**",".github/workflows/isolate-outcome-source-preflight.yml"]
+permissions:
+  contents: read
+jobs:
+  qualify-existing-boundaries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 84036895ee0e715b94246b77cb98f4496a554621
+          persist-credentials: false
+      - name: Check existing owner-facing exact release scope and public exact job transport
+        run: |
+          test "$(git rev-parse HEAD)" = 84036895ee0e715b94246b77cb98f4496a554621
+          node --test test/reality-isolated-ppf-release-scope-v1.test.js test/reality-isolated-ppf-release-handoff-v1.test.js test/reality-github-actions-test-outcome-v1.test.js
+      - name: Rehearse exact consent, independent verdict, and experience readback in network-disabled PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -v "$PWD:/review:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/outcome-db /tmp/outcome-socket
+          gosu postgres initdb -D /tmp/outcome-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/outcome-db -o "-h \"\" -k /tmp/outcome-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/outcome-socket -U postgres -d postgres -f /review/test/reality-isolate-ppf-release-admission-v1.pg.sql
+          '
