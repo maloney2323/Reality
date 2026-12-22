@@ -955,6 +955,11 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
  <link rel="stylesheet" href="/reality-chat-maintenance-continuation-v1.css">
   <link rel="stylesheet" href="/reality-chat-repair-scope-approval-v1.css">
   <link rel="stylesheet" href="/reality-chat-handoff-health-v1.css">
+<style>
+#privateChat .reality-empty-placeholder:empty{display:none!important}
+#privateTranscript .reality-reply-action{align-self:flex-start;margin:6px 0 14px;padding:0 10px;color:#c6d8eb;font-size:14px;line-height:1.45;max-width:34rem}
+#privateTranscript .reality-reply-action button{margin-top:8px;min-height:44px;padding:8px 16px;border-radius:14px}
+</style>
 </head>
 <body class="reality-simple-home">
 <main>
@@ -7464,18 +7469,23 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   const button=document.createElement('button');
   button.type='button';
   notice.append(button);
+  heading.hidden=true;
+  button.hidden=true;
+  explanation.textContent='Message saved.';
   const control=(label,action)=>{
-   button.textContent=label;button.disabled=false;
+   button.textContent=label;button.disabled=false;button.hidden=false;
    button.onclick=async()=>{
     if(button.disabled||privateChatSending||!current())return;
     button.disabled=true;
     try{await action();}
-    catch{if(current()){
-     explanation.textContent='Could not confirm the reply or permission. Check saved history before trying again.';
-     control('Check reply permission',check);
-    }}
+    catch{recover();}
    };
   };
+  function recover(){
+   if(!current())return;
+   explanation.textContent='Couldn’t confirm a reply. Your message is saved.';
+   control('Refresh',()=>loadSaved());
+  }
   const read=async(path,body)=>{
    const response=await fetch(path,{credentials:'same-origin',cache:'no-store',
     signal:AbortSignal.timeout(path===api?95000:12000),
@@ -7484,47 +7494,47 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    if(!response.ok||data?.ok!==true)throw Error('UNCONFIRMED');
    return data;
   };
-  const render=(c,approvedFingerprint)=>{
-   if(!current())return;
+  const validate=(c,approvedFingerprint)=>{
    if(c?.conversation_id!==id||c.request_id!==requestId||c.execution_authorized!==false||
       c.installation_authorized!==false||c.external_actions_authorized!==false||
       c.maximum_calls!==8||c.maximum_usd!=='1.00'||!(Date.parse(c.expires_at)>Date.now())||
       !/^sha256:[a-f0-9]{64}$/.test(c.fingerprint??'')||
       (approvedFingerprint&&(c.fingerprint!==approvedFingerprint||c.status!=='ORDINARY_CHAT_APPROVED')))
     throw Error('INVALID_SCOPE');
-   if(c.status==='ORDINARY_CHAT_ALREADY_STARTED'){
-    button.remove();explanation.textContent='A reply was already requested. Check for a saved answer.';return;
-   }
-   if(c.status==='ORDINARY_CHAT_APPROVAL_REQUIRED'){
-    heading.textContent='Message saved · reply needs permission';
-    explanation.textContent='One read-only reply using this message and authorized Universe context shares the existing $1 / 8-call OpenAI limit. No job or installation. Approval expires '+new Date(c.expires_at).toLocaleTimeString()+'.';
-    control('Approve this reply only',async()=>{
-     if(Date.parse(c.expires_at)<=Date.now())return check();
-     render((await read(url,{...refs,scope_fingerprint:c.fingerprint})).ordinary_chat_consent,c.fingerprint);
-    });
-   }else if(c.status==='ORDINARY_CHAT_APPROVED'){
-    heading.textContent='Reply approved';
-    explanation.textContent='Ready to answer this saved message within the shared limit.';
-    control('Ask Reality to answer this message',async()=>{
-     if(Date.parse(c.expires_at)<=Date.now())return check();
-     privateChatSending=true;
-     explanation.textContent='Waiting for Reality…';
-     try{
-      const result=await read(api,{...refs,message:message.text});
-      if(!current())return;
-      if(result.conversation_id!==id||result.original_request_id!==requestId||
-         result.read_only_conversation!==true||result.continuity?.current_answer_persisted!==true||
-         typeof result.answer!=='string'||!result.answer.trim())throw Error('UNCONFIRMED');
-      button.remove();heading.textContent='Reality · saved answer';explanation.textContent=result.answer;
-      await loadSaved().catch(()=>{});
-     }finally{privateChatSending=false;}
-    });
-   }else throw Error('UNEXPECTED_STATE');
   };
-  const check=async()=>render((await read(url+'&'+new URLSearchParams(refs))).ordinary_chat_consent);
-  heading.textContent='Message saved · no confirmed reply';
-  explanation.textContent='Check permission for this one reply. Checking does not call OpenAI.';
-  control('Check reply permission',check);
+  async function check(){
+   const c=(await read(url+'&'+new URLSearchParams(refs))).ordinary_chat_consent;
+   if(!current())return;
+   validate(c);
+   if(c.status==='ORDINARY_CHAT_ALREADY_STARTED'){
+    explanation.textContent='Reply requested.';
+    control('Refresh',()=>loadSaved());return;
+   }
+   const approve=c.status==='ORDINARY_CHAT_APPROVAL_REQUIRED';
+   if(!approve&&c.status!=='ORDINARY_CHAT_APPROVED')throw Error('INVALID_STATE');
+   explanation.textContent='One read-only OpenAI reply with your saved context. Shared limit of $1 and 8 calls.';
+   control(approve?'Approve & reply':'Get reply',async()=>{
+    if(Date.parse(c.expires_at)<=Date.now())return loadSaved();
+    privateChatSending=true;
+    try{
+     if(approve){
+      const confirmed=(await read(url,{...refs,scope_fingerprint:c.fingerprint})).ordinary_chat_consent;
+      validate(confirmed,c.fingerprint);
+      if(!current()||confirmed.expires_at!==c.expires_at)throw Error('STALE');
+     }
+     explanation.textContent='Reality is replying…';
+     button.hidden=true;
+     const result=await read(api,{...refs,message:message.text});
+     if(!current())return;
+     if(result.conversation_id!==id||result.original_request_id!==requestId||
+        result.read_only_conversation!==true||result.continuity?.current_answer_persisted!==true||
+        typeof result.answer!=='string'||!result.answer.trim())throw Error('UNCONFIRMED');
+     button.remove();explanation.textContent=result.answer;
+     await loadSaved().catch(()=>{});
+    }finally{privateChatSending=false;}
+   });
+  }
+  return check().catch(recover);
  }
  async function loadSaved(){
   const requestedConversation=conversationId();
@@ -7980,12 +7990,12 @@ function appendIsolatedRehearsalReview(host,m,review){
     notice.setAttribute('role','status');
     const heading=document.createElement('div');
     heading.className='label';
-    heading.textContent='Reply unavailable · message saved';
+
     const explanation=document.createElement('div');
-    explanation.textContent='Your message is saved, but an answer is not available. Reality will not restart the response automatically.';
+
     const retry=document.createElement('button');
     retry.type='button';
-    retry.textContent='Check for saved answer';
+
     retry.dataset.recoverRequestId=message.request_id;
     retry.onclick=async()=>{
      retry.disabled=true;
@@ -8018,18 +8028,21 @@ function appendIsolatedRehearsalReview(host,m,review){
       explanation.textContent='Saved answer lookup is unavailable. Your message has not been resubmitted.';
      }finally{retry.disabled=false;}
     };
-    notice.append(heading,explanation,retry);
-    if(Array.isArray(data.ordinary_reply_review_ids)&&data.ordinary_reply_review_ids.includes(message.request_id))
-     mountOrdinaryReplyReview(notice,heading,explanation,data.conversation_id,message);
-    appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
+    notice.dataset.savedReplyFor=message.request_id;
     thread.append(notice);
+    if(Array.isArray(data.ordinary_reply_review_ids)&&data.ordinary_reply_review_ids.includes(message.request_id)){
+     notice.className='reality-reply-action';
+     notice.append(explanation);
+     void mountOrdinaryReplyReview(notice,heading,explanation,data.conversation_id,message);
+    }else{
+     explanation.textContent='Message saved. No reply yet.';
+     retry.textContent='Refresh';
+     notice.append(explanation,retry);
+     appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
+    }
    }
   }
-  status(unmatched.size?
-   'Saved conversation recovered · '+unmatched.size+
-    ' message(s) have no verified Reality reply. Open the delivery-status notice under the message for the actual limitation.':
-   (data.messages?.length||0)+' saved messages restored'+
-    (data.continuity?.older_messages_may_be_missing?' · Older history is not fully loaded':''));
+  status(data.continuity?.older_messages_may_be_missing?'Older messages may be missing.':'');
   // A readback must not force the owner to the newest message while
   // scrolling through earlier conversation history.
   thread.scrollTop=atBottom?thread.scrollHeight:
@@ -8599,7 +8612,7 @@ function appendIsolatedRehearsalReview(host,m,review){
      ...(responseFailureStage?{stage:responseFailureStage}:{})}
    }));
    if(safeCode==='CHAT_ORDINARY_REASONING_APPROVAL_REQUIRED'){
-    status('Message saved. Check reply permission below your message. No model call was made.');
+    status('');
     return;
    }
    const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
