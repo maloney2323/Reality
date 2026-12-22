@@ -2167,6 +2167,27 @@ BEGIN
   OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,'sha256:'||repeat('e',64)) IS NOT NULL
  THEN RAISE EXCEPTION 'SIGNED_WORKER_SETTLEMENT_READBACK_BOUNDARY_FAILED: %',answer;END IF;
  IF answer ? 'verified_experience_anchor' THEN RAISE EXCEPTION 'RUN_NOT_ATTESTED_BUT_LEARNING_PUBLISHED';END IF;
+ DECLARE next_trigger uuid:=gen_random_uuid(); next_gap uuid:=gen_random_uuid(); next_event uuid:=gen_random_uuid();
+  next_goal uuid:=gen_random_uuid(); next_conversation uuid:=gen_random_uuid(); next_proof jsonb;
+ BEGIN
+  -- Pre-existing eligible work is an input before the first receipt is
+  -- returned. The attested settlement does not manufacture or authorize it.
+  next_proof:=jsonb_build_object('kind','GITHUB_SOURCE_READBACK','source_url',other_src,
+    'provider_status','OPEN_ISSUE','provider_checked',true,'read_only',true,'production_changed',false);
+  INSERT INTO reality_internal.governed_employee_shift_steps_v1 VALUES
+   (s,3,other_src,'sha256:'||encode(sha256(convert_to(next_proof::text,'UTF8')),'hex'),'SOURCE_CHECKED','OPEN_ISSUE',next_proof);
+  INSERT INTO public.universe_events(event_id,entity_type,epistemic_status,payload,provenance)
+   VALUES(next_event,'reality_original_source_backed_repair_work','VERIFIED',jsonb_build_object(
+    'owner_id',o,'original_work_id',other_work,'issue_number',split_part(other_src,'/issues/',2),
+    'owner_authorized_investigation',true,'owner_authorized_installation',false,'original_job_completed',false,
+    'production_changed',false),jsonb_build_object('principal_id',o,'conversation_id',next_conversation)),
+   (next_gap,'fixture_next_evidence','VERIFIED','{}','{}');
+  INSERT INTO reality_internal.goal_publication_epochs VALUES(o,next_conversation,next_goal);
+  INSERT INTO reality_internal.genuine_capability_queue_v1 VALUES(next_trigger,other_work,next_event,o,next_conversation,next_goal,
+    next_gap,'PENDING_FROZEN_REPRODUCTION',NULL,other_src);
+  UPDATE reality_internal.governed_employee_completion_warrants_v1
+   SET source_scope=jsonb_build_array(jsonb_build_object('source_ref',other_src,'step_index',3)) WHERE shift_id=s;
+ END;
  INSERT INTO reality_internal.governed_employee_original_claims_v1
  (shift_id,owner_id,original_work_id,trigger_id,source_event_id,source_ref,source_proof_sha256,claim_id,claim_expires_at,phase,created_at)
  VALUES(s,o,work,gen_random_uuid(),gen_random_uuid(),src,digest,gen_random_uuid(),clock_timestamp()+interval '15 minutes',
@@ -2181,9 +2202,9 @@ BEGIN
   OR answer#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}' IS NULL
   OR answer#>>'{verified_experience_anchor,source_outcome_event_id}'=answer#>>'{verified_experience_anchor,return_event_id}'
  THEN RAISE EXCEPTION 'ANCHORED_GENERAL_LEARNING_NOT_INDEPENDENTLY_READ_BACK: %',answer;END IF;
- DECLARE next_trigger uuid:=gen_random_uuid(); next_gap uuid:=gen_random_uuid(); next_event uuid:=gen_random_uuid();
-  next_goal uuid:=gen_random_uuid(); next_conversation uuid:=gen_random_uuid(); next_proof jsonb; r1 jsonb; r2 jsonb; p jsonb;
+ DECLARE next_trigger uuid; r1 jsonb; r2 jsonb; p jsonb;
  BEGIN
+  SELECT trigger_id INTO STRICT next_trigger FROM reality_internal.genuine_capability_queue_v1 WHERE owner_id=o AND original_work_id=other_work;
   IF (SELECT phase FROM reality_internal.governed_employee_original_claims_v1 WHERE original_work_id=work)
     IS DISTINCT FROM 'AWAITING_INDEPENDENT_FINAL_SETTLEMENT' THEN RAISE EXCEPTION 'EARLY_SHIFT_ADVANCEMENT'; END IF;
   UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=l;
@@ -2204,23 +2225,8 @@ BEGIN
    OR (SELECT count(*) FROM reality_internal.governed_original_independent_final_receipts_v1 WHERE original_work_id=work)<>1
    OR (SELECT count(*) FROM public.universe_events WHERE entity_id=receipt)<>2
   THEN RAISE EXCEPTION 'EXACT_SAME_SHIFT_RECEIPT_NOT_REUSED: % / %',r1,r2; END IF;
-  -- The next independently checked observation is input to this local test,
-  -- not manufactured by the return or marked independently completed.
-  next_proof:=jsonb_build_object('kind','GITHUB_SOURCE_READBACK','source_url',other_src,
-    'provider_status','OPEN_ISSUE','provider_checked',true,'read_only',true,'production_changed',false);
-  INSERT INTO reality_internal.governed_employee_shift_steps_v1 VALUES
-   (s,3,other_src,'sha256:'||encode(sha256(convert_to(next_proof::text,'UTF8')),'hex'),'SOURCE_CHECKED','OPEN_ISSUE',next_proof);
-  INSERT INTO public.universe_events(event_id,entity_type,epistemic_status,payload,provenance)
-   VALUES(next_event,'reality_original_source_backed_repair_work','VERIFIED',jsonb_build_object(
-    'owner_id',o,'original_work_id',other_work,'issue_number',split_part(other_src,'/issues/',2),
-    'owner_authorized_investigation',true,'owner_authorized_installation',false,'original_job_completed',false,
-    'production_changed',false),jsonb_build_object('principal_id',o,'conversation_id',next_conversation)),
-   (next_gap,'fixture_next_evidence','VERIFIED','{}','{}');
-  INSERT INTO reality_internal.goal_publication_epochs VALUES(o,next_conversation,next_goal);
-  INSERT INTO reality_internal.genuine_capability_queue_v1 VALUES(next_trigger,other_work,next_event,o,next_conversation,next_goal,
-    next_gap,'PENDING_FROZEN_REPRODUCTION',NULL,other_src);
   UPDATE reality_internal.governed_employee_completion_warrants_v1
-   SET source_scope=jsonb_build_array(jsonb_build_object('source_ref',other_src,'step_index',3)),state='REVOKED' WHERE shift_id=s;
+   SET state='REVOKED' WHERE shift_id=s;
   IF public.reality_claim_exact_shift_original_v1(s,other_work,next_trigger)->>'status' IS DISTINCT FROM 'EXACT_SHIFT_JOB_CLAIM_DENIED'
     OR public.reality_reconcile_exact_shift_original_receipt_v1(s,work)->'same_shift_continuation_eligible' IS DISTINCT FROM 'false'::jsonb
   THEN RAISE EXCEPTION 'REVOKED_SHIFT_CONTINUED_AFTER_VERIFIED_RECEIPT'; END IF;
