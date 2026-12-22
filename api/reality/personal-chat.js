@@ -539,6 +539,11 @@ export default async function handler(req,res){
    return res.status(200).json({ok:true,conversation_id:conversationId,
     messages:history.messages,
     reply_readback:summarizeSavedChatReplyReadback(history.messages),
+    ...(ppfTrial?.owner===session.user_id&&process.env.REALITY_ISOLATE_ORDINARY_CHAT_REVIEW==='1'?
+      {ordinary_reply_review_ids:history.messages.filter(m=>m.role==='user'&&
+       validUuid(m.request_id)&&!isDiscoveryQuestionRequestId(m.request_id)&&
+       Date.parse(m.created_at)+1800000>Date.now()&&isProportionalReadOnlyChat({message:m.text}))
+       .map(m=>m.request_id)}:{}),
      isolated_rehearsal_review:isolatedRehearsalReview({session,conversationId,messages:history.messages}),
     work_handoff:context.values.work_handoff,
     operational_incidents_readback:context.values.operational_incidents,
@@ -700,6 +705,7 @@ export default async function handler(req,res){
   // The immutable saved row fixes identity across retry and publication.
   const originSignal=Universe.receiveAuthenticatedOrigin({message:text,requestId,
    sourceRef:recordedUser.source_ref,observedAt:recordedUser.created_at});
+  if(exactOrdinary)stage='ORDINARY_CHAT_CONSENT';
   const ordinaryModel=exactOrdinary?await ordinaryChatConsent({session,trial:ppfTrial,db:isolated,call:shiftRpc,
    conversationId,requestId,action:'claim',sourceRef:recordedUser.source_ref}):null;
   if(exactOrdinary&&!ordinaryModel)fail('CHAT_ORDINARY_REASONING_APPROVAL_REQUIRED',409);
@@ -1247,6 +1253,8 @@ export default async function handler(req,res){
   // Never reflect arbitrary provider/database errors or user content.
   // Only fixed categories are exposed; raw provider messages can contain secrets.
   let code=/^[A-Z][A-Z0-9_]{3,119}$/.test(underlying)?underlying:'CHAT_RESPONSE_UNAVAILABLE';
+  if(stage==='ORDINARY_CHAT_CONSENT'&&code==='CHAT_RESPONSE_UNAVAILABLE')
+   code='CHAT_ORDINARY_REASONING_APPROVAL_UNAVAILABLE';
   if(stage==='READ_ONLY_MODEL_COGNITION' && code==='CHAT_RESPONSE_UNAVAILABLE'){
    const providerCode=String(e?.provider_error||'');
    if(providerCode==='insufficient_quota')code='CHAT_MODEL_INSUFFICIENT_QUOTA';

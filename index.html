@@ -7457,6 +7457,75 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateStopGoal').onclick=()=>changeActiveGoal('ABANDON','privateStopGoal');
  el('privateReportGoal').onclick=()=>changeActiveGoal('REPORT_COMPLETE','privateReportGoal');
 
+ function mountOrdinaryReplyReview(notice,heading,explanation,id,message){
+  const requestId=message.request_id,refs={conversation_id:id,request_id:requestId};
+  const api='/api/reality/personal-chat',url=api+'?ordinary_chat_consent=1';
+  const current=()=>notice.isConnected&&conversationId()===id;
+  const button=document.createElement('button');
+  button.type='button';
+  notice.append(button);
+  const control=(label,action)=>{
+   button.textContent=label;button.disabled=false;
+   button.onclick=async()=>{
+    if(button.disabled||privateChatSending||!current())return;
+    button.disabled=true;
+    try{await action();}
+    catch{if(current()){
+     explanation.textContent='Could not confirm the reply or permission. Check saved history before trying again.';
+     control('Check reply permission',check);
+    }}
+   };
+  };
+  const read=async(path,body)=>{
+   const response=await fetch(path,{credentials:'same-origin',cache:'no-store',
+    signal:AbortSignal.timeout(path===api?95000:12000),
+    ...(body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});
+   const data=await response.json();
+   if(!response.ok||data?.ok!==true)throw Error('UNCONFIRMED');
+   return data;
+  };
+  const render=(c,approvedFingerprint)=>{
+   if(!current())return;
+   if(c?.conversation_id!==id||c.request_id!==requestId||c.execution_authorized!==false||
+      c.installation_authorized!==false||c.external_actions_authorized!==false||
+      c.maximum_calls!==8||c.maximum_usd!=='1.00'||!(Date.parse(c.expires_at)>Date.now())||
+      !/^sha256:[a-f0-9]{64}$/.test(c.fingerprint??'')||
+      (approvedFingerprint&&(c.fingerprint!==approvedFingerprint||c.status!=='ORDINARY_CHAT_APPROVED')))
+    throw Error('INVALID_SCOPE');
+   if(c.status==='ORDINARY_CHAT_ALREADY_STARTED'){
+    button.remove();explanation.textContent='A reply was already requested. Check for a saved answer.';return;
+   }
+   if(c.status==='ORDINARY_CHAT_APPROVAL_REQUIRED'){
+    heading.textContent='Message saved · reply needs permission';
+    explanation.textContent='One read-only reply using this message and authorized Universe context shares the existing $1 / 8-call OpenAI limit. No job or installation. Approval expires '+new Date(c.expires_at).toLocaleTimeString()+'.';
+    control('Approve this reply only',async()=>{
+     if(Date.parse(c.expires_at)<=Date.now())return check();
+     render((await read(url,{...refs,scope_fingerprint:c.fingerprint})).ordinary_chat_consent,c.fingerprint);
+    });
+   }else if(c.status==='ORDINARY_CHAT_APPROVED'){
+    heading.textContent='Reply approved';
+    explanation.textContent='Ready to answer this saved message within the shared limit.';
+    control('Ask Reality to answer this message',async()=>{
+     if(Date.parse(c.expires_at)<=Date.now())return check();
+     privateChatSending=true;
+     explanation.textContent='Waiting for Reality…';
+     try{
+      const result=await read(api,{...refs,message:message.text});
+      if(!current())return;
+      if(result.conversation_id!==id||result.original_request_id!==requestId||
+         result.read_only_conversation!==true||result.continuity?.current_answer_persisted!==true||
+         typeof result.answer!=='string'||!result.answer.trim())throw Error('UNCONFIRMED');
+      button.remove();heading.textContent='Reality · saved answer';explanation.textContent=result.answer;
+      await loadSaved().catch(()=>{});
+     }finally{privateChatSending=false;}
+    });
+   }else throw Error('UNEXPECTED_STATE');
+  };
+  const check=async()=>render((await read(url+'&'+new URLSearchParams(refs))).ordinary_chat_consent);
+  heading.textContent='Message saved · no confirmed reply';
+  explanation.textContent='Check permission for this one reply. Checking does not call OpenAI.';
+  control('Check reply permission',check);
+ }
  async function loadSaved(){
   const requestedConversation=conversationId();
   const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(requestedConversation),{cache:'no-store',signal:AbortSignal.timeout(12000)});
@@ -7950,6 +8019,8 @@ function appendIsolatedRehearsalReview(host,m,review){
      }finally{retry.disabled=false;}
     };
     notice.append(heading,explanation,retry);
+    if(Array.isArray(data.ordinary_reply_review_ids)&&data.ordinary_reply_review_ids.includes(message.request_id))
+     mountOrdinaryReplyReview(notice,heading,explanation,data.conversation_id,message);
     appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
     thread.append(notice);
    }
@@ -8527,6 +8598,10 @@ function appendIsolatedRehearsalReview(host,m,review){
     detail:{request_id:sentRequest,code:safeCode,
      ...(responseFailureStage?{stage:responseFailureStage}:{})}
    }));
+   if(safeCode==='CHAT_ORDINARY_REASONING_APPROVAL_REQUIRED'){
+    status('Message saved. Check reply permission below your message. No model call was made.');
+    return;
+   }
    const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
     'CHAT_MODEL_AUTHENTICATION_FAILED','CHAT_MODEL_PROVIDER_UNAVAILABLE'].includes(safeCode);
    const reason=providerFailure?'Reality could not reach its AI provider ('+safeCode+'). ':

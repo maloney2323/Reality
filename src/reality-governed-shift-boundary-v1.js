@@ -113,6 +113,10 @@ export async function shiftRpc(db,rpc,payload,{
   // No internal provider errors or secrets are surfaced.
   throw Error('SHIFT_DATABASE_RPC_'+rpc+'_UNAVAILABLE');
  }finally{clearTimeout(timer);}
+ // An unapproved ordinary Chat claim returns SQL NULL. Preserve that
+ // denial for the approval UI. Transport failures must still throw.
+ if(response.ok&&response.status===200&&result===null&&
+    rpc==='reality_isolate_ordinary_chat_consent_v1'&&payload?.p_action==='claim')return null;
  if(response.ok&&result===null&&PREPARED_CI_NULLABLE_RPC.has(rpc))return null;
  if(!response.ok||result===null||typeof result!=='object'){
   // A failed owner decision must not be ambiguously reported as a generic
