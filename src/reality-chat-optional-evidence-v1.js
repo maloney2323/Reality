@@ -72,3 +72,20 @@ export function incidentReadCheck(context,readers,timeoutMs){
   }
  });
 }
+
+// Preserve which window was actually read. An inventory can still be useful
+// when current continuity is unavailable. Never turn a skipped read into an incident.
+export function composeChatEvidence(operational,economic){
+ const skipped=operational.status==='CONVERSATION_ONLY_CONTEXT';
+ const unavailable=[...operational.unavailable,...(economic?.unavailable??[])];
+ const values={...operational.values,...economic?.values};
+ if(!skipped && values.self_visibility && !values.self_visibility.current)
+  unavailable.push('current_continuity');
+ const verified=!skipped && operational.all_sources_verified===true &&
+  (!economic||economic.all_sources_verified===true) && unavailable.length===0;
+ return Object.freeze({...operational,values:Object.freeze(values),
+  unavailable:Object.freeze(unavailable),all_sources_verified:verified,
+  status:skipped?operational.status:verified?'OPTIONAL_EVIDENCE_READBACKS_VERIFIED':
+   'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE',
+  grants_execution_authority:false,installation_authorized:false});
+}
