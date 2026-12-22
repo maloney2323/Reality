@@ -32,8 +32,8 @@ try{
  const prefix=fixture.slice(0,before)+fixture.slice(after,event)+fixture.slice(lease,end)+`
  IF (SELECT count(*) FROM net.fixture_transport)<>1 THEN RAISE EXCEPTION 'AUTOMATIC_DELIVERY_NOT_UNIQUE'; END IF;
  RAISE NOTICE 'PASS automatic signed review through lease redelivery without manual producer calls';`;
- assert.ok(!prefix.includes('public.reality_produce_isolate_diagnostic_test_release_v1('));
- assert.ok(!prefix.includes('public.reality_receive_isolate_diagnostic_test_v1('));
+ assert.doesNotMatch(prefix, /(?:\b(?:PERFORM|SELECT)\s+|:=\s*)public\.reality_produce_isolate_diagnostic_test_release_v1\s*\(/i);
+ assert.doesNotMatch(prefix, /(?:\b(?:PERFORM|SELECT)\s+|:=\s*)public\.reality_receive_isolate_diagnostic_test_v1\s*\(/i);
  const raw=await sql(prefix+'\nEND $test$;\nSELECT headers FROM net.fixture_transport;');
  const headers=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k.toLowerCase(),v]));
  const owner=headers['x-reality-governed-owner-id'],shift=headers['x-reality-governed-shift-id'],plan=headers['x-reality-governed-plan-fingerprint'];

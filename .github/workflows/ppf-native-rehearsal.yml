@@ -38,6 +38,12 @@ jobs:
           ref: 4b6e6275a9910c89348c9aff172012c8328db9f2
           path: pinned-app
           persist-credentials: false
+      - name: Check out the full passive application candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8fcadb1c31c70de94282360c0eb80e70cd0f2bd3
+          path: passive-app
+          persist-credentials: false
       - name: Exercise the signed application and native Ledger together
         shell: bash
         run: |
@@ -56,4 +62,10 @@ jobs:
           node test/governed-worker-native.mjs
           docker exec ppf-worker-test gosu postgres psql -qX -v ON_ERROR_STOP=1 \
             -h /tmp/ppf-socket -U postgres -d postgres -f /rehearsal/test/isolate-diagnostic-passive-install.pg.sql
+          cd ../passive-app
+          cmp supabase/migrations/20261222140500_isolate_signed_corrective_test_preparation.sql ../migration/isolate-passive.sql
+          while read -r path; do cmp "$path" "../pinned-app/$path"; done < <(sed -n 's#^+++ b/##p' ../application-patch/isolate-governed-worker.patch)
+          test -s package.json && test -s vercel.json
+          npm ci --ignore-scripts --no-audit --no-fund
+          cp ../application-patch/governed-worker-passive-native.mjs test/
           node test/governed-worker-passive-native.mjs
