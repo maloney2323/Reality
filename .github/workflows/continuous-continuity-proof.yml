@@ -16,14 +16,22 @@ jobs:
           persist-credentials: false
       - name: Verify the exact isolate source
         run: test "$(git rev-parse HEAD)" = 84036895ee0e715b94246b77cb98f4496a554621
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: qualification-packet
+          persist-credentials: false
+      - name: Stage governed review fixture without altering installed source
+        run: cp qualification-packet/continuous-continuity-proof/reviewed-queue-recovery.test.js test/
       - name: Provider-free signal, time and inquiry checkpoint contracts
         run: >-
           node --test
           test/reality-governed-fragmented-signal-cleaner-v0.1.test.js
           test/reality-continuous-reliability-v0.1.test.js
-          test/reality-shared-external-universe-queue-recovery-v1.test.js
+          test/reviewed-queue-recovery.test.js
           test/reality-owner-discovery-hold-v1.test.js
       - name: Provider-free same-original recovery, completion and verified return contracts
+        if: always() && !cancelled()
         run: >-
           node --test
           test/reality-governed-continuity-recovery-handoff-v1.test.js

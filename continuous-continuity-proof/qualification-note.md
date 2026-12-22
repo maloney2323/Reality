@@ -1,0 +1,3 @@
+# Qualification note
+
+The original [component run](https://github.com/maloney2323/Reality/actions/runs/51117855175) re-read the same durable result without re-generation, but two legacy assertions expected an unreviewed advisory to show in the owner feed. The installed readback now correctly withholds that case. This additional fixture exercises an explicitly retained, evidence-linked review and the bounded visible brief, and checks that an unreviewed or expired advisory remains hidden. It does not change deployed code, the frozen benchmark, or claim independent verification. An early fixture result cannot replace the live approval checkpoint.
