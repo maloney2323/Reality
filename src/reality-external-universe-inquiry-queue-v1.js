@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {EMPLOYEE_SAVE_KIND} from './reality-isolated-employee-save-continuation-v1.js';
 import {EMPLOYEE_PUBLICATION_KIND} from './reality-isolated-exact-employee-delivery-v1.js';
 import {GITHUB_CAPTURE_KIND} from './reality-isolate-github-discovery-intake-v1.js';
@@ -64,7 +65,14 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
       /^provider:reality-employee-work:[0-9a-f]{64}$/.test(scope.source_ref)&&
       ['kind','owner_id','event_id','source_ref','evidence_receipt_sha256'].every(k=>r[k]===scope[k]);
      if(!same(receipt))throw Error('EXACT_EMPLOYEE_CHECKPOINT_SCOPE_UNCONFIRMED');
-     if(receipt.status==='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED') exactCheckpoint=receipt;
+     if(receipt.status==='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'){
+      const s=receipt.intake_signal;
+      if(!/^rsp:[0-9a-f]{32}$/.test(s?.packet_id??'')||
+         !/^tr:[0-9a-f]{32}$/.test(s?.transformation_receipt_id??'')||
+         !/^sha256:[0-9a-f]{64}$/.test(s?.raw_content_digest??''))
+       throw Error('EXACT_EMPLOYEE_INTAKE_SIGNAL_NOT_RECORDED');
+      exactCheckpoint=receipt;
+     }
      else {
       if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(receipt.claim_id??''))
        throw Error('EXACT_EMPLOYEE_CHECKPOINT_CLAIM_UNCONFIRMED');
@@ -74,7 +82,18 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
        current.claim_id!==receipt.claim_id||current.checkpoint_id!==receipt.checkpoint_id||
        !/^sha256:[0-9a-f]{64}$/.test(current.snapshot_sha256??''))
        throw Error('EXACT_EMPLOYEE_CHECKPOINT_READ_UNCONFIRMED');
-      exactCheckpoint=await invoke('record',{...request,snapshot_sha256:current.snapshot_sha256});
+      if(!Number.isFinite(Date.parse(current.known_at??''))||typeof current.observation!=='string'||current.observation.length>1600)
+       throw Error('EXACT_EMPLOYEE_EVIDENCE_SHAPE_UNCONFIRMED');
+      const signal=inspectSignalIntegrity({message:current.observation,source:'PROVIDER_OBSERVATION',
+        sourceRef:scope.source_ref,observedAt:current.known_at});
+      if(!signal||signal.execution_authorized!==false||signal.semantic_accuracy_verified!==false)
+       throw Error('EXACT_EMPLOYEE_INTAKE_SIGNAL_UNCONFIRMED');
+      const intake_signal={packet_id:signal.packet_id,transformation_receipt_id:signal.transformation_receipt_id,
+       raw_content_digest:signal.raw_content_digest};
+      exactCheckpoint=await invoke('record',{...request,snapshot_sha256:current.snapshot_sha256,intake_signal});
+      if(Object.keys(exactCheckpoint?.intake_signal??{}).length!==3||
+         Object.keys(intake_signal).some(k=>exactCheckpoint.intake_signal[k]!==intake_signal[k]))
+       throw Error('EXACT_EMPLOYEE_INTAKE_SIGNAL_NOT_RECORDED');
       if(!same(exactCheckpoint)||exactCheckpoint.status!=='UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'||
        exactCheckpoint.checkpoint_id!==receipt.checkpoint_id||exactCheckpoint.snapshot_sha256!==current.snapshot_sha256)
        throw Error('EXACT_EMPLOYEE_CHECKPOINT_RECORD_UNCONFIRMED');
