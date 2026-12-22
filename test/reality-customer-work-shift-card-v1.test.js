@@ -33,13 +33,14 @@ class Element {
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(...results){return mount('/chat',results);}
-function mount(pathname,results){
+function mount(pathname,results,hash=''){
  const ids=Object.fromEntries(['realityChatConversation','realityChatShiftHome','realityWorkShiftHome','privateTranscript',
-  'privatePrompt','realityChatComposer'].map(id=>[id,new Element('div')]));
+  'privatePrompt','realityChatComposer','privateReady'].map(id=>[id,new Element('div')]));
  ids.realityChatConversation.append(ids.realityChatComposer);
+ ids.privateReady.style={display:'block'};
  const handlers={};const calls=[];
  runInNewContext(code,{
-  location:{pathname,hash:''},AbortSignal,Event,
+  location:{pathname,hash},AbortSignal,Event,
   document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},
   window:{dispatchEvent:()=>{},addEventListener:(name,fn)=>{handlers[name]=fn;}},
   MutationObserver:class{observe(){}},
@@ -53,7 +54,7 @@ function mount(pathname,results){
  const card=ids[pathname==='/work'?'realityWorkShiftHome':'realityChatShiftHome'].children[0];
  const all=(e)=>[e,...e.children.flatMap(all)];
  const button=(label)=>all(card).find(n=>n.tag==='button'&&n.textContent===label);
- return {card,calls,button,title:()=>card.children[0].textContent,
+ return {card,calls,button,link:(label)=>all(card).find(n=>n.tag==='a'&&n.textContent===label),title:()=>card.children[0].textContent,
   text:()=>all(card).map(n=>n.textContent).join(' '),
   open:async(mode='shift')=>{if(pathname==='/work')handlers['reality:work-plan-shift']({detail:{mode}});else handlers[enter]();await tick();}};
 }
@@ -138,7 +139,10 @@ test('bottom-navigation Work creates a proposal only after the owner asks',async
  await u.open();
  assert.equal(u.title(),'Proposed shift');
  assert.equal(u.card.hidden,false);
- assert.equal(u.button('Authorize & start shift').hidden,false);
+ const start=u.button('Authorize & start shift');
+ assert.equal(start.hidden,true);
+ assert.equal(u.link('Review this plan in Reality Chat').href,'/chat#realityCreateShift');
+ await start.events.click();
  assert.deepEqual(u.calls.map(c=>c.method),['GET','GET']);
 });
 test('bottom-navigation Work does not prepare or authorize a second shift',async()=>{
@@ -166,7 +170,7 @@ test('standalone Work lists categories before findings and offers shift planning
  const shell=readFileSync(new URL('../reality-unified-shell-v1.js',import.meta.url),'utf8');
  assert.match(html,/wcCurrent=wcGroupedPage\?null:'all'/);
  assert.match(html,/wcGroupedPage\?shown\.slice\(0,wcVisibleLimit\)/);
- assert.match(shell,/layout\.insertAdjacentElement\('afterend',planner\)/);
+ assert.match(shell,/discovery\.append\(categories,layout\)/);
  assert.match(shell,/\['Review next backlog shift','backlog-review'\],\['Draft full employee shift','full-workforce'\]/);
  assert.match(shell,/reality:work-shift-host-ready/);
 });
@@ -189,20 +193,27 @@ test('full workforce mode uses the review-only backlog draft and never shows Sta
   ['/api/reality/personal-governed-employee-shift?view=full_workforce_draft','GET']
  ]);
 });
-test('Work sends a separately scoped request only when the owner authorizes backlog source review',async()=>{
- const u=mount('/work',[read({requested_shift_draft:{...proposal(),backlog_source_review:{
-  source_review_only:true,independently_reconciled_sources:1}}}),
-  {ok:true,status:'SHIFT_DURABLY_AUTHORIZED',shift_id:shiftId,initial_authorization_recorded:true,
-   installation_authorized:false,worker_dispatch_verified:false,production_changed:false}]);
- await u.open('backlog-review');
+test('Work carries source review to Chat, where only an explicit Start can post',async()=>{
+ const p=read({requested_shift_draft:{...proposal(),backlog_source_review:{
+  source_review_only:true,independently_reconciled_sources:1}}});
+ const u=mount('/work',[p]);await u.open('backlog-review');
  assert.equal(u.title(),'Proposed backlog review shift');
- assert.equal(u.calls.length,1);
- assert.match(u.calls[0].url,/view=work_backlog_source_review/);
+ assert.equal(u.link('Review this plan in Reality Chat').href,'/chat#realityBacklogSourceReview');
  const start=u.button('Authorize source-review shift');
- assert.equal(start.hidden,false);
+ assert.equal(start.hidden,true);
  await start.events.click();
- assert.equal(u.calls[1].body.action,'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT');
- assert.equal(u.calls[1].body.expected_fingerprint,fingerprint);
+ assert.deepEqual(u.calls.map(c=>c.method),['GET']);
+ const chat=mount('/chat',[p,{ok:true,status:'SHIFT_DURABLY_AUTHORIZED',shift_id:shiftId,
+  initial_authorization_recorded:true,installation_authorized:false,worker_dispatch_verified:false,production_changed:false}],
+  '#realityBacklogSourceReview');
+ await tick();
+ assert.deepEqual(chat.calls.map(c=>c.method),['GET']);
+ assert.match(chat.calls[0].url,/view=work_backlog_source_review/);
+ const action=chat.button('Authorize source-review shift');
+ assert.equal(action.hidden,false);
+ await action.events.click();
+ assert.equal(chat.calls[1].body.action,'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT');
+ assert.equal(chat.calls[1].body.expected_fingerprint,fingerprint);
 });
 test('an open shift blocks the Work backlog start from replacing it',async()=>{
  const u=mount('/work',[read({shifts:[{shift_id:shiftId,status:'AWAITING_EXACT_ORIGINAL_WORK'}]})]);
