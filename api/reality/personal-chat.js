@@ -1,3 +1,4 @@
+import {exactEmployeeEvidenceConsent} from '../../src/reality-exact-employee-evidence-consent-v1.js';
 import {readOwnerDiscoveryHolds} from '../../src/reality-owner-discovery-hold-v1.js';
 import {githubOwnerTrialConsent,githubOwnerTrialFirstPublish,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
 import {bindPpfOpenAiTrial,readPpfOpenAiTrial} from '../../src/reality-isolate-ppf-openai-trial-v1.js';
@@ -186,6 +187,22 @@ export default async function handler(req,res){
    if(!capture)fail('CHAT_GITHUB_FIRST_CAPTURE_UNAVAILABLE',404);
    return res.status(capture.status==='QUEUED'?200:capture.status==='QUEUE_SEND_UNCONFIRMED'?503:409)
     .json({ok:capture.status==='QUEUED',capture});
+  }
+  // Owner-only, same-origin, exact evidence scope. Nothing in this
+  // branch can fetch a provider, enqueue a worker, or authorize work.
+  if(req.query?.employee_evidence_consent!==undefined){
+   const sameOrigin=req.headers?.['sec-fetch-site']!=='cross-site';
+   const read=req.method==='GET'&&sameOrigin;
+   const post=req.method==='POST'&&sameOrigin&&!!req.headers?.origin&&
+    /^application\/json(?:;|$)/i.test(req.headers['content-type']??'')&&
+    Object.keys(req.body??{}).sort().join(',')==='action,scope_fingerprint'&&
+    ['approve','withdraw'].includes(req.body.action);
+   if(req.query.employee_evidence_consent!=='1'||Object.keys(req.query).length!==1||(!read&&!post))
+    fail('CHAT_EXACT_EMPLOYEE_EVIDENCE_CONSENT_UNAVAILABLE',404);
+   const review=await exactEmployeeEvidenceConsent({session,db:resolvePrivateConversationDatabase(session),
+    action:read?'read':req.body.action,fingerprint:read?null:req.body.scope_fingerprint,call:shiftRpc});
+   if(!review)fail('CHAT_EXACT_EMPLOYEE_EVIDENCE_CONSENT_UNAVAILABLE',404);
+   return res.status(200).json({ok:true,employee_evidence_consent:review});
   }
   if(req.query?.github_trial_review!==undefined||req.query?.github_trial_consent!==undefined){
    const isReview=req.query.github_trial_review===GITHUB_OWNER_TRIAL_SCOPE&&req.method==='GET';
