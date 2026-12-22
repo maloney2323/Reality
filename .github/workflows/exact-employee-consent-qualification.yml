@@ -15,13 +15,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 8db424045307cc3a81bb10e54c51e084f4da904f
+          ref: 3c8fe6e08558b4d548a20d2d526c6a6e4a34b1d7
           path: review-app
           persist-credentials: false
       - name: Validate the signed Chat adapter without granting anything
         run: |
           cd review-app
-          test "$(git rev-parse HEAD)" = 8db424045307cc3a81bb10e54c51e084f4da904f
+          test "$(git rev-parse HEAD)" = 3c8fe6e08558b4d548a20d2d526c6a6e4a34b1d7
           node --check api/reality/personal-chat.js
           node --check src/reality-external-universe-inquiry-queue-v1.js
           node --check src/reality-isolated-external-universe-host-v1.js
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 8db424045307cc3a81bb10e54c51e084f4da904f
+          ref: 3c8fe6e08558b4d548a20d2d526c6a6e4a34b1d7
           path: review-app
           persist-credentials: false
       - name: Pass PostgreSQL's actual verified return into a later no-provider inquiry

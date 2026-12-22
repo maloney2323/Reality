@@ -53,48 +53,6 @@ CREATE TABLE reality_internal.isolate_github_evidence_capture_intents_v1 (
  scope_id uuid,scope_revision text,repository_id text,allowed_from timestamptz,expires_at timestamptz,revoked_at timestamptz);
 \ir installed-existing-model-meter.sql
 \ir ../sql/reality-isolate-exact-employee-model-meter-v1.sql
-CREATE OR REPLACE FUNCTION reality_internal.read_exact_employee_model_event_v1(p_capability text,p_trial uuid,p_owner uuid,p_deployment text)
-RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $bound$
-DECLARE
- t reality_internal.isolate_ppf_openai_trial_v1%ROWTYPE;
- c reality_internal.isolate_employee_evidence_consent_v1%ROWTYPE;
- a reality_internal.external_business_observation_outbox_v1%ROWTYPE;
- s record;
- at_time timestamptz;
-BEGIN
- IF coalesce(p_capability,'') !~ '^[a-f0-9]{64}$' THEN RAISE NOTICE 'meter guard 1'; RETURN NULL; END IF;
- SELECT * INTO t FROM reality_internal.isolate_ppf_openai_trial_v1 WHERE trial_id=p_trial AND owner_id=p_owner
-  AND deployment_id=p_deployment AND exact_employee_checkpoint_id IS NOT NULL AND revoked_at IS NULL
-  AND capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex');
- IF NOT FOUND THEN RAISE NOTICE 'meter guard 2'; RETURN NULL; END IF;
- SELECT * INTO c FROM reality_internal.isolate_employee_evidence_consent_v1
- WHERE checkpoint_id=t.exact_employee_checkpoint_id AND owner_id=p_owner AND deployment_id=p_deployment;
- IF NOT FOUND THEN RAISE NOTICE 'meter guard 3'; RETURN NULL; END IF;
- SELECT * INTO s FROM reality_internal.read_external_observation_source_scope_v1(c.evidence_event_id,p_owner,c.evidence_receipt_sha256);
- IF NOT FOUND THEN RAISE NOTICE 'meter guard 4'; RETURN NULL; END IF;
- SELECT * INTO c FROM reality_internal.isolate_employee_evidence_consent_v1 WHERE checkpoint_id=c.checkpoint_id
-  AND approved_at=s.grant_activated_at AND scope_id=s.scope_id AND scope_revision=s.scope_revision AND withdrawn_at IS NULL
-  AND approved_session_sha256 IS NOT NULL AND approval_receipt_sha256 IS NOT NULL FOR SHARE NOWAIT;
- IF NOT FOUND THEN RAISE NOTICE 'meter guard 5'; RETURN NULL; END IF;
- SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=c.evidence_event_id
-  AND owner_id=p_owner AND source_provider='reality-employee-work' AND provider_revision_sha256=c.source_revision
-  AND evidence_receipt_sha256=c.evidence_receipt_sha256;
- IF NOT FOUND OR a.observation IS NULL OR a.observation IS DISTINCT FROM
-  reality_internal.read_ppf_exact_employee_evidence_v1(a.event_id,p_owner,a.source_ref,a.provider_revision_sha256,a.known_at)
- THEN RAISE NOTICE 'meter guard 6'; RETURN NULL; END IF;
- at_time:=clock_timestamp();
- IF t.approved_at<c.approved_at OR t.approved_at>at_time OR least(t.expires_at,c.expires_at,s.expires_at)<=at_time
-  OR t.expires_at>least(c.expires_at,s.expires_at) OR t.exact_employee_reasoning_approval_sha256=c.approval_receipt_sha256
- THEN RAISE NOTICE 'meter guard 7'; RETURN NULL; END IF;
- IF NOT EXISTS(SELECT FROM reality_internal.external_universe_inquiry_v1 u WHERE u.event_id=a.event_id
-  AND u.source_scope_id=c.scope_id AND u.source_scope_revision=c.scope_revision AND u.grant_activated_at=c.approved_at
-  AND u.exact_reasoning_trial_id=t.trial_id AND u.exact_evidence_checkpoint->>'checkpoint_id'=c.checkpoint_id::text
-  AND u.exact_evidence_checkpoint->>'evidence_receipt_sha256'=c.evidence_receipt_sha256
-  AND u.exact_evidence_checkpoint#>>'{intake_signal,raw_content_digest}'=
-    'sha256:'||encode(sha256(convert_to(to_json(a.observation)::text,'UTF8')),'hex')) THEN RAISE NOTICE 'meter guard 8'; RETURN NULL; END IF;
- RETURN a.event_id;
-END $bound$;
-
 
 DO $proof$
 DECLARE
@@ -178,7 +136,7 @@ BEGIN
  THEN RAISE EXCEPTION 'SIGNED_WORKER_CLAIM_DID_NOT_BIND_EXISTING_CHECKPOINT: %',claim; END IF;
  read_request:=n||jsonb_build_object('claim_id',claim->>'claim_id');
  current_evidence:=public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'read',read_request);
- IF current_evidence->>'status' IS DISTINCT FROM 'UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CURRENT'
+ IF current_evidence->>'known_at' IS NULL OR current_evidence->>'status' IS DISTINCT FROM 'UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CURRENT'
   OR current_evidence->'model_inquiry_authorized' IS DISTINCT FROM 'false'::jsonb
   OR (current_evidence->>'observation')::jsonb->>'disposition' IS DISTINCT FROM 'NEEDS_CURRENT_VALIDATION'
   OR current_evidence->'authorized_read_options' IS DISTINCT FROM '[]'::jsonb THEN
@@ -196,7 +154,8 @@ BEGIN
       record_request||jsonb_build_object('snapshot_sha256','sha256:'||repeat('f',64))) IS NOT NULL
  THEN RAISE EXCEPTION 'EXACT_EVIDENCE_CHECKPOINT_ACCEPTED_WRONG_RECORD'; END IF;
  checkpoint:=public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',record_request);
- IF checkpoint->>'status' IS DISTINCT FROM 'UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'
+ IF checkpoint->'intake_signal' IS DISTINCT FROM record_request->'intake_signal'
+ OR checkpoint->>'status' IS DISTINCT FROM 'UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED'
   OR checkpoint->>'reason' IS DISTINCT FROM 'EXACT_REASONING_AUTHORITY_MISSING'
   OR public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'claim',n) IS DISTINCT FROM checkpoint
   OR public.reality_isolate_exact_release_observation_v1(cap,scope_rev,'record',record_request) IS DISTINCT FROM checkpoint
