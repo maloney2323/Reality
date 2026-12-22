@@ -186,7 +186,9 @@ BEGIN
   OR public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'chat',NULL,h_one,NULL,100) IS NOT NULL
   OR public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'universe',NULL,h_one,NULL,100)->>'status'
    IS DISTINCT FROM 'TOKEN_COUNT_ONLY'
- THEN RAISE EXCEPTION 'EXACT_METER_BOUNDARY_FAILED'; END IF;
+ THEN RAISE EXCEPTION 'EXACT_METER_BOUNDARY_FAILED; target=% preflight=%',
+  reality_internal.read_exact_employee_model_event_v1(budgetcap,trial,own,dep),
+  public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'universe',NULL,h_one,NULL,100); END IF;
  reserved:=public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'universe',attempt_one,h_one,100,100);
  IF reserved->>'status' IS DISTINCT FROM 'TRIAL_CALL_RESERVED' OR (reserved->>'total_reserved_microusd')::integer<>903030
   OR public.reality_isolate_reserve_ppf_openai_trial_v1(budgetcap,trial,own,dep,'universe',attempt_two,h_two,100,100) IS NOT NULL
