@@ -65,18 +65,21 @@ export function readPpfOpenAiTrial(env=process.env){
   deployment:env.VERCEL_DEPLOYMENT_ID,key:selectedKey,providerProject});
 }
 
-export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=randomUUID}={}){
+export function bindPpfOpenAiTrial({trial,db,owner,lane,ordinaryChat=null,fetchImpl=fetch,makeId=randomUUID}={}){
  if(!trial||trial.owner!==owner||!['universe','chat'].includes(lane)||
+  (ordinaryChat!==null&&(lane!=='chat'||!only(ordinaryChat,['lease'])||!uuid.test(ordinaryChat.lease??'')))||
   db?.strictSecrets!==true||db?.project!==project||
   db?.url!=='https://'+project+'.supabase.co'||!db?.secretKey)
   throw fail('PPF_OPENAI_TRIAL_SCOPE_NOT_CURRENT');
- const rpc=async (fields, routine='reality_isolate_reserve_ppf_openai_trial_v1')=>{
+ const meter=ordinaryChat?'reality_isolate_ordinary_chat_meter_v1':'reality_isolate_reserve_ppf_openai_trial_v1';
+ const rpc=async (fields,routine=meter)=>{
   try{
    const r=await fetchImpl(db.url+'/rest/v1/rpc/'+routine,{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4000),
     headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
-    body:JSON.stringify({p_capability:trial.attestation,p_trial:trial.trial,p_owner:owner,
-     p_deployment:trial.deployment,...(routine==='reality_isolate_reserve_ppf_openai_trial_v1'?{p_lane:lane}:{}),...fields})});
+    body:JSON.stringify({p_trial:trial.trial,p_owner:owner,p_deployment:trial.deployment,
+     ...(ordinaryChat?{p_lease:ordinaryChat.lease}:{p_capability:trial.attestation,
+      ...(routine==='reality_isolate_reserve_ppf_openai_trial_v1'?{p_lane:lane}:{})}),...fields})});
    return r.ok?await r.json():null;
   }catch{return null;}
  };
@@ -93,7 +96,7 @@ export function bindPpfOpenAiTrial({trial,db,owner,lane,fetchImpl=fetch,makeId=r
   let supplied;
   try{supplied=JSON.parse(options.body);}catch{throw fail('PPF_OPENAI_TRIAL_REQUEST_NOT_SUPPORTED');}
   if(!only(supplied,['model','input','instructions','text','store','max_output_tokens'])||
-   supplied.model!==PPF_TRIAL_MODEL||supplied.store!==false||
+   supplied.model!==PPF_TRIAL_MODEL||(ordinaryChat?supplied.store!==undefined&&supplied.store!==false:supplied.store!==false)||
    !Array.isArray(supplied.input)||supplied.input.length<1||supplied.input.length>16||
    !supplied.input.every(message)||(supplied.instructions!==undefined&&typeof supplied.instructions!=='string')||
    (supplied.text!==undefined&&(!only(supplied.text,['format'])||

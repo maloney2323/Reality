@@ -3015,6 +3015,66 @@ $('prompt').onkeydown=e=>{
     e.preventDefault();$('composer').requestSubmit();
   }
 };
+// Ordinary reasoning consent belongs to this one reply bubble, not
+// installation, recovery or discovery approval panels.
+async function showOrdinaryChatConsent({id,requestId,value,waiting}){
+ const body=waiting.lastChild;
+ const same=()=>id===active&&waiting.isConnected&&!$('chat').hidden;
+ const consentUrl=API+'?ordinary_chat_consent=1';
+ const refs={conversation_id:id,request_id:requestId};
+ const safe=c=>c?.conversation_id===id&&c.request_id===requestId&&c.execution_authorized===false&&
+  c.installation_authorized===false&&c.external_actions_authorized===false&&c.maximum_usd==='1.00'&&
+  c.maximum_calls===8&&Date.parse(c.expires_at)>Date.now()&&/^sha256:[0-9a-f]{64}$/.test(c.fingerprint??'');
+ const appendButton=(label,action)=>{
+  const button=document.createElement('button');button.type='button';button.textContent=label;
+  button.addEventListener('click',()=>{if(same()&&!pending&&!button.disabled)void action(button);});
+  body.append(document.createElement('br'),button);
+ };
+ const render=c=>{
+  if(!same())return;
+  if(!safe(c)){body.textContent='Your message was saved. Ordinary reasoning approval is unavailable in this preview.';return;}
+  if(c.status==='ORDINARY_CHAT_ALREADY_STARTED'){
+   body.textContent='A reply was already requested for this message. Check the saved conversation instead of sending it again.';return;
+  }
+  if(c.status==='ORDINARY_CHAT_APPROVED'){
+   body.textContent='Approved for this one reply. Reality has not sent it for reasoning yet.';
+   appendButton('Ask Reality to answer this message',async button=>{
+    if(Date.parse(c.expires_at)<=Date.now())return render(null);
+    pending=true;button.disabled=true;
+    try{
+     const response=await json(API,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({...refs,message:value}),signal:AbortSignal.timeout(75000)});
+     if(response.ok!==true||response.original_request_id!==requestId||
+        response.read_only_conversation!==true||typeof response.answer!=='string'||!response.answer.trim())
+      throw Error('Reply not confirmed');
+     if(same()){body.textContent=response.answer;waiting.classList.remove('error');status('Reply received.');}
+    }catch{if(same())body.textContent='No answer was confirmed. Check the saved conversation. Reality will not automatically ask the model again.';}
+    finally{pending=false;}
+   });
+   return;
+  }
+  if(c.status!=='ORDINARY_CHAT_APPROVAL_REQUIRED')return render(null);
+  body.textContent='Approve one read-only reply using this message and authorized Universe context. OpenAI use shares the existing $1 / eight-call ceiling. No work or installation is authorized.';
+  appendButton('Approve this reply only',async button=>{
+   if(Date.parse(c.expires_at)<=Date.now())return render(null);
+   pending=true;button.disabled=true;
+   try{
+    const result=await json(consentUrl,{method:'POST',headers:{'content-type':'application/json'},
+     body:JSON.stringify({...refs,scope_fingerprint:c.fingerprint}),signal:AbortSignal.timeout(12000)});
+    if(result?.ordinary_chat_consent?.fingerprint!==c.fingerprint||
+       result.ordinary_chat_consent.status!=='ORDINARY_CHAT_APPROVED')throw Error('Approval not confirmed');
+    render(result.ordinary_chat_consent);
+   }catch{if(same())body.textContent='Approval was not confirmed. No model request was sent.';}
+   finally{pending=false;}
+  });
+ };
+ try{
+  if(!same())return;
+  const result=await json(consentUrl+'&'+new URLSearchParams(refs),{signal:AbortSignal.timeout(12000)});
+  render(result.ordinary_chat_consent);
+ }catch{if(same())render(null);}
+}
+
 $('composer').onsubmit=async(e)=>{
   e.preventDefault();if(pending)return;
   const value=$('prompt').value.trim();if(!value)return;
@@ -3059,6 +3119,13 @@ $('composer').onsubmit=async(e)=>{
   }catch(err){
     optimistic.classList.remove('pending');
     waiting.className='message assistant error';
+    if(err.message==='CHAT_ORDINARY_REASONING_APPROVAL_REQUIRED'){
+     clearInterval(elapsed);elapsed=null;
+     waiting.lastChild.textContent='Your message was saved. Checking the separate read-only approval…';
+     await showOrdinaryChatConsent({id,requestId,value,waiting});
+     status('Message saved. No model request was sent.');
+     return;
+    }
     waiting.lastChild.textContent='Reply not confirmed. Your message may have been saved. Use Refresh to check the conversation before sending it again. ('+err.message+')';
     status('Response failed or timed out. Check saved history to avoid duplicates.');
   }finally{
