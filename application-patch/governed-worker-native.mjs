@@ -21,8 +21,19 @@ async function rpc(name,args){
 }
 try{
  const fixture=readFileSync('../test/isolate-diagnostic-test-produced-release.pg.sql','utf8');
- const prefix=fixture.split(' UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=gen_random_uuid();')[0];
- assert.ok(prefix.includes('PRODUCER_DUPLICATED_PACKET_OR_EVENT')&&!prefix.includes('FOREIGN_LEASE_TRANSFERRED'));
+ // Omit standalone negative/duplicate RPC tests. Only the signed run
+ // closeout may cause production in this application rehearsal.
+ const before=fixture.indexOf(" BEGIN\n UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED'");
+ const after=fixture.indexOf(" IF EXISTS(SELECT FROM reality_internal.owner_internal_maintenance_jobs_v1) THEN RAISE EXCEPTION 'JOB_ALREADY_PRESENT'");
+ const event=fixture.indexOf(" RAISE NOTICE 'PASS automatic review closeout");
+ const lease=fixture.indexOf(" PERFORM set_config('fixture.drop_enqueue','no'");
+ const end=fixture.indexOf(" SET LOCAL ROLE service_role;",lease);
+ assert.ok(before>0&&after>before&&event>after&&lease>event&&end>lease);
+ const prefix=fixture.slice(0,before)+fixture.slice(after,event)+fixture.slice(lease,end)+`
+ IF (SELECT count(*) FROM net.fixture_transport)<>1 THEN RAISE EXCEPTION 'AUTOMATIC_DELIVERY_NOT_UNIQUE'; END IF;
+ RAISE NOTICE 'PASS automatic signed review through lease redelivery without manual producer calls';`;
+ assert.ok(!prefix.includes('public.reality_produce_isolate_diagnostic_test_release_v1('));
+ assert.ok(!prefix.includes('public.reality_receive_isolate_diagnostic_test_v1('));
  const raw=await sql(prefix+'\nEND $test$;\nSELECT headers FROM net.fixture_transport;');
  const headers=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k.toLowerCase(),v]));
  const owner=headers['x-reality-governed-owner-id'],shift=headers['x-reality-governed-shift-id'],plan=headers['x-reality-governed-plan-fingerprint'];
