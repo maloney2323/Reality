@@ -1,6 +1,6 @@
 --- a/src/reality-governed-auto-trigger-v1.0.js
 +++ b/src/reality-governed-auto-trigger-v1.0.js
-@@ -554,7 +554,7 @@
+@@ -554,14 +554,18 @@
    headers['x-reality-isolate-delivery-stage']!=='DIAGNOSTIC_TEST_PREPARATION'||
    headers['x-reality-governed-source-check']!=='0'||scope?.kind!=='DIAGNOSTIC'||
    scope.event_id===scope.shift_id||scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
@@ -8,13 +8,16 @@
 +  scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||!signedShiftUUID.test(scope.shift_id||'')||
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
    !/^dpl_[A-Za-z0-9_-]{8,75}$/.test(env.VERCEL_DEPLOYMENT_ID||'')||
-   env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
-@@ -562,6 +562,8 @@
+-  env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
++  (env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID&&env.VERCEL_DEPLOYMENT_ID!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID)||
+   env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA!==scope.release_sha||
    env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
    db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||
    String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'').length<20)return null;
 + // Start Job creates the execution shift. Bind it by exact live Ledger graph
 + // and the subsequent atomic receipt claim, not an earlier deployment setting.
++ // The native claim always compares the actual deployment ID to the
++ // independently bound release, including when no duplicate env pin is set.
   if(graph===undefined)return 'READ_GRAPH';
   return verifyFinalLoopGovernedWakeScope(scope,graph)?'CLAIM_EXACT_DIAGNOSTIC_TEST':null;
  }
@@ -31,3 +34,27 @@
      e.registered_existing_capability!=='RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'||
      !['owner_id','shift_id','maintenance_id','continuity_root_id','review_worker_run_id'].every(k=>UUID.test(e[k]||''))||
      !['source_proof_sha256','continuity_head_sha256','review_receipt_sha256','investigation_receipt_sha256',
+--- a/api/reality/governed-employee-shift-worker.js
++++ b/api/reality/governed-employee-shift-worker.js
+@@ -86,17 +86,19 @@
+     installation_authorized:false,production_changed:false});
+    try{
+     const env=process.env,scope=parseFinalLoopGovernedWake(req.headers);
++    const exactTestWake=req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION';
+     const project=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
+     if(scope?.kind!=='DIAGNOSTIC'||env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+      project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+      !/^[a-z]{20}$/.test(project||'')||env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF!==project||
+      env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==project||!env.REALITY_UNIVERSE_PERSISTENCE_KEY||
+      !/^[a-z0-9-]{6,145}[.]vercel[.]app$/.test(env.REALITY_SIGNED_WORKER_STABLE_ALIAS||'')||
+-     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
++     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
++     (!exactTestWake&&scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID)||
+      scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA)
+      return reject('ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED');
+     const db=shiftDatabase(env);
+-    if(req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION'){
++    if(exactTestWake){
+      const args={db,env,scope,headers:req.headers};
+      if(routeIsolateDiagnosticTestWake(args)!=='READ_GRAPH')return reject('ISOLATE_TEST_WAKE_DISABLED_OR_UNBOUND');
+      return await receiveIsolatedDiagnosticTest(args,res);

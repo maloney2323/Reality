@@ -707,6 +707,69 @@ BEGIN
   'independent_baseline_receipt_sha256',m.independent_failure_baseline_receipt_sha256);
 END $function$;
 
+CREATE OR REPLACE FUNCTION public.reality_record_signed_maintenance_frozen_test_draft_v1(p_maintenance_id uuid, p_request_id uuid, p_release_sha text, p_candidate jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE l jsonb;v jsonb;h text;n integer; fence record;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'FROZEN_TEST_BUILD_SERVICE_ONLY';END IF;
+ SELECT frozen_test_build INTO l FROM reality_internal.owner_internal_maintenance_jobs_v1
+ WHERE incident_id=p_maintenance_id FOR UPDATE;
+ IF l->'scope'->>'action'='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC' THEN
+  SELECT w.owner_id,w.shift_id,w.worker_run_id,w.worker_lease_id,a.runtime_scope->>'plan_fingerprint' plan
+   INTO fence FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    AND a.owner_id=w.owner_id AND a.shift_id=w.shift_id AND a.release_sha=p_release_sha
+  WHERE w.worker_run_id::text=l->>'worker_run_id'
+   AND w.owner_id::text=l->'scope'->>'owner_id' AND w.shift_id::text=l->'scope'->>'shift_id'
+   AND w.running_release_sha=p_release_sha;
+  IF NOT FOUND OR reality_internal.lock_isolate_diagnostic_test_worker_v1(
+    fence.owner_id,fence.shift_id,fence.worker_run_id,fence.worker_lease_id,fence.plan) IS DISTINCT FROM true
+  THEN RETURN pg_catalog.jsonb_build_object('status','FROZEN_TEST_DRAFT_SCOPE_CHANGED_NO_WRITE'); END IF;
+ END IF;
+ v:=public.reality_read_signed_maintenance_frozen_test_draft_scope_v1(p_maintenance_id,p_request_id,p_release_sha);
+ IF v->>'status' IS DISTINCT FROM 'SIGNED_MAINTENANCE_CANDIDATE_SOURCE_BROKER_SCOPE_VERIFIED'
+ THEN RETURN pg_catalog.jsonb_build_object('status','FROZEN_TEST_DRAFT_SCOPE_CHANGED_NO_WRITE');END IF;
+ IF pg_catalog.jsonb_typeof(p_candidate) IS DISTINCT FROM 'object' OR length(p_candidate::text)>24000
+ OR coalesce(p_candidate->>'state','') NOT IN ('DRAFT','PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE')
+ OR (p_candidate->>'state'='DRAFT' AND (
+ coalesce(p_candidate->>'model_response_id','') !~ '^resp_[A-Za-z0-9_-]{4,160}$'
+ OR coalesce(p_candidate->>'target_path','') !~ '^src/[A-Za-z0-9_./-]+[.]js$'
+ OR p_candidate->>'target_path' LIKE '%..%'
+ OR coalesce(p_candidate->>'target_blob_sha','') !~ '^[a-f0-9]{40}$'
+ OR length(coalesce(p_candidate->>'test_source','')) NOT BETWEEN 100 AND 16000
+ OR length(coalesce(p_candidate->>'expected_failure','')) NOT BETWEEN 20 AND 1000
+ OR (v->>'approved_target_path' IS NOT NULL AND (v->>'approved_target_path'<>p_candidate->>'target_path'
+ OR v->>'approved_target_blob_sha'<>p_candidate->>'target_blob_sha'))))
+ THEN RAISE EXCEPTION 'FROZEN_TEST_DRAFT_INVALID';END IF;
+ h:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_object(
+ 'scope',l->'scope','request_id',p_request_id,'candidate',p_candidate)::text,'UTF8')),'hex');
+ UPDATE reality_internal.owner_internal_maintenance_jobs_v1
+ SET frozen_test_build=l||pg_catalog.jsonb_build_object('state',p_candidate->>'state',
+ 'candidate',p_candidate,'receipt_sha256',h,'recorded_at',pg_catalog.clock_timestamp())
+ WHERE incident_id=p_maintenance_id;
+ IF v->>'action'='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC' THEN
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+   WHERE m.incident_id=p_maintenance_id AND m.claimed_shift_id::text=v->>'shift_id'
+    AND m.frozen_test_build->>'receipt_sha256'=h AND m.frozen_test_build->'scope'=l->'scope'
+    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(m.build_attempt_receipts) b WHERE b->>'receipt_sha256'=h AND b=m.frozen_test_build))
+  THEN RAISE EXCEPTION 'DIAGNOSTIC_DRAFT_JOURNAL_READBACK_MISMATCH';END IF;
+  UPDATE reality_internal.final_loop_resume_events_v1 e SET state='SHADOW_OBSERVED',observed_at=clock_timestamp()
+   WHERE e.event_id=(v->>'diagnostic_event_id')::uuid AND e.state='SHADOW_PENDING' AND e.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+    AND e.governed_wake_worker_run_id::text=l->>'worker_run_id'
+    AND e.shift_id::text=v->>'shift_id' AND e.owner_id::text=v->>'owner_id'
+    AND e.source_receipt_sha256=v->'diagnostic_test_scope'->>'review_receipt_sha256';
+  GET DIAGNOSTICS n=ROW_COUNT;
+  IF n<>1 THEN RAISE EXCEPTION 'DIAGNOSTIC_DRAFT_EVENT_RETURN_CAS_FAILED';END IF;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status','SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED',
+  'maintenance_id',p_maintenance_id,'request_id',p_request_id,'draft_state',p_candidate->>'state',
+  'receipt_sha256',h,'independent_ci_verified',false,'installation_authorized',false,
+  'original_job_completed',false,'production_changed',false);
+END $function$;
+
 CREATE OR REPLACE FUNCTION reality_internal.on_isolate_review_closeout_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $closeout$
 DECLARE r record; target jsonb; result jsonb;

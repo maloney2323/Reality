@@ -272,6 +272,7 @@ BEGIN
  IF public.reality_receive_isolate_diagnostic_test_v1(o,sh,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
  OR public.reality_receive_isolate_diagnostic_test_v1(o,run_shift,prep_ev,gen_random_uuid(),prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
  OR public.reality_receive_isolate_diagnostic_test_v1(gen_random_uuid(),run_shift,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_fixtureprep') IS NOT NULL
+ OR public.reality_receive_isolate_diagnostic_test_v1(o,run_shift,prep_ev,nonce,prep_sha,prep_worker,prep_lease,h,'dpl_wrong_target') IS NOT NULL
  THEN RAISE EXCEPTION 'WRONG_ORIGIN_NONCE_OR_OWNER_ACCEPTED';END IF;
  RESET ROLE;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=run_shift;
@@ -316,6 +317,18 @@ BEGIN
    'target_blob_sha',repeat('e',40),'test_source',
    'import assert from "node:assert/strict"; import test from "node:test"; test("fixture output", () => assert.equal(1, 1));',
    'expected_failure','Fixture body only. No external model or CI.');
+
+  RESET ROLE;
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=run_shift;
+  SET LOCAL ROLE service_role;
+  IF public.reality_record_signed_maintenance_frozen_test_draft_v1(maint,attempt,prep_sha,sample)->>'status'
+    IS DISTINCT FROM 'FROZEN_TEST_DRAFT_SCOPE_CHANGED_NO_WRITE'
+    OR EXISTS(SELECT FROM reality_internal.owner_internal_maintenance_jobs_v1
+      WHERE incident_id=maint AND pg_catalog.jsonb_array_length(build_attempt_receipts)<>0)
+  THEN RAISE EXCEPTION 'AUTHORIZED_CLAIM_OUTLIVED_REVOCATION_AT_SAVE'; END IF;
+  RESET ROLE;
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE' WHERE shift_id=run_shift;
+  SET LOCAL ROLE service_role;
   saved:=public.reality_record_signed_maintenance_frozen_test_draft_v1(maint,attempt,prep_sha,sample);
   IF saved->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED' OR saved->>'draft_state' IS DISTINCT FROM 'DRAFT'
    OR saved->>'independent_ci_verified' IS DISTINCT FROM 'false'
