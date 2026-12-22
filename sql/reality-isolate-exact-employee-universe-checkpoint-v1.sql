@@ -55,7 +55,7 @@ BEGIN
  END IF;
  IF v.exact_evidence_checkpoint IS NOT NULL THEN
   IF v.snapshot_sha256 IS DISTINCT FROM snapshot THEN RETURN NULL; END IF;
-  IF p_phase='claim' OR (p_phase='record' AND p->>'claim_id'=v.claim_id::text AND p->>'snapshot_sha256'=snapshot)
+  IF p_phase='claim' OR (p_phase='record' AND p->>'claim_id'=v.claim_id::text AND p->>'snapshot_sha256'=snapshot AND v.exact_evidence_checkpoint->'intake_signal'=intake)
   THEN RETURN v.exact_evidence_checkpoint; END IF;
   RETURN NULL;
  END IF;
@@ -73,11 +73,11 @@ BEGIN
   IF v.snapshot_sha256 IS NOT NULL AND v.snapshot_sha256<>snapshot THEN RETURN NULL; END IF;
   UPDATE reality_internal.external_universe_inquiry_v1 SET snapshot_sha256=snapshot WHERE event_id=a.event_id;
   RETURN identity||jsonb_build_object('status','UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CURRENT','claim_id',v.claim_id,
-   'snapshot_sha256',snapshot,'observation',a.observation,'authorized_read_options','[]'::jsonb);
+   'snapshot_sha256',snapshot,'known_at',to_char(a.known_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'observation',a.observation,'authorized_read_options','[]'::jsonb);
  END IF;
  IF v.snapshot_sha256 IS DISTINCT FROM snapshot OR p->>'snapshot_sha256' IS DISTINCT FROM snapshot THEN RETURN NULL; END IF;
  identity:=identity||jsonb_build_object('status','UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED',
-  'reason','EXACT_REASONING_AUTHORITY_MISSING','snapshot_sha256',snapshot,
+  'reason','EXACT_REASONING_AUTHORITY_MISSING','snapshot_sha256',snapshot,'intake_signal',intake,
   'recorded_at',to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
  -- The checkpoint is not a finding, final receipt, or verified outcome.
  UPDATE reality_internal.external_universe_inquiry_v1 SET exact_evidence_checkpoint=identity,claim_until=at_time
