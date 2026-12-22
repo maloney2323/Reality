@@ -6,6 +6,8 @@ BEGIN
  IF current_user<>'postgres' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
  OR encode(sha256(convert_to(pg_get_functiondef('public.reality_isolate_reserve_ppf_openai_trial_v1(text,uuid,uuid,text,text,uuid,text,integer,integer)'::regprocedure),'UTF8')),'hex')
  IS DISTINCT FROM '0e474892df882efeefb4538f3cf55de572c8b5e2f461e2ec4c6e9c0e6deacb50'
+ OR encode(sha256(convert_to(pg_get_functiondef('reality_internal.enforce_isolate_github_trial_owner_binding_v1()'::regprocedure),'UTF8')),'hex')
+ IS DISTINCT FROM 'fba5d495611a71187c11dd54b675c47e544a36bb62c00cc852c3a91de865355c'
  THEN RAISE EXCEPTION 'EXACT_MODEL_METER_BASELINE_REQUIRED'; END IF;
 END $guard$;
 
@@ -20,6 +22,86 @@ ALTER TABLE reality_internal.isolate_ppf_openai_trial_v1 ADD CONSTRAINT exact_em
  OR (exact_employee_checkpoint_id IS NOT NULL AND exact_employee_reasoning_approval_sha256 IS NOT NULL
   AND exact_employee_reasoning_approval_sha256 ~ '^sha256:[0-9a-f]{64}$'));
 
+-- The approval writer is not installed by this patch. Application roles have
+-- no DML privilege on the private consent row, and cannot stage model authority.
+ALTER TABLE reality_internal.isolate_employee_evidence_consent_v1
+ ADD COLUMN model_trial_id uuid UNIQUE,
+ ADD COLUMN model_approved_at timestamptz,
+ ADD COLUMN model_approval_receipt_sha256 text;
+ALTER TABLE reality_internal.isolate_employee_evidence_consent_v1 ADD CONSTRAINT exact_model_approval_shape
+ CHECK ((model_trial_id IS NULL AND model_approved_at IS NULL AND model_approval_receipt_sha256 IS NULL)
+  OR (model_trial_id IS NOT NULL AND model_approved_at IS NOT NULL AND approved_at IS NOT NULL AND
+   model_approved_at>=approved_at AND model_approved_at<expires_at AND model_approval_receipt_sha256 IS NOT NULL AND
+   model_approval_receipt_sha256~'^sha256:[0-9a-f]{64}$'));
+-- Only the currently authenticated owner-approval path may eventually fill
+-- the new fields. Once written, this trigger protects them as prior evidence.
+CREATE OR REPLACE FUNCTION reality_internal.protect_isolate_employee_evidence_consent_v1()
+RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $protect$
+BEGIN
+ IF TG_OP='UPDATE' AND
+  ((to_jsonb(OLD)-ARRAY['approved_at','approved_session_sha256','approval_receipt_sha256','withdrawn_at','model_trial_id','model_approved_at','model_approval_receipt_sha256'])
+   IS DISTINCT FROM
+   (to_jsonb(NEW)-ARRAY['approved_at','approved_session_sha256','approval_receipt_sha256','withdrawn_at','model_trial_id','model_approved_at','model_approval_receipt_sha256'])
+   OR (OLD.approved_at IS NOT NULL AND (OLD.approved_at,OLD.approved_session_sha256,OLD.approval_receipt_sha256)
+    IS DISTINCT FROM (NEW.approved_at,NEW.approved_session_sha256,NEW.approval_receipt_sha256))
+   OR (OLD.model_trial_id IS NOT NULL AND (OLD.model_trial_id,OLD.model_approved_at,OLD.model_approval_receipt_sha256)
+    IS DISTINCT FROM (NEW.model_trial_id,NEW.model_approved_at,NEW.model_approval_receipt_sha256))
+   OR (OLD.withdrawn_at IS NOT NULL AND OLD.withdrawn_at IS DISTINCT FROM NEW.withdrawn_at))
+ THEN RAISE EXCEPTION 'EXACT_EVIDENCE_CONSENT_IS_IMMUTABLE'; END IF;
+ RETURN NEW;
+END $protect$;
+
+CREATE OR REPLACE FUNCTION reality_internal.enforce_isolate_github_trial_owner_binding_v1()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE consent reality_internal.isolate_github_trial_owner_reviews_v1%ROWTYPE;
+ exact_consent reality_internal.isolate_employee_evidence_consent_v1%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF (OLD.trial_id,OLD.owner_id,OLD.deployment_id,OLD.capability_sha256,OLD.approved_at,OLD.expires_at)
+      IS DISTINCT FROM
+     (NEW.trial_id,NEW.owner_id,NEW.deployment_id,NEW.capability_sha256,NEW.approved_at,NEW.expires_at)
+    OR (OLD.exact_employee_checkpoint_id,OLD.exact_employee_reasoning_approval_sha256)
+      IS DISTINCT FROM (NEW.exact_employee_checkpoint_id,NEW.exact_employee_reasoning_approval_sha256)
+    OR (OLD.revoked_at IS NOT NULL AND OLD.revoked_at IS DISTINCT FROM NEW.revoked_at) THEN
+   RAISE EXCEPTION 'Existing trial authority is immutable';
+  END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.exact_employee_checkpoint_id IS NOT NULL THEN
+  SELECT * INTO exact_consent FROM reality_internal.isolate_employee_evidence_consent_v1
+  WHERE checkpoint_id=NEW.exact_employee_checkpoint_id AND owner_id=NEW.owner_id AND deployment_id=NEW.deployment_id
+   AND withdrawn_at IS NULL AND approved_at IS NOT NULL AND model_trial_id=NEW.trial_id
+   AND model_approved_at=NEW.approved_at AND model_approval_receipt_sha256=NEW.exact_employee_reasoning_approval_sha256
+   AND model_approval_receipt_sha256 IS DISTINCT FROM approval_receipt_sha256
+  FOR SHARE;
+  IF NOT FOUND OR NEW.approved_at>clock_timestamp() OR NEW.approved_at<exact_consent.approved_at
+    OR exact_consent.expires_at<NEW.expires_at OR NEW.expires_at<=clock_timestamp() OR NEW.revoked_at IS NOT NULL
+    OR NEW.reserved_microusd<>0 OR NEW.reserved_calls<>0
+    OR NEW.reserved_input_tokens<>0 OR NEW.reserved_output_tokens<>0
+  THEN RAISE EXCEPTION 'Exact active Work model approval required'; END IF;
+  RETURN NEW;
+ END IF;
+ -- A concurrent withdrawal serializes with this exact insertion. No authorization
+ -- is inherited from named release approval, session state, or an environment flag.
+ SELECT * INTO consent FROM reality_internal.isolate_github_trial_owner_reviews_v1
+  WHERE trial_id=NEW.trial_id AND owner_id=NEW.owner_id AND deployment_id=NEW.deployment_id
+  FOR SHARE;
+ IF NOT FOUND OR consent.approval_receipt_sha256 IS NULL OR consent.revoked_at IS NOT NULL
+  OR consent.approved_at<>NEW.approved_at OR NEW.approved_at>clock_timestamp()
+  OR consent.expires_at<NEW.expires_at OR NEW.expires_at<=clock_timestamp()
+  OR NEW.reserved_microusd<>0 OR NEW.reserved_calls<>0
+  OR NEW.reserved_input_tokens<>0 OR NEW.reserved_output_tokens<>0 THEN
+  RAISE EXCEPTION 'Exact active GitHub trial owner consent required';
+ END IF;
+ RETURN NEW;
+END $function$;
+DROP TRIGGER isolate_github_trial_owner_binding_v1 ON reality_internal.isolate_ppf_openai_trial_v1;
+CREATE TRIGGER isolate_github_trial_owner_binding_v1 BEFORE INSERT OR UPDATE OF
+ trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at,revoked_at,exact_employee_checkpoint_id,exact_employee_reasoning_approval_sha256
+ ON reality_internal.isolate_ppf_openai_trial_v1 FOR EACH ROW EXECUTE FUNCTION reality_internal.enforce_isolate_github_trial_owner_binding_v1();
 CREATE FUNCTION reality_internal.read_exact_employee_model_event_v1(p_capability text,p_trial uuid,p_owner uuid,p_deployment text)
 RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $bound$
 DECLARE
@@ -41,7 +123,9 @@ BEGIN
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO c FROM reality_internal.isolate_employee_evidence_consent_v1 WHERE checkpoint_id=c.checkpoint_id
   AND approved_at=s.grant_activated_at AND scope_id=s.scope_id AND scope_revision=s.scope_revision AND withdrawn_at IS NULL
-  AND approved_session_sha256 IS NOT NULL AND approval_receipt_sha256 IS NOT NULL FOR SHARE NOWAIT;
+  AND approved_session_sha256 IS NOT NULL AND approval_receipt_sha256 IS NOT NULL
+  AND model_trial_id=t.trial_id AND model_approved_at=t.approved_at
+  AND model_approval_receipt_sha256=t.exact_employee_reasoning_approval_sha256 FOR SHARE NOWAIT;
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=c.evidence_event_id
   AND owner_id=p_owner AND source_provider='reality-employee-work' AND provider_revision_sha256=c.source_revision
