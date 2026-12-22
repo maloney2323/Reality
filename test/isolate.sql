@@ -56,6 +56,7 @@ GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 \ir ../sql/isolate-evidence.sql
 \ir ../sql/isolate-release.sql
+\ir ../sql/isolate-owner-approval-protection.sql
 -- Intentionally give the service role broad table DML in this disposable fixture:
 -- the protection must deny writes even under an overprivileged runtime grant.
 GRANT INSERT,UPDATE,DELETE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
@@ -181,4 +182,55 @@ BEGIN
  THEN RAISE EXCEPTION 'CLAIM_OR_WAKE_FAILED'; END IF;
  RAISE NOTICE 'PASS isolate release: one owner approval, one claim, one exact pending recovery event';
 END $test$;
+RESET ROLE;
+DO $legacy_guard$
+DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rid uuid; h text:='sha256:'||repeat('a',64);
+scope jsonb := '{"authority_lane":"ISOLATED_HISTORICAL_CHECKPOINT","runtime_database_project_ref":"txqgqqievsttobujcsli","target_environment":"ISOLATED_PREVIEW","execution_wake_claimed":false,"target_deployment_id":"dpl_fixture","source_check_only":true}'::jsonb;
+a jsonb;
+BEGIN
+ PERFORM set_config('fixture.identity','matched',true);
+ SET LOCAL ROLE service_role;
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1
+   (owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,proposal_fingerprint,runtime_scope,expires_at,state,approved_at,approval_receipt_sha256)
+  VALUES(o,sh,'forged.vercel.app',repeat('f',40),'fixture/forged','REQUALIFY_EXISTING_CONTINUITY_SOURCE',h,scope,clock_timestamp()+interval '10 minutes','APPROVED_ONCE',clock_timestamp(),h);
+  RAISE EXCEPTION 'LEGACY_FORGED_APPROVAL';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,proposal_fingerprint,runtime_scope,expires_at)
+ VALUES(o,sh,'fixture.vercel.app',repeat('e',40),'fixture/prepared','REQUALIFY_EXISTING_CONTINUITY_SOURCE',h,scope,clock_timestamp()+interval '10 minutes') RETURNING request_id INTO rid;
+ BEGIN UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='APPROVED_ONCE',approval_receipt_sha256=h,approved_at=clock_timestamp() WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_DIRECT_APPROVAL';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ BEGIN UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=scope||'{"source_check_only":false}' WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_PREPARED_SCOPE_REBIND';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ SET LOCAL ROLE authenticated;
+ PERFORM set_config('request.jwt.claim.role','authenticated',true);
+ PERFORM set_config('fixture.uid',o::text,true);
+ a:=public.reality_owner_approve_governed_signed_worker_release_v1(rid,h);
+ IF a->>'status' IS DISTINCT FROM 'EXACT_PREVIEW_RELEASE_OWNER_APPROVED' THEN RAISE EXCEPTION 'LEGACY_OWNER_APPROVAL_FAILED';END IF;
+ SET LOCAL ROLE service_role;
+ BEGIN UPDATE reality_internal.governed_worker_release_approvals_v1 SET approval_receipt_sha256=h WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_DIRECT_RECEIPT_SWAP';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ BEGIN UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=clock_timestamp()+interval '24 hours' WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_DIRECT_EXPIRY_EXTENSION';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ -- Match the existing signed invoker's permitted update after genuine Chat approval.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='CLAIMED_ONCE',claim_id=gen_random_uuid(),claimed_at=clock_timestamp(),
+  runtime_scope=scope||jsonb_build_object('execution_wake_claimed',true,'worker_run_id',gen_random_uuid(),'lease_id',gen_random_uuid())
+ WHERE request_id=rid AND state='APPROVED_ONCE';
+ IF NOT FOUND THEN RAISE EXCEPTION 'LEGACY_SIGNED_CLAIM_REGRESSION'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"source_check_scope":{"fixture":true}}'
+ WHERE request_id=rid;
+ BEGIN UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"source_check_scope":{"fixture":false}}' WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_EVIDENCE_OVERWRITE';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ BEGIN DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=rid;
+  RAISE EXCEPTION 'LEGACY_APPROVAL_DELETE';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ISOLATE_OWNER_APPROVAL_PROTECTED' THEN RAISE; END IF; END;
+ RAISE NOTICE 'PASS native legacy approval provenance: no forged approval, expiry or source rebinding, evidence overwrite or deletion; owner approval and existing claim updates remain compatible';
+END $legacy_guard$;
+RESET ROLE;
 ROLLBACK;
