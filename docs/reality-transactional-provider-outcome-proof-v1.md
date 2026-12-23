@@ -1,0 +1,15 @@
+# Transactional provider evidence qualification
+This is a development candidate, not a live benchmark run or authority grant. PR #499's exact qualified investigation connection is the starting point.
+
+## Separation
+The loopback-only CI fixture has a SQLite durable attempt ledger and a unique logical effect. Commit and fence are serialized in one database transaction. It exposes separate execute, inspect and fence credentials; the inspector is unable to mutate. A network fault injector controls only the transport outcome. A new attempt is preallocated by the test owner, not issued by the fixture. The provider fixture never chooses recovery, calls a model, changes Reality's ledger, or declares original completion.
+
+The provider-neutral evidence module verifies a trusted Ed25519 key, exact owner/shift/original/effect/attempt/reservation/payload binding, a fresh verifier challenge, receipt shape, and stable state. The existing independent review module reobserves twice with distinct fresh challenges. Verified committed and fenced-uncommitted observations are evidence only; both deny execution, replay, new-attempt authority and original completion. Open/unavailable/contradictory evidence remains unresolved.
+
+## Scope and outstanding runtime contract
+The current signed parent delivery capability and canonical database settlement are GitHub-specific, and the existing business effect handoff only exposes approved adapter requirements. No live transactional provider is registered by this change. A test-only call to fence or publish a new nonce is not Reality selecting that capability. Before live activation, the installed capability registry, exact signed claim, separate provider observer credentials and pinned key, independent review persistence, provider-authoritative fence action authorization, bounded successor reservation, and generic outcome-to-Continuity reconciliation must be qualified end to end. The existing GitHub no-repost invariant remains unchanged. Do not substitute this fixture for a GitHub endpoint or bypass an existing claim.
+
+A new provider attempt needs existing owner authority for the same logical effect, immutable payload and target, an exact independently verified prior fence (including no current logical effect), current continuity revision and remaining recovery budget, and atomic one-use successor reservation. The provider's unique logical effect also protects against races after the read. A receipt alone never authorizes the fence or successor. No new model logic in worker and no per-test routing.
+
+## Acceptance
+Run tests for pre/post-commit disconnect, normal response, concurrent fence/commit, late request, provider restart, wrong key, wrong reservation or original, stale challenge, tampering and self-review. Test arms prove the provider evidence contract and reviewer helper only. The full live signed event-driven three-arm benchmark must still independently observe actual worker COMPLETED, canonical terminal reconciliation, original work identity, exact authority, no duplicate effects, and zero manual interventions.

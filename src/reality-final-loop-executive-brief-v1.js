@@ -1,0 +1,207 @@
+// Reality executive operational readout of the EXISTING Final Loop Engine.
+// This is a view for the owner and CEO-like prioritization, not a replacement
+// for a separately installed CEO implementation or a second control plane.
+// No model output, future prediction, or role recommendation can grant authority.
+import {projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
+export const REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION=
+ 'reality-final-loop-executive-brief-v1';
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const WORK=/^work:[a-f0-9]{32}$/;
+const STATES=new Set(['ADVANCE','RECOVER','REFRESH','SUSPEND','SETTLE']);
+const priority=Object.freeze({
+ SUSPEND:0,REFRESH:1,RECOVER:2,SETTLE:3,ADVANCE:4
+});
+const wrap=(status,fields={})=>Object.freeze({
+ schema:REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION,
+ status,...fields,
+ read_only:true,model_prediction_is_not_authority:true,
+ decision_support_only:true,execution_authorized:false,
+ new_job_admitted:false,owner_approval_recorded:false,
+ installer_authorized:false,original_job_completed:false,
+ shift_completed:false,production_changed:false
+});
+export function projectRealityFinalLoopExecutiveBrief({
+ timeHorizon,supervisor=null,sharedContinuityGuard=null,universeFeedback=null,customerMission=null
+}={}){
+ if(timeHorizon?.schema!=='reality-final-loop-time-horizon-v1'||
+    timeHorizon.status!=='FINAL_LOOP_TIME_HORIZONS_PROJECTED_READ_ONLY'||
+    timeHorizon.execution_authorized!==false||
+    timeHorizon.installation_authorized!==false||
+    timeHorizon.original_job_completed!==false||
+    timeHorizon.shift_completed!==false||
+    timeHorizon.future?.status!==
+     'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION'||
+    !Array.isArray(timeHorizon.future.preparations)||
+    !Array.isArray(timeHorizon.present?.obligations)||
+    !UUID.test(timeHorizon.present.owner_id||'')||
+    !UUID.test(timeHorizon.present.shift_id||''))
+  return wrap('EXECUTIVE_FINAL_LOOP_EVIDENCE_NOT_CONNECTED');
+ const p=timeHorizon.present;
+ const mission=customerMission?.owner_id===p.owner_id&&
+  customerMission.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&
+  customerMission.execution_authorized===false&&customerMission.goal_mutation_authorized===false&&
+  customerMission.goal_outcome_verified===false&&customerMission.mission?.user_confirmed===true?
+  customerMission.mission:null;
+
+ if(sharedContinuityGuard!==null){
+  const g=sharedContinuityGuard;
+  if(g.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+     g.read_only!==true||g.execution_authorized!==false||
+     g.transition_committed!==false||g.original_job_completed!==false||
+     g.owner_id!==p.owner_id||g.shift_id!==p.shift_id||
+     g.continuity_root_id!==p.continuity_root_id||
+     g.continuity_head_sha256!==p.continuity_head_sha256||
+     g.revision!==p.revision||
+     !/^sha256:[a-f0-9]{64}$/.test(g.observation_sha256||'')||
+     !Array.isArray(g.handoffs)||
+     g.handoffs.length!==p.obligations.length||
+     p.obligations.some(o=>g.handoffs.filter(h=>
+       h.source_ref===o.source_ref&&
+       h.original_work_id===o.original_work_id&&
+       h.continuity_identity_verified===true&&
+       h.execution_authorized===false).length!==1))
+    return wrap('EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
+ }
+
+ const allowedSupervisor=supervisor===null||(
+  supervisor.version==='reality-automatic-shift-supervisor-v1'&&
+  supervisor.status==='AUTOMATIC_SOURCE_TRIAGE_RECONCILED_NO_NEW_AUTHORITY'&&
+  supervisor.owner_id===p.owner_id&&supervisor.shift_id===p.shift_id&&
+  supervisor.read_only===true&&
+  supervisor.install_approval_authorized_by_triage===false&&
+  supervisor.shift_completed_by_triage===false&&
+  supervisor.production_changed===false&&
+  Array.isArray(supervisor.jobs)&&supervisor.jobs.length<=4
+ );
+ if(!allowedSupervisor)
+  return wrap('EXECUTIVE_SUPERVISOR_SCOPE_CONTRADICTS_FINAL_LOOP');
+ const sources=new Set(),items=[],terminal=new Set();
+ for(const item of p.obligations){
+  if(!STATES.has(item?.decision)||
+     typeof item?.source_ref!=='string'||sources.has(item.source_ref)||
+     item.action_executed!==false||
+     item.settlement_committed!==false||
+     (item.native_next_governed_action!==null&&
+      item.native_next_governed_action!==undefined&&
+      !/^[A-Z][A-Z0-9_]{6,130}$/.test(item.native_next_governed_action))||
+     typeof item?.next_governed_action!=='string'||
+     item.next_governed_action.length>140)
+   return wrap('EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
+  sources.add(item.source_ref);
+  // A source-only observation cannot be recast as an executable original.
+  if(item.original_work_id!==null&&!WORK.test(item.original_work_id))
+   return wrap('EXECUTIVE_ORIGINAL_IDENTITY_UNVERIFIED');
+  if(supervisor!==null&&!supervisor.jobs.some(s=>
+    s.source_ref===item.source_ref&&
+    (s.original_work_id||null)===(item.original_work_id||null)&&
+    s.creates_job===false&&s.approved_installation===false))
+   return wrap('EXECUTIVE_SUPERVISOR_SOURCE_MISMATCH');
+  const proof=sharedContinuityGuard?.handoffs.find(h=>h.source_ref===item.source_ref&&h.original_work_id===item.original_work_id);
+  if(proof?.universe_return_verified===true){
+   if(item.original_work_id===null||proof.independent_original_outcome_verified!==true||proof.qualifier_digest_verified!==true)
+    return wrap('EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
+   terminal.add(item.source_ref);
+  }
+  const review=item.required_capability_review;
+  if((item.next_governed_action==='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason==='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||review!==undefined||item.implementation_absence_proven!==undefined||
+      item.capability_development_authorized!==undefined)&&
+     (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
+      item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason!=='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||
+      item.implementation_absence_proven!==false||item.capability_development_authorized!==false))
+   return wrap('EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
+  items.push(Object.freeze({
+   source_ref:item.source_ref,original_work_id:item.original_work_id,
+   source_phase:item.source_phase??null,
+   native_next_governed_action:item.native_next_governed_action??null,
+   native_next_action_is_diagnostic_only:true,
+   priority_band:priority[item.decision],
+   engine_decision:item.decision,
+   settlement_disposition:item.settlement_disposition??null,
+   qualification_disposition:item.qualification_verdict?.disposition??null,
+   dispatch_claim_required:true,
+   original_admission_pending:item.source_admission_verified===false,
+   required_next_evidence_action:item.next_governed_action,
+   ...(review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
+   independent_original_acceptance_pending:
+    item.source_admission_verified===false||
+    p.status==='CURRENT_VERIFIED_SHIFT_ACCEPTANCE_PENDING',
+   status:'RECOMMENDED_ATTENTION_NOT_AUTHORIZED_EXECUTION',
+   approval_granted:false,execution_authorized:false
+  }));
+ }
+ if(timeHorizon.future.preparations.length!==items.length)
+  return wrap('EXECUTIVE_FUTURE_SCOPE_CONTRADICTS_PRESENT');
+ const futureSources=new Set();
+ for(const future of timeHorizon.future.preparations){
+  if(futureSources.has(future?.source_ref)||future?.automatically_executable!==false||
+     future?.expected_outcome_verified!==false||
+     !items.some(x=>x.source_ref===future.source_ref&&
+      x.original_work_id===future.original_work_id&&
+      x.engine_decision===future.basis_decision&&
+      x.required_next_evidence_action===future.proposed_next_action&&
+      x.required_capability_review===future.required_capability_review&&
+      x.implementation_absence_proven===future.implementation_absence_proven&&
+      x.capability_development_authorized===future.capability_development_authorized))
+   return wrap('EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
+  futureSources.add(future.source_ref);
+ }
+ const actionable=items.filter(item=>!terminal.has(item.source_ref));
+ actionable.sort((a,b)=>a.priority_band-b.priority_band||
+  a.source_ref.localeCompare(b.source_ref));
+ const primary=actionable[0]||null;
+ // Keep urgent recovery attention separate from evidence of eligibility for
+ // an atomic claim. Do not turn executive ranking into a scheduler or claim.
+ const candidates=sharedContinuityGuard===null?[]:actionable.filter(x=>
+  x.engine_decision==='ADVANCE'&&x.qualification_disposition==='ELIGIBLE_FOR_ATOMIC_CLAIM'&&
+  x.settlement_disposition===null&&!x.original_admission_pending&&
+  !x.independent_original_acceptance_pending&&sharedContinuityGuard.handoffs.some(h=>
+   h.source_ref===x.source_ref&&h.original_work_id===x.original_work_id&&
+   h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+   h.independent_original_outcome_verified===false&&h.execution_authorized===false));
+ const experience=projectGuardedUniverseExperience({ownerId:p.owner_id,feedback:universeFeedback,guard:sharedContinuityGuard});
+ const past=timeHorizon.past;
+ return wrap('EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',{
+  owner_id:p.owner_id,shift_id:p.shift_id,
+  priority_count:actionable.length,
+  priority_items:Object.freeze(actionable),
+  verified_terminal_excluded_count:terminal.size,
+  primary_attention:primary,
+  atomic_claim_candidates:Object.freeze(candidates),
+  dependency_and_current_authority_recheck_required:true,
+  candidates_are_not_dispatch_authority:true,
+  universe_verified_experience:experience,
+  customer_mission:mission,
+  mission_alignment_status:mission?'REQUIRES_SOURCE_BOUND_INDEPENDENT_GOAL_OUTCOME_COMPARISON':'NO_CONFIRMED_MISSION_EVIDENCE_AVAILABLE',
+  mission_outcome_verified:false,
+  mission_can_change_dispatch_authority:false,
+  past_independent_receipt_count:
+   past?.status==='INDEPENDENT_PAST_VERIFIED'?
+    past.independently_verified_full_loop_receipts:null,
+  historical_receipt_proof_available:
+   past?.status==='INDEPENDENT_PAST_VERIFIED',
+  future_preparation_count:timeHorizon.future.preparations.length,
+  actionable_future_preparation_count:actionable.length,
+  priority_native_diagnostic:primary?.native_next_governed_action||null,
+  priority_native_diagnostic_authorizes_nothing:true,
+  existing_supervisor_cross_checked:supervisor!==null,
+  shared_continuity_guard_crosschecked:sharedContinuityGuard!==null,
+  next_executive_message:primary===null?
+   'No independently eligible active original in this readback.':
+   primary.original_admission_pending?
+    'Source needs independent original-job admission before any customer-goal acceptance or execution.':
+   primary.independent_original_acceptance_pending?
+    'Original customer-goal acceptance needs independent verification before execution.':
+   primary.engine_decision==='SUSPEND'?
+    'One original remains suspended. Reconcile its independent blocker before authorizing effects.':
+   primary.engine_decision==='REFRESH'?
+    'Source or proof is stale. Reobserve this original before any governed transition.':
+   primary.engine_decision==='RECOVER'?
+    'An independently attested recovery candidate needs exact governed scope.':
+   primary.engine_decision==='SETTLE'?
+    'An independently verified settlement request still needs durable atomic readback.':
+   'One exact original is eligible for a separately authorized governed continuation.'
+ });
+}

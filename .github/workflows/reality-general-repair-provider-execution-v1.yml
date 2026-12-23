@@ -24,6 +24,7 @@ on:
       - '.github/workflows/reality-general-repair-provider-execution-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-general-preview-capability-registry-v1.0.js'
       - 'src/reality-general-original-work-settlement-v1.0.js'
       - 'src/reality-general-constitutional-checkpoint-v1.0.js'

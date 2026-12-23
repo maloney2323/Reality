@@ -50,7 +50,11 @@ test('verified stages expand to show evidence and source while preserving text s
  assert.match(js,/What we know/);
  assert.match(js,/Reference/);
  assert.match(js,/textContent=String\(text\)/);
- assert.match(js,/MutationObserver/);
+ assert.match(js,/headline.hidden=true/);
+ assert.match(js,/headline.hidden=false/);
+ assert.match(js,/if\(independentlyExecuting\)draw\(states\)/);
+ assert.match(js,/const workIsOpen=/);
+ assert.doesNotMatch(js,/new MutationObserver\(\(\)=>\{\s*clearTimeout\(debounce\)/);
  assert.match(js,/realityChatOpenInspector/);
  assert.match(js,/getComputedStyle\(button\)\.display/);
  assert.doesNotMatch(js,/\.innerHTML\s*=|insertAdjacentHTML|dangerouslySetInnerHTML/);
@@ -90,22 +94,29 @@ test('a reconnect failure restores page scrolling instead of trapping Chat behin
 });
 test('the conversation loads first and workcards are moved into the optional inspector',()=>{
  assert.match(workspace,/ready\.append\(workspace\)/);
- assert.match(workspace,/for\(const id of \['realityRileySourceWork','realityRileyShiftLaunch'\]\)/);
- assert.match(workspace,/if\(existing\) panels\.work\.append\(existing\)/);
+ assert.match(workspace,/if\(rileySources\)technical\.append\(rileySources\)/);
+ assert.match(workspace,/if\(legacyRileyLaunch\)legacyRileyLaunch\.hidden=true/);
+ assert.match(workspace,/panels\.work\.append\(shiftHome,technical\)/);
  assert.match(workspace,/conversation\.append\(threadHeader, transcript, composer\)/);
  assert.match(workspace,/panels\.approvals\.append\(get\('realityChatApprovalInbox'\)\)/);
  assert.doesNotMatch(workspace,/\bfetch\s*\(|\bXMLHttpRequest|\bstartJob\s*\(/);
 });
-test('mobile Chat has visible, reversible, keyboard-safe expand and minimize controls',()=>{
+test('mobile Chat stays full-screen; the desktop-only focus control never minimizes it',()=>{
  assert.match(workspace,/focusToggle\.id = 'realityChatFocusToggle'/);
- assert.match(workspace,/document\.body\.classList\.toggle\('reality-chat-compact'\)/);
+ assert.match(workspace,/if\(smallScreen\(\)\)return;/);
+ assert.doesNotMatch(workspace,/document\.body\.classList\.toggle\('reality-chat-compact'\)/);
+ assert.match(workspace,/document\.body\.classList\.toggle\('reality-chat-focus'\)/);
  assert.match(workspace,/updateFocusLabel\(\)/);
- assert.match(workspace,/Expand chat/);
- assert.match(workspace,/Minimize/);
  assert.match(css,/body\[data-reality-route="chat"\] #realityChatFocusToggle/);
- assert.match(css,/\.reality-chat-compact #privateTranscript/);
- assert.match(css,/\.reality-chat-compact #realityChatWorkspace/);
  assert.match(css,/#privateTranscript\{/);
  assert.match(css,/#realityChatComposer\{/);
  assert.doesNotThrow(()=>new Script(workspace));
+});
+
+
+test('ordinary Chat hides the redundant legacy footer that displayed literal null on Android',()=>{
+ assert.match(css,/body\[data-reality-route="chat"\] #privateStatus\s*\{/);
+ assert.match(html,/id="privateStatus"/);
+ assert.match(html,/!\['null','undefined','\[object object\]'\]\.includes/);
+ assert.match(css,/#privateStatus\s*\{\s*display:none!important/);
 });

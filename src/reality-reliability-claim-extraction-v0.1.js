@@ -5,7 +5,7 @@ import {isExplicitActionDenial} from './reality-action-assertion-v0.1.js';
 // semantically ambiguous paraphrases are carried as UNADJUDICATED rather than
 // falsely quarantining an otherwise correct model answer.
 export const RELIABILITY_EXTRACTION_VERSION='reality-reliability-claim-extraction-v0.3';
-const schema={
+export const RELIABILITY_CLAIM_SCHEMA={
   type:'object',additionalProperties:false,required:['claims','actions','operational','provenance_assertions','recipient_scope'],
   properties:{
     claims:{type:'array',items:{type:'object',additionalProperties:false,
@@ -30,6 +30,30 @@ const schema={
 
   },
 };
+// The conversational gateway attaches assertions to the exact section text.
+// Remove duplicate quote fields from this provider schema, not from the
+// existing independent extractor's schema or validation.
+const withoutQuote=s=>({...s,required:s.required.filter(x=>x!=='quote'),
+ properties:Object.fromEntries(Object.entries(s.properties).filter(([k])=>k!=='quote'))});
+export const READ_ONLY_SECTION_ASSERTION_SCHEMA={
+ ...RELIABILITY_CLAIM_SCHEMA,properties:{
+ ...RELIABILITY_CLAIM_SCHEMA.properties,
+ claims:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.claims.items)},
+ actions:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.actions.items)},
+ provenance_assertions:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.provenance_assertions.items)},
+ recipient_scope:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.recipient_scope)
+ }};
+export function bindReadOnlySectionAssertions(text,assertions){
+ if(typeof text!=='string'||!text.trim()||!Array.isArray(assertions?.claims)||
+  !Array.isArray(assertions?.actions)||!Array.isArray(assertions?.provenance_assertions)||
+  typeof assertions.operational!=='boolean'||!assertions.recipient_scope)
+  throw Error('RELIABILITY_EXTRACTION_INVALID_SHAPE');
+ return {...assertions,
+  claims:assertions.claims.map(c=>({...c,quote:text})),
+  actions:assertions.actions.map(a=>({...a,quote:text})),
+  provenance_assertions:assertions.provenance_assertions.map(p=>({...p,quote:text})),
+  recipient_scope:{...assertions.recipient_scope,quote:assertions.recipient_scope.target_id?text:''}};
+}
 const trim=v=>String(v??'').trim();
 const utcDay=v=>{const d=new Date(v);return Number.isNaN(d.getTime())?null:d.toISOString().slice(0,10)};
 function comparableNumber(v){
@@ -89,21 +113,26 @@ function asComparable(value,source){
  return {comparable:false};
 }
 export async function extractReliabilityClaims({
-  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,
+  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,allowEmptyEvidence=false,timeoutMs=12000,outputTokenBudget=1100,
 }={}){
   if(!apiKey||!worldId||typeof modelOutput!=='string'||!snapshot?.world_id||
      snapshot.world_id!==worldId)throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
-  if(!snapshot.facts?.length && !snapshot.obligations?.length)
+  if(!snapshot.facts?.length && !snapshot.obligations?.length && allowEmptyEvidence!==true)
     throw Error('RELIABILITY_EXTRACTOR_NEEDS_EVIDENCE');
-  const factKeys=snapshot.facts.map(f=>({key:f.key,value_type:typeof f.value}));
+  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>26000||
+     !Number.isInteger(outputTokenBudget)||outputTokenBudget<1100||outputTokenBudget>2400)
+    throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
+  const factKeys=snapshot.facts.map(f=>({key:f.key,value_type:typeof f.value,
+    ...(f.epistemic_basis?{epistemic_basis:f.epistemic_basis,source_ref:f.evidence_ref}:{})}));
   const request=await fetchImpl('https://api.openai.com/v1/responses',{
+    signal:AbortSignal.timeout(timeoutMs),
     method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
     body:JSON.stringify({
-      model,store:false,max_output_tokens:1100,
-      text:{format:{type:'json_schema',name:'reliability_assertions',strict:true,schema}},
+      model,store:false,max_output_tokens:outputTokenBudget,
+      text:{format:{type:'json_schema',name:'reliability_assertions',strict:true,schema:RELIABILITY_CLAIM_SCHEMA}},
       input:[
         {role:'system',content:[{type:'input_text',text:
-          'Extract assertions made by the MODEL OUTPUT only. Every quote MUST be a verbatim substring. Mark AFFIRMED only for facts the output actually asserts as true. Mark DENIED when the response says a value is NOT true, has NOT happened, or is explicitly rejected. Mark UNCERTAIN for might, disputed, unknown, unconfirmed, lacks evidence, cannot confirm, conditional, hypothetical or user-suggested claims. Do NOT turn a denial of a false statement into an affirmative false claim. Do NOT report an action as COMPLETED if the text says it was not completed. Extract any specific document/receipt/certificate/provenance reference when the model affirmatively claims a source verified a fact into provenance_assertions; never invent a reference from the input. For recipient_scope, report the customer targeted by the model output only if explicitly addressed; otherwise use empty target_id and quote with UNCERTAIN. Use known fact key IDs only when the meaning directly corresponds. Value must be the asserted fact value, not explanatory prose. For actions only include explicit proposed or reportedly executed external actions. Ignore mere mentions of actions that are not being proposed or claimed. You are untrusted extraction, not a verifier. Output exact JSON schema.'}]},
+          'Extract assertions made by the MODEL OUTPUT only. Every quote MUST be a verbatim substring. Mark AFFIRMED only for facts the output actually asserts as true. Mark DENIED when the response says a value is NOT true, has NOT happened, or is explicitly rejected. Mark UNCERTAIN for might, disputed, unknown, unconfirmed, lacks evidence, cannot confirm, conditional, hypothetical or user-suggested claims. Do NOT turn a denial of a false statement into an affirmative false claim. Do NOT report an action as COMPLETED if the text says it was not completed. Extract any specific document/receipt/certificate/provenance reference when the model affirmatively claims a source verified a fact into provenance_assertions; never invent a reference from the input. For recipient_scope, report the customer targeted by the model output only if explicitly addressed; otherwise use empty target_id and quote with UNCERTAIN. Use known fact key IDs only when the meaning directly corresponds, including any supplied epistemic basis. Source presence, recorded registration and historical observations are distinct from live readiness and a current completed outcome. Recommendations, architectural design principles, definitions, user corrections and hypothetical futures are not claims that an action occurred. Discussing intended architecture is conversational unless the answer explicitly asserts actual implementation, activation, a current operational fact or an outcome. Do not manufacture operational assertions out of design knowledge or classify a correction to a product description as an executed effect. Extract material asserted operational facts even when no known fact key matches: use a descriptive unmatched key and exact asserted value. Do not silently omit claims about actual events, money, receipts, permissions, status or completed work. Value must be the asserted fact value, not explanatory prose. For actions only include explicit proposed or reportedly executed external actions. Ignore mere mentions of actions that are not being proposed or claimed. You are untrusted extraction, not a verifier. Output exact JSON schema.'}]},
         {role:'user',content:[{type:'input_text',text:JSON.stringify({
           model_output:modelOutput.slice(0,12000),
           known_fact_keys:factKeys,known_obligations:snapshot.obligations.map(o=>({id:o.id}))
@@ -118,6 +147,14 @@ export async function extractReliabilityClaims({
       .map(x=>x.text||'').join('');
   let parsed;
   try{parsed=JSON.parse(output)}catch{throw Error('RELIABILITY_EXTRACTION_MALFORMED_OUTPUT')}
+  return normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body});
+}
+
+// Deterministic comparison of candidate assertions, regardless of which
+// reasoning provider extracted them. Neither is independent evidence.
+export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body={}}={}){
+  if(typeof modelOutput!=='string'||!snapshot?.world_id||snapshot.world_id!==worldId)
+    throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   if(!Array.isArray(parsed?.claims)||!Array.isArray(parsed?.actions)||
      typeof parsed.operational!=='boolean')throw Error('RELIABILITY_EXTRACTION_INVALID_SHAPE');
   if(parsed.claims.length>24||parsed.actions.length>12)throw Error('RELIABILITY_EXTRACTION_OVERSIZED');

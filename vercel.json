@@ -24,8 +24,73 @@
       "destination": "/index.html"
     },
     {
+      "source": "/overview",
+      "destination": "/index.html"
+    },
+    {
       "source": "/value",
       "destination": "/index.html"
+    },
+    {
+      "source": "/connections",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/employees",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/work",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/shifts",
+      "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/reality/ppf-deadline-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-qualification-v1"
+        }
+      ]
+    },
+    "api/reality/ppf-deadline-confirmation-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-confirmation-qualification-v1"
+        }
+      ]
+    },
+    "api/reality/universe-external-evidence-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-universe-external-evidence-v1"
+        }
+      ]
+    },
+    "api/reality/universe-calendar-evidence-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-calendar-evidence-delivery-v1"
+        }
+      ]
+    },
+    "api/reality/universe-independent-outcome-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-universe-independent-outcome-v1"
+        }
+      ]
+    }
+  },
+  "git": {
+    "deploymentEnabled": false
+  }
 }
