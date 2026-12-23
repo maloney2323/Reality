@@ -13,7 +13,7 @@ CREATE TABLE reality_internal.work_historical_receipt_scope_v1(
 CREATE TABLE reality_internal.work_historical_receipt_member_v1(
  key_id uuid REFERENCES reality_internal.work_historical_receipt_scope_v1,
  member_sha256 text NOT NULL CHECK(member_sha256~'^sha256:[a-f0-9]{64}$'),
- original_work_id text NOT NULL CHECK(original_work_id~'^[[:alnum:]_.:/-]{1,256}$'),
+ original_work_id text NOT NULL CHECK(original_work_id~'^[[:alnum:]_.:/-]{1,255}$'),
  receipt_id uuid NOT NULL,source_ref text NOT NULL,source_owner_id uuid NOT NULL,
  PRIMARY KEY(key_id,member_sha256,original_work_id,receipt_id));
 REVOKE ALL ON TABLE reality_internal.work_historical_receipt_scope_v1,reality_internal.work_historical_receipt_member_v1
@@ -70,7 +70,7 @@ BEGIN
  OR p_expires>extract(epoch FROM t)+(CASE WHEN p_phase='read' THEN 45 ELSE 120 END)
  OR (p_phase='challenge' AND NOT(p_approval IS NULL AND p_member IS NULL AND p_original IS NULL AND p_receipt IS NULL))
  OR (p_phase='read' AND (coalesce(p_approval,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(p_member,'')!~'^sha256:[a-f0-9]{64}$'
- OR coalesce(p_original,'')!~'^[[:alnum:]_.:/-]{1,256}$' OR p_receipt IS NULL)) THEN RETURN NULL; END IF;
+ OR coalesce(p_original,'')!~'^[[:alnum:]_.:/-]{1,255}$' OR p_receipt IS NULL)) THEN RETURN NULL; END IF;
  -- Authenticate against the private key slot before any member or receipt lookup.
  SELECT * INTO k FROM reality_internal.work_historical_receipt_profile_v1(p_key_id,p_owner,p_inventory,p_deployment,p_manifest,p_expires,NULL,NULL,NULL);
  IF NOT FOUND THEN RETURN NULL; END IF;
