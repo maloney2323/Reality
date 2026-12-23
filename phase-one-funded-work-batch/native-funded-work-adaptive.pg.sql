@@ -20,7 +20,7 @@ CREATE TABLE reality_internal.isolate_work_historical_exact_exchange_v1(
 ALTER TABLE reality_internal.external_business_observation_outbox_v1 ADD COLUMN IF NOT EXISTS effective_at timestamptz;
 ALTER TABLE reality_internal.external_universe_inquiry_v1 ADD COLUMN IF NOT EXISTS selected_read_sha256 text,
  ADD COLUMN IF NOT EXISTS fresh_read_id uuid, ADD COLUMN IF NOT EXISTS fresh_read_observation jsonb;
-CREATE OR REPLACE FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(uuid,uuid,text,text,timestamptz)
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(p_event uuid,p_owner uuid,p_ref text,p_revision text,p_known timestamptz)
 RETURNS text LANGUAGE sql AS 'SELECT observation FROM reality_internal.external_business_observation_outbox_v1
  WHERE (event_id,owner_id,source_ref,provider_revision_sha256,known_at)=($1,$2,$3,$4,$5)';
 CREATE FUNCTION public.reality_read_owner_external_universe_advisories_v1(p_owner_id uuid) RETURNS jsonb LANGUAGE sql AS $fixture$
