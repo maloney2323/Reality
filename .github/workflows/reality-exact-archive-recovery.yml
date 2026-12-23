@@ -16,15 +16,21 @@ jobs:
     - run: node --test phase-one-archive-recovery/archive-hold.test.mjs
     - name: Test signed donor and isolate recovery without egress
       run: |
-        docker run --rm --network none -v "$PWD:/review:ro" --entrypoint bash postgres:17 -ceu '
-        install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
-        gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
-        gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
-        cd /review/phase-one-work-transport/archive/sql
         for side in source isolate; do
+          docker run --rm --network none -v "$PWD:/review:ro" --entrypoint bash postgres:17 -ceu '
+          side="$1"
+          install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
+          gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
+          cd /review/phase-one-work-transport/archive/sql
           cp /review/phase-one-archive-recovery/native-$side-fixture.pg.sql /tmp/native-$side.pg.sql
           sed -i "s@^\\\\ir @\\\\i @g" /tmp/native-$side.pg.sql
-          gosu postgres createdb -h /tmp/socket -U postgres "$side"
-          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d "$side" -f /tmp/native-$side.pg.sql
+          if [ "$side" = source ]; then
+            fp="$(gosu postgres psql -XAtq -h /tmp/socket -U postgres -d postgres -c "select encode(sha256(system_identifier::text::bytea),chr(104)||chr(101)||chr(120)) from pg_control_system()")"
+            test "${#fp}" -eq 64
+            sed "s/1a11b3c6f4a0e8035d012588726324a4e7a09192265b11ea8222c90f8af418af/$fp/g" benchmark-exact-archive-endpoint.sql >/tmp/benchmark-exact-archive-endpoint.sql
+            sed -i "s@ benchmark-exact-archive-endpoint.sql@ /tmp/benchmark-exact-archive-endpoint.sql@" /tmp/native-$side.pg.sql
+          fi
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /tmp/native-$side.pg.sql
+          ' -- "$side"
         done
-        '
