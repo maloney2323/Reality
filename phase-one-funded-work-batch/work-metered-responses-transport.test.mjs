@@ -57,3 +57,46 @@ test('overspend or altered evidence schema cannot reach generation',async()=>{
  const altered=fixture();assert.equal((await altered.run(root,{...call,body:JSON.stringify({...payload,tools:[{}]})})).status,403);
  assert.equal(altered.outbound.length,0);assert.equal(altered.operations.length,0);
 });
+
+test('value-of-information selection, revision and final review all use the same funded member and cap', async()=>{
+ const member={...scope,event_id:'33333333-3333-3333-3333-333333333333',
+  claim_id:'44444444-4444-4444-4444-444444444444',evidence_receipt_sha256:h('3')};
+ const calls=new Map(),stages=[],outbound=[];
+ for(const [memberStage,name,n,context] of [
+  ['select','reality_universe_select_evidence',100,{options:[{id:'read_1'}],universe_ppf:{}}],
+  ['revise','reality_standalone_universe_inquiry',1450,{universe_ppf:{}}],
+  ['review','reality_universe_draft_signal_review',760,{proposal:{mode:'defer'}}]
+ ]){
+  const input=evidence.slice(0,2);
+  const transport=bindWorkBatchMeteredResponsesTransport({scope:member,memberStage,expectedEvidence:input,apiKey:'fixture-only',
+   async invokePermit(p){
+    assert.equal(p.p_event,member.event_id);assert.equal(p.p_claim,member.claim_id);
+    assert.equal(p.p_evidence,member.evidence_receipt_sha256);assert.equal(p.p_trial,scope.trial_id);
+    if(p.p_phase==='preflight'){
+     const saved=calls.get(p.p_request);
+     return saved?.ready?{status:'WORK_BATCH_MODEL_RESPONSE_RECOVERED',model_call_allowed:false,response:valid}:
+      {status:'WORK_BATCH_TOKEN_COUNT_ONLY',model_call_allowed:false};
+    }
+    if(p.p_phase==='reserve'){
+     // The native RPC enforces the actual cumulative cap. Model callback
+     // fixture denies further generation once this same trial is consumed.
+     if(calls.size===2)return null;
+     calls.set(p.p_request,{ready:false});stages.push(memberStage);
+     return {status:'WORK_BATCH_MODEL_CALL_RESERVED',model_call_allowed:true,execution_authorized:false,
+      event_id:p.p_event,trial_id:p.p_trial,attempt_id:p.p_attempt,request_sha256:p.p_request};
+    }
+    calls.get(p.p_request).ready=true;
+    return {status:'WORK_BATCH_MODEL_RESPONSE_SAVED',attempt_id:p.p_attempt,model_call_allowed:false};
+   },
+   async fetchImpl(u){outbound.push(u);return u.endsWith('/input_tokens')?
+    reply({object:'response.input_tokens',input_tokens:100}):reply(valid);}
+  });
+  const req={...call,body:JSON.stringify({...payload,max_output_tokens:n,
+   text:{format:{type:'json_schema',name,strict:true}},
+   input:[payload.input[0],{role:'user',content:JSON.stringify({evidence:input,...context})}]})};
+  assert.equal((await transport(root,req)).status,memberStage==='review'?403:200);
+  if(memberStage!=='review')assert.equal((await transport(root,req)).status,200);
+ }
+ assert.deepEqual(stages,['select','revise']);
+ assert.equal(outbound.filter(x=>x===root).length,2);
+});
