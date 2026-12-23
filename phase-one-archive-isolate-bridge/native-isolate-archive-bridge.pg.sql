@@ -37,6 +37,9 @@ BEGIN
   'owner_id',a->'p_owner','inventory_sha256',a->'p_inventory','deployment_id',a->'p_deployment','manifest_sha256',a->'p_manifest',
   'key_id',a->'p_key_id','approval_receipt_sha256',a->'p_approval','nonce',a->'p_nonce','expires',a->'p_expires',
   'source_scope_sha256',scope,'archive_data_read',a->>'p_phase'='export','execution_authorized',false);
+ IF a->>'p_phase'='challenge' THEN
+  q:=q||jsonb_build_object('capability_valid_until',(a->>'p_expires')::bigint+60);
+ END IF;
  IF a->>'p_phase'='export' OR inject_members THEN
   SELECT jsonb_agg(jsonb_build_object('original',i)) INTO m FROM generate_series(1,128) g(i);
   q:=q||jsonb_build_object('members',m);

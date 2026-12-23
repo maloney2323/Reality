@@ -215,7 +215,7 @@ BEGIN
  IF jsonb_typeof(q) IS DISTINCT FROM 'object'
    OR (q-ARRAY['status','source_project_ref','destination_project_ref','owner_id','inventory_sha256','deployment_id',
       'manifest_sha256','key_id','approval_receipt_sha256','nonce','expires','source_scope_sha256',
-      'archive_data_read','execution_authorized','members'])<>'{}'::jsonb
+      'archive_data_read','execution_authorized','members','capability_valid_until'])<>'{}'::jsonb
    OR NOT(q?&ARRAY['status','source_project_ref','destination_project_ref','owner_id','inventory_sha256','deployment_id',
       'manifest_sha256','key_id','approval_receipt_sha256','nonce','expires','source_scope_sha256',
       'archive_data_read','execution_authorized'])
@@ -229,11 +229,16 @@ BEGIN
  THEN RETURN NULL; END IF;
  IF p_phase='challenge' THEN
   IF q->>'status' IS DISTINCT FROM 'SIGNED_ARCHIVE_CAPABILITY_CONFIRMED'
-   OR q->'archive_data_read' IS DISTINCT FROM 'false'::jsonb OR q?'members' THEN RETURN NULL; END IF;
+   OR q->'archive_data_read' IS DISTINCT FROM 'false'::jsonb OR q?'members'
+   OR jsonb_typeof(q->'capability_valid_until') IS DISTINCT FROM 'number'
+   OR coalesce(q->>'capability_valid_until','')!~'^\d{10}$' THEN RETURN NULL; END IF;
+  IF (q->>'capability_valid_until')::bigint<r.expires
+   OR to_timestamp((q->>'capability_valid_until')::bigint)>least(d.expires_at,at_time+interval '20 minutes')
+  THEN RETURN NULL; END IF;
  ELSE
   IF q->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_WORK_ARCHIVE_EXPORTED'
    OR q->'archive_data_read' IS DISTINCT FROM 'true'::jsonb
-   OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+   OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR q?'capability_valid_until' THEN RETURN NULL; END IF;
   IF jsonb_array_length(q->'members')<>128 THEN RETURN NULL; END IF;
  END IF;
  secret:=reality_internal.ppf_employee_delivery_secret_v1(d.vault_key_id);
@@ -286,7 +291,7 @@ BEGIN
  IF verified IS NULL THEN RETURN NULL; END IF;
  UPDATE reality_internal.isolate_work_archive_bridge_request_v1
   SET verified_response_sha256=verified->>'receipt_sha256',verified_at=coalesce(verified_at,clock_timestamp()),
-      capability_expires_at=to_timestamp(expires)
+      capability_expires_at=to_timestamp((verified#>>'{payload,capability_valid_until}')::bigint)
  WHERE owner_id=p_owner AND inventory_sha256=p_inventory AND deployment_id=p_deployment AND phase='challenge'
   AND (verified_response_sha256 IS NULL OR verified_response_sha256=verified->>'receipt_sha256');
  IF NOT FOUND THEN RETURN NULL; END IF;

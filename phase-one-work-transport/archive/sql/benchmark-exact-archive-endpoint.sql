@@ -67,7 +67,7 @@ BEGIN
   WHERE polrelid='reality_internal.employee_discovery_observations_v1'::regclass AND polname='frozen_work_archive_members_only_v1')
  OR coalesce(p_phase,'') NOT IN ('challenge','export') OR p_owner IS NULL OR p_key_id IS NULL OR p_nonce IS NULL
  OR coalesce(p_mac,'')!~'^[a-f0-9]{64}$' OR p_expires IS NULL OR p_expires<=extract(epoch FROM check_time)
- OR p_expires>extract(epoch FROM check_time)+CASE WHEN p_phase='export' THEN 45 ELSE 120 END
+ OR p_expires>extract(epoch FROM check_time)+(CASE WHEN p_phase='export' THEN 45 ELSE 120 END)
  OR (p_phase='challenge' AND p_approval IS NOT NULL)
  OR (p_phase='export' AND coalesce(p_approval,'')!~'^sha256:[a-f0-9]{64}$') THEN RETURN NULL; END IF;
  SELECT * INTO k FROM reality_internal.frozen_work_archive_source_binding_v1
@@ -82,6 +82,12 @@ BEGIN
   'source_project_ref','hvkfreoagbrphwghjajw','destination_project_ref','txqgqqievsttobujcsli','owner_id',p_owner,'inventory_sha256',p_inventory,
   'deployment_id',p_deployment,'manifest_sha256',p_manifest,'key_id',p_key_id,'approval_receipt_sha256',p_approval,'nonce',p_nonce,
   'expires',p_expires,'source_scope_sha256',k.source_scope_sha256,'archive_data_read',p_phase='export','execution_authorized',false);
+ IF p_phase='challenge' THEN
+  -- The short request lifetime is for replay protection, not the configured
+  -- capability lifetime. Export still rechecks binding/revocation and 45s TTL.
+  payload:=payload||jsonb_build_object('capability_valid_until',
+   floor(extract(epoch FROM least(k.expires_at,to_timestamp(p_expires)+interval '18 minutes')))::bigint);
+ END IF;
  IF p_phase='export' THEN
   PERFORM set_config('reality.frozen_archive_key_id',p_key_id::text,true);
   WITH picked AS (
