@@ -87,14 +87,13 @@
     'Review source-backed work and the current authorization state. A draft is not an active shift; no button on this page starts duplicate work.'));
   const nav=n('div','rx-quick-actions');
   for(const [text,url] of [
-   ['Review work sources','/work'],['Ask Reality about this shift','/chat'],
+   ['See verified work','/work'],['Ask Reality about this shift','/chat'],
    ['Verified value & receipts','/value#results']
   ]){const a=n('a','rx-action',text);a.href=url;nav.append(a);}
   view.append(nav);
   const sections=[
    ['realityShiftHomeBrief','LIVE SHIFT · SOURCE READBACK'],
-   ['realityEmployeeShiftPlanner','EXISTING GOVERNED SHIFT PLAN'],
-   ['realityHomeWorkday','DISCOVERED WORK · REQUIRES QUALIFICATION']
+   
   ];
   let mounted=0;
   for(const [id,label] of sections){
@@ -116,7 +115,7 @@
     'Reality should discover work from the systems your business actually uses. Existing source observations and provider authentication are distinct. Every service needs its own verified owner permissions before use.'));
   const links=n('div','rx-quick-actions');
   for(const [label,url] of [['Your AI workforce','/employees'],
-   ['See discovered work','/work']]){
+   ['See verified work','/work']]){
    const link=n('a','rx-action',label);link.href=url;links.append(link);
   }
   view.append(links);
@@ -129,71 +128,78 @@
  }else if(route==='work'){
   const intro=n('section','rx-route-view rx-work-intro');
   intro.id='realityUnifiedView';
-  intro.append(n('p','rx-eyebrow','REALITY · SOURCE-BACKED WORK'),
+  intro.append(n('p','rx-eyebrow','REALITY · VERIFIED WORK'),
    n('h1','','Work'),
-   n('p','rx-route-lead','Browse what Reality found, then ask it to put together a shift. These findings aren’t approved jobs yet.'));
+   n('p','rx-route-lead','Reality checks what is worth doing before it shows up here. Execution still requires your approval in Reality Chat.'));
   const bar=n('div','rx-quick-actions');
-  for(const [text,url] of [
-   ['Plan a shift','#realityWorkShiftPlanner'],
-   ['See past receipts','/value#results']
-  ]){const a=n('a','rx-action',text);a.href=url;bar.append(a);}
-  intro.append(bar);
-  if(top)(get('realityTimeHorizon')||top).insertAdjacentElement('afterend',intro);
-  const center=get('workCenter');
-  const categories=get('wcCategories');
-  const layout=center?.querySelector('.wc-layout');
-  if(center&&categories&&layout){
-   layout.style.gridTemplateColumns='minmax(0,1fr)';
-   const continuation=n('section','rx-shift-card');
-   continuation.id='realityWorkContinuation';
-   continuation.setAttribute('aria-label','Continue your shift');
-   continuation.append(n('h2','','Continue your shift'),
-    n('p','rx-route-lead','Checking for unfinished work on your existing shift…'));
-   center.prepend(continuation);
-   const unfinished=get('wcUnfinishedCenter');
-   if(unfinished){
-    const history=n('details','rx-shift-card');
-    history.append(n('summary','','See unfinished jobs'),unfinished);
-    continuation.insertAdjacentElement('afterend',history);
-   }
-   import('/reality-work-existing-shift-v1.js')
-    .then(({mountWorkContinuation})=>mountWorkContinuation(continuation))
-    .catch(()=>{continuation.lastElementChild.textContent='Shift status unavailable. No shift was restarted.';});
-   const technical=n('details','rx-shift-card');
-   technical.append(n('summary','','Research and technical controls'));
-   for(const id of ['wcRepairQuickStart','wcCapabilityShelf']){
-    const node=get(id);if(node)technical.append(node);
-   }
-   const diagnostic=center.querySelector('.wc-diagnostic');
-   if(diagnostic)technical.append(diagnostic);
-   const tabs=center.querySelector('.wc-tabs');
-   const batch=get('wcPlanTitle')?.closest('.wc-panel');
-   if(tabs)technical.append(tabs);
-   if(batch)technical.append(batch);
-   const receipt=get('wcCompletionCenter');
-   if(receipt)technical.append(receipt);
-   const heading=center.querySelector('.wc-head h2');
-   if(heading)heading.textContent='Work by category';
-   const caption=center.querySelector('.wc-head h2 + p');
-   if(caption)caption.textContent='Open a category to see the findings. Reality checks which ones belong in a shift.';
-   const planner=n('section','rx-shift-card');
-   planner.id='realityWorkShiftPlanner';
-   planner.setAttribute('aria-labelledby','realityWorkShiftTitle');
-   const plannerTitle=n('h2','','Plan employee shifts');plannerTitle.id='realityWorkShiftTitle';
-   const plannerNote=n('p','rx-route-lead','Draft a shift from the Work backlog. Planning doesn’t start, restart, or approve a shift.');
-   const buttons=n('div','rx-quick-actions');
-   for(const [label,mode] of [['Review next backlog shift','backlog-review'],['Draft full employee shift','full-workforce']]){
-    const button=n('button','rx-action',label);button.type='button';
-    button.dataset.realityWorkPlan=mode;button.setAttribute('aria-controls','realityWorkShiftHome');
-    button.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('reality:work-plan-shift',{detail:{mode}})));
-    buttons.append(button);
-   }
-   const card=n('div','');card.id='realityWorkShiftHome';
-   planner.append(plannerTitle,plannerNote,buttons,card);
-   layout.insertAdjacentElement('afterend',planner);
-   planner.insertAdjacentElement('afterend',technical);
-   window.dispatchEvent(new CustomEvent('reality:work-shift-host-ready'));
+  for(const [label,url] of [['Shifts','/shifts'],['Past work & receipts','/value#results']]){
+   const a=n('a','rx-action',label);a.href=url;bar.append(a);
   }
+  intro.append(bar);
+  const jobs=n('section','rx-shift-card');
+  jobs.append(n('h2','','Independently verified jobs'));
+  const results=n('div','');
+  results.setAttribute('aria-live','polite');
+  jobs.append(results);intro.append(jobs);
+  // Detach raw catalog presentation without deleting its records or changing its ingestion.
+  // Keep the nodes available to the existing inactive dashboard controllers.
+  const legacy=get('workCenter');
+  if(legacy){legacy.inert=true;legacy.style.setProperty('display','none','important');}
+  const continuation=n('section','rx-shift-card');
+  continuation.id='realityWorkContinuation';
+  continuation.setAttribute('aria-label','Existing shift');
+  continuation.append(n('h2','','Existing shift'),
+   n('p','rx-route-lead','Checking the status of your existing shift…'));
+  intro.append(continuation);
+  import('/reality-work-existing-shift-v1.js')
+   .then(({mountWorkContinuation})=>mountWorkContinuation(continuation))
+   .catch(()=>{continuation.lastElementChild.textContent='Shift status unavailable. No shift was restarted.';});
+  if(top)top.insertAdjacentElement('afterend',intro);
+  const missing='Sign in to see your independently verified jobs.';
+  const ready=get('privateReady');
+  let serial=0, timer;
+  const refresh=async()=>{
+   const current=++serial;
+   clearTimeout(timer);
+   if(ready?.style.display!=='block'){results.textContent=missing;return;}
+   results.textContent='Checking verified work…';
+   try{
+    const response=await fetch('/api/reality/personal-verified-work',{credentials:'same-origin',cache:'no-store'});
+    const data=await response.json();
+    if(current!==serial||ready.style.display!=='block')return;
+    if(!response.ok||data?.ok!==true||data.execution_authorized!==false||!Array.isArray(data.jobs))
+     throw Error('UNVERIFIED_WORK_READBACK');
+    if(!data.jobs.length){
+     results.textContent='No independently verified jobs are ready for approval yet.';
+     return;
+    }
+    const list=n('div','');
+    let firstExpiry=Infinity;
+    for(const item of data.jobs){
+     const deadline=Date.parse(item?.valid_until);
+     if(!(deadline>Date.now())||!/^sha256:[a-f0-9]{64}$/.test(item?.receipt??'')||
+        !['reason','source','benefit','success'].every(k=>typeof item[k]==='string'&&item[k].trim()))
+      throw Error('UNVERIFIED_WORK_ROW');
+     firstExpiry=Math.min(firstExpiry,deadline);
+     const card=n('article','rx-shift-card');
+     card.append(n('h3','','Independently verified · Not authorized'),
+      n('p','',item.reason),
+      n('p','','Expected benefit: '+item.benefit),
+      n('p','','How success is checked: '+item.success));
+     const evidence=n('details','');
+     evidence.append(n('summary','','Evidence and verification'),n('p','',item.source),n('p','',item.receipt));
+     card.append(evidence);list.append(card);
+    }
+    results.replaceChildren(list);
+    timer=setTimeout(refresh,Math.min(2147483647,Math.max(0,firstExpiry-Date.now())));
+   }catch{
+    if(current===serial)results.textContent='Verified work is unavailable right now. No jobs were inferred.';
+   }
+  };
+  if(ready&&typeof MutationObserver==='function')
+   new MutationObserver(refresh).observe(ready,{attributes:true,attributeFilter:['style']});
+  window.addEventListener('pageshow',refresh);
+  void refresh();
  }
  // A single app-wide account state label. Only a verified server response
  // may mark the existing signed-in session as authenticated.

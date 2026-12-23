@@ -349,3 +349,9 @@ body.reality-unified-ui[data-reality-route="chat"] #realityChatCompactShiftState
  body.reality-unified-ui[data-reality-route="chat"] .rx-nav-rail{display:none!important;}
  body.reality-unified-ui[data-reality-route="chat"] main{width:100%!important;max-width:none!important;margin:0!important;padding:0!important;}
 }
+
+/* Customer Work does not expose the old discovery/catalog controls. */
+body[data-reality-route="work"] #workCenter,
+body.reality-unified-ui :is(#realityHomeWorkday,#realityEmployeeShiftPlanner){
+ display:none!important;
+}

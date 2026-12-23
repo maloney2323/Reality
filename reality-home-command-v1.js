@@ -41,8 +41,8 @@
   ['Home','/','⌂'],['Chat','/chat','▤'],
   ['Employees','/employees','♧'],
   ['Capabilities','/#realityCapabilities','◇'],
-  ['Work',null,'▣','realityHomeWorkday'],
-  ['Shifts',null,'▦','realityEmployeeShiftPlanner'],
+  ['Work','/work','▣'],
+  ['Shifts','/shifts','▦'],
   ['ROI & Drift','/value','▥'],['Receipts','/value','✓']
  ])rail.append(item(title,path,sym,target));
  const hero=el('header','rc-hero'),copy=el('div','rc-hero-copy');
@@ -77,7 +77,7 @@
   existing.click();
  });
  heroActions.append(findWorkNow,findWorkNote);
- copy.append(heroActions);
+ copy.append(a('See verified work','/work','rc-outline'));
  hero.append(copy);stage.append(hero);
  const stats=el('div','rc-stats'),metrics={};
  stats.setAttribute('aria-label','Operational evidence states');
@@ -99,7 +99,7 @@
  people.append(head('AI WORKFORCE · OWNER-SCOPED ROLES','Your AI workforce'));
  const discoverySummary=el('p','rc-discovery-summary',
   'Checking source-backed discovery across all eight roles…');
- people.append(discoverySummary);
+
  const capacity=el('p','rc-capacity',
   'Workload is evaluated against a hypothetical 40-hour-per-role reference, not actual scheduled employee hours.');
  const weekly=el('section','rc-weekly');
@@ -149,7 +149,7 @@
  const queueRows=el('div','rc-queue-rows');
  const workLink=a('Open source evidence & work planning','#realityHomeWorkday','rc-text-link');
  workLink.addEventListener('click',event=>{event.preventDefault();reveal('realityHomeWorkday');});
- queue.append(queueStatus,queueRows,workLink);stage.append(queue);
+ queue.append(queueStatus,queueRows,workLink);
  const bottom=el('div','rc-pillars');
  for(const [x,y] of [
   ['Discover work','Source-linked'],
@@ -167,7 +167,7 @@
  for(const [label,path,sym,target] of [
   ['Home','/','⌂'],['Employees','/employees','♧'],
   ['Capabilities','/#realityCapabilities','◇'],
-  ['Work',null,'▣','realityHomeWorkday'],['ROI','/value','▥'],['Chat','/chat','▤']
+  ['Work','/work','▣'],['ROI','/value','▥'],['Chat','/chat','▤']
  ])mobile.append(item(label,path,sym,target));
  document.body.append(mobile);
  document.body.classList.add('reality-home-command-ready');
