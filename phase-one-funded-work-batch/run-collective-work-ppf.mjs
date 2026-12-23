@@ -5,9 +5,9 @@ const unverified=(status)=>({status,execution_authorized:false,job_readiness_ver
 // Calls the existing PPF review with a new evidence packet, not new reasoning
 // rules. The caller provides native exact scope readback, never a queue claim.
 export function bindCollectiveWorkPpf({
- readNativeSnapshot,invokePermit,inspect,existingPpfReview,apiKey,fetchImpl=fetch
+ readNativeSnapshot,invokePermit,inspect,validateDecision,existingPpfReview,apiKey,fetchImpl=fetch
 }={}){
- if([readNativeSnapshot,invokePermit,inspect,existingPpfReview].some(f=>typeof f!=='function')||
+ if([readNativeSnapshot,invokePermit,inspect,validateDecision,existingPpfReview].some(f=>typeof f!=='function')||
     typeof apiKey!=='string'||!apiKey.trim())return null;
  return async currentScope=>{
   const snapshot=await readNativeSnapshot(currentScope);
@@ -22,8 +22,11 @@ export function bindCollectiveWorkPpf({
   if(!transport)return unverified('COLLECTIVE_FUNDED_SCOPE_NOT_ADMITTED');
   // The existing workflow may propose lines of inquiry. Never route its prose
   // or index-page citations to a verifier or an execution action.
-  const advisory=await existingPpfReview({evidence:packet.evidence,...packet.model_options,
+  const candidate=await existingPpfReview({evidence:packet.evidence,...packet.model_options,
    model:'gpt-5.4-2026-03-05',apiKey,fetchImpl:transport});
+  if(!candidate||!Array.isArray(candidate.findings)||Object.hasOwn(candidate,'pre_shift_proposal'))
+   return unverified('COLLECTIVE_ADVISORY_NOT_AVAILABLE');
+  const advisory=validateDecision(candidate,id=>packet.evidence.some(row=>row.id===id));
   if(!advisory||typeof advisory!=='object'||Array.isArray(advisory)||Object.hasOwn(advisory,'pre_shift_proposal')||
      Object.hasOwn(advisory,'execution_authorized')||Object.hasOwn(advisory,'job_readiness_verified')||
      Buffer.byteLength(JSON.stringify(advisory),'utf8')>24000)
