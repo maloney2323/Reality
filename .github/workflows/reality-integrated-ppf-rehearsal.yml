@@ -1,0 +1,28 @@
+name: Rehearse guarded PPF handoffs against the exact installed code
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-ppf-integrated-qualification/**, .github/workflows/reality-integrated-ppf-rehearsal.yml]
+permissions:
+  contents: read
+jobs:
+  provider-free:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9f63f21fd8c0ca56c062e27af4ea1cfa72af5ad2
+          path: qualified-runtime
+          persist-credentials: false
+      - run: |
+          test "$(git -C qualified-runtime rev-parse HEAD)" = 9f63f21fd8c0ca56c062e27af4ea1cfa72af5ad2
+          for f in phase-one-ppf-integrated-qualification/src/*; do node --check "$f"; done
+          env -i PATH="$PATH" REALITY_PPF_TEST_TRIGGER=qualified-runtime/src/reality-governed-auto-trigger-v1.0.js node --test \
+           phase-one-funded-output/funded-output.test.mjs \
+           phase-one-funded-ppf-input/collective-packet-route-binding.test.mjs \
+           phase-one-funded-ppf-input/member-page-parity.test.mjs \
+           phase-one-funded-ppf-context/funded-ppf-context.test.mjs
