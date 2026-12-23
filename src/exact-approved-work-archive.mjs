@@ -83,7 +83,7 @@ export function bindExactApprovedWorkArchive({
 
 const queueTopic='reality-universe-external-evidence-v1';
 const wakeKind='APPROVED_EXACT_WORK_BATCH_WAKE';
-const stageStates=new Set(['ARCHIVE_PREPARATION_PENDING','ARCHIVE_METADATA_STAGED','ARCHIVE_DISPATCH_PREPARED']);
+const stageStates=new Set(['ARCHIVE_PREPARATION_PENDING','ARCHIVE_METADATA_STAGED','ARCHIVE_DISPATCH_PREPARED','ARCHIVE_EXACT_SNAPSHOT_HOLD']);
 
 // First page of the *same* signed batch wake. A missing native owner approval
 // produces no source read and no stale dispatch. The durable staging/readback
@@ -107,10 +107,17 @@ export function bindExactApprovedWorkArchiveWake({
   let x=await readCurrentDispatchState(locator);
   if(!current(x))return result('ARCHIVE_WAKE_NOT_ADMITTED');
   const manifest=x.manifest_sha256;
+  if(x.status==='ARCHIVE_EXACT_SNAPSHOT_HOLD')return result('ARCHIVE_EXACT_SNAPSHOT_HOLD');
   if(x.status==='ARCHIVE_PREPARATION_PENDING'){
    // Pagination never has authority to open a first archive transfer.
    if(wake.after_event!==null)return result('ARCHIVE_WAKE_NOT_ADMITTED');
    const prep=await prepareArchive(locator);
+   if(prep?.status==='ARCHIVE_EXACT_SNAPSHOT_HOLD'){
+    x=await readCurrentDispatchState(locator);
+    if(!current(x)||x.manifest_sha256!==manifest||x.status!=='ARCHIVE_EXACT_SNAPSHOT_HOLD')
+     throw Error('EXACT_ARCHIVE_HOLD_NOT_DURABLE');
+    return result('ARCHIVE_EXACT_SNAPSHOT_HOLD');
+   }
    if(!noEffect(prep)||!['ARCHIVE_EXACT_METADATA_STAGED','ARCHIVE_EXACT_METADATA_ALREADY_STAGED'].includes(prep.status)||
     !sha.test(prep.archive_receipt_sha256??''))throw Error('EXACT_ARCHIVE_PREPARATION_RETRY_REQUIRED');
    x=await readCurrentDispatchState(locator);

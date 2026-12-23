@@ -66,6 +66,8 @@ export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNoti
   if(metadata?.topicName!==topic||!exact(wake))return notAdmitted();
   const a=await prepareApprovedArchive(wake,metadata);
   if(a?.status==='ARCHIVE_WAKE_NOT_ADMITTED')return notAdmitted();
+  if(a?.status==='ARCHIVE_EXACT_SNAPSHOT_HOLD'&&a.execution_authorized===false)
+   return {status:'EXACT_WORK_BATCH_HELD_FOR_EVIDENCE_RECONCILIATION',execution_authorized:false};
   if(!['ARCHIVE_SIGNED_DISPATCH_PREPARED','ARCHIVE_SIGNED_DISPATCH_ALREADY_PREPARED','ARCHIVE_SIGNED_DISPATCH_RECOVERED'].includes(a?.status)||
    a.execution_authorized!==false||!sha.test(a.archive_receipt_sha256??'')||!sha.test(a.dispatch_receipt_sha256??''))
    throw Error('EXACT_WORK_BATCH_ARCHIVE_DISPATCH_RECEIPT_REQUIRED');
