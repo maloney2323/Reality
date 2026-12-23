@@ -88,27 +88,8 @@ BEGIN
  ELSIF q->>'status'='SIGNED_FROZEN_WORK_ARCHIVE_UNAVAILABLE' THEN
   IF q->'archive_data_read' IS DISTINCT FROM 'false'::jsonb OR q?'members' OR q?'capability_valid_until'
    OR jsonb_typeof(q->'matched_count') IS DISTINCT FROM 'number'
-   OR coalesce(q->>'matched_count','')!~'^(0|[1-9][0-9]{0,2})
-   OR q->'archive_data_read' IS DISTINCT FROM 'true'::jsonb
-   OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR q?'capability_valid_until' THEN RETURN NULL; END IF;
-  IF jsonb_array_length(q->'members')<>128 THEN RETURN NULL; END IF;
- END IF;
- secret:=reality_internal.ppf_employee_delivery_secret_v1(d.vault_key_id);
- IF secret->>'purpose' IS DISTINCT FROM 'EXACT_BENCHMARK_WORK_ARCHIVE_V1'
- OR coalesce(secret->>'seed','')!~'^[0-9a-f]{64}$' THEN RETURN NULL; END IF;
- receipt:='sha256:'||encode(sha256(convert_to(q::text,'UTF8')),'hex');
- IF receipt IS DISTINCT FROM p_response->>'receipt_sha256' OR
-  (r.verified_response_sha256 IS NOT NULL AND r.verified_response_sha256 IS DISTINCT FROM receipt)
- THEN RETURN NULL; END IF;
- req:=reality_internal.work_archive_bridge_request_text_v1(r.phase,r.owner_id,r.inventory_sha256,
-  r.deployment_id,r.manifest_sha256,r.key_id,r.approval_receipt_sha256,r.nonce,r.expires);
- packet:=concat_ws(chr(10),'reality-work-archive-response-v1',req,receipt);
- signature:=encode(extensions.hmac(convert_to(packet,'UTF8'),decode(secret->>'seed','hex'),'sha256'),'hex');
- IF signature IS DISTINCT FROM p_response->>'mac' OR r.expires<=extract(epoch FROM clock_timestamp()) THEN RETURN NULL; END IF;
- RETURN jsonb_build_object('payload',q,'receipt_sha256',receipt);
-END $function$
-
-   OR (q->>'matched_count')::integer NOT BETWEEN 0 AND 127 THEN RETURN NULL; END IF;
+   OR coalesce(q->>'matched_count','')!~'^(0|[1-9][0-9]{0,2})$' THEN RETURN NULL; END IF;
+  IF (q->>'matched_count')::integer NOT BETWEEN 0 AND 127 THEN RETURN NULL; END IF;
  ELSE
   IF q?'matched_count' OR q->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_WORK_ARCHIVE_EXPORTED'
    OR q->'archive_data_read' IS DISTINCT FROM 'true'::jsonb
