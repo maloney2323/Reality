@@ -64,7 +64,7 @@ function fixture({withHistory=true,drift=false}={}){
  const run=bindFundedWorkAdaptive({
   stimulate:stimulateStandaloneUniverse,discoveryOnly:true,apiKey:'fixture',now:()=>at,
   invokePermit:noEgress,fetchImpl:noEgress,readFundedClaim:(_,d)=>discovery.readClaim(locator,d),
-  ledgerPorts:args=>discovery.ports({...args,locator}),selectExisting:noEgress,reviewDraftExisting:noEgress,
+  ledgerPorts:args=>discovery.ports({...args,locator}),selectExisting:noEgress,reviewDraftExisting:async()=>({status:'RETAIN'}),
   reviewExisting:async({evidence,universePPF})=>{
    reviewed++;
    assert.equal(evidence.length,withHistory?3:1);

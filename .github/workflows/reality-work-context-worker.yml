@@ -24,6 +24,7 @@ jobs:
           cp rehearsal/phase-one-work-context-worker/src/reality-governed-auto-trigger-v1.0.js baseline/src/
           REALITY_PPF_TEST_TRIGGER="$PWD/baseline/src/reality-governed-auto-trigger-v1.0.js" node --test rehearsal/phase-one-work-context-worker/combined.test.mjs
       - name: Verify passive SQL install and scoped provider permit grants
+        if: always()
         run: |
           docker run --rm --network none -v "$PWD/rehearsal:/fixture:ro" --entrypoint bash postgres:17 -ceu '
           install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
