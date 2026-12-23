@@ -28,6 +28,7 @@ CREATE FUNCTION reality_internal.validate_work_context_candidate_v1(
    AND (s.scope_id::text,s.scope_revision,s.grant_activated_at::text)=
        (p_candidate->>'scope_id',p_candidate->>'scope_revision',p_candidate->>'grant_activated_at')
    AND s.expires_at>clock_timestamp()
+   AND e.source_provider='reality-employee-work'
    AND p_candidate->>'receipt'~'^sha256:[0-9a-f]{64}$'
    AND CASE p_candidate->>'kind'
    WHEN 'HISTORICAL_JUDGMENT' THEN EXISTS (
@@ -38,6 +39,9 @@ CREATE FUNCTION reality_internal.validate_work_context_candidate_v1(
          (s.scope_id,s.scope_revision,s.grant_activated_at)
      AND CASE WHEN pg_input_is_valid(i.receipt->>'recorded_at','timestamp with time zone')
               THEN (i.receipt->>'recorded_at')::timestamptz<=p_before ELSE false END
+     AND i.receipt->>'experience_basis_sha256'='sha256:'||encode(sha256(convert_to(
+       reality_internal.read_ppf_verified_experiences_v1(p_owner,e.known_at,s.scope_id,s.scope_revision,
+        NULL,NULL,e.source_provider)::text,'UTF8')),'hex')
      AND NOT EXISTS (SELECT FROM reality_internal.external_universe_verdict_reconsideration_v1 x
                        WHERE x.decision_event_id=e.event_id))
    WHEN 'VERIFIED_LESSON' THEN EXISTS (
@@ -54,6 +58,10 @@ CREATE FUNCTION reality_internal.validate_work_context_candidate_v1(
       AND v.verifier_readback->>'receipt_sha256'=p_candidate->>'receipt'
       AND v.verifier_readback->>'source_ref'=a0.a->>'source_ref'
       AND v.verifier_readback->>'target_claim_sha256'=a0.a->>'target_claim_sha256'
+      AND EXISTS (SELECT FROM jsonb_array_elements(reality_internal.read_ppf_verified_experiences_v1(
+        p_owner,p_before,s.scope_id,s.scope_revision,NULL,NULL,e.source_provider)) ok(item)
+        WHERE ok.item#>>'{observation,observation_id}'=e.event_id::text
+        AND ok.item#>>'{verification,receipt_sha256}'=p_candidate->>'receipt')
       AND NOT EXISTS (SELECT FROM reality_internal.external_outcome_verdict_correction_v1 x
                       WHERE x.owner_id=p_owner AND x.target_event_id=e.event_id))
    ELSE false END)
