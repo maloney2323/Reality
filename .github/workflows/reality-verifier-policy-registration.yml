@@ -1,0 +1,25 @@
+name: Qualify verifier policy registration
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-verifier-policy-registration/**, .github/workflows/reality-verifier-policy-registration.yml]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run existing output boundary and passive staging in offline PostgreSQL
+        run: |
+          python3 phase-one-verifier-policy-registration/qualify.py >/tmp/verifier-qualification.sql
+          docker run --rm --network none -v "$PWD:/repo:ro" -v /tmp/verifier-qualification.sql:/fixture.sql:ro --entrypoint bash postgres:17 -ceu '
+            install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
+            gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+            gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
+            awk "/^DO .drift. BEGIN/{cut=1} !cut {print} /END .drift.;$/{cut=0}" /repo/phase-one-funded-output/isolate-funded-output.draft.sql >/tmp/funded-output-disposable-migration.sql
+            gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /fixture.sql
+          '
