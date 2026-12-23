@@ -54,21 +54,21 @@ CREATE FUNCTION reality_internal.ppf_experience_basis_v1(jsonb) RETURNS text LAN
 DO $exercise$
 DECLARE own uuid:=gen_random_uuid(); eid uuid:=gen_random_uuid(); claim uuid:=gen_random_uuid(); trial uuid:=gen_random_uuid();
  sid uuid:=gen_random_uuid(); t timestamptz:=clock_timestamp()-interval '2 minutes'; exp timestamptz:=clock_timestamp()+interval '1 hour';
- dep text:='dpl_WorkerFixture'; cap text:=repeat('a',64); cap_sha text:='sha256:'||encode(sha256(convert_to(cap,'UTF8')),'hex');
+ inv text:='sha256:'||repeat('5',64); appr text:='sha256:'||repeat('6',64); dep text:='dpl_WorkerFixture'; cap text:=repeat('a',64); cap_sha text:='sha256:'||encode(sha256(convert_to(cap,'UTF8')),'hex');
  ev text:='sha256:'||repeat('1',64); snap text:='sha256:'||repeat('2',64); req text:='sha256:'||repeat('3',64);
  p jsonb; out jsonb; pin text;
 BEGIN
- INSERT INTO reality_internal.isolate_work_backlog_batch_binding_v1 VALUES(own,'inv','man',dep,'ready',t,exp,NULL);
- INSERT INTO reality_internal.isolate_work_backlog_batch_consent_v1 VALUES(own,'inv',dep,'review','session','man','ready','approve',t,exp,NULL);
+ INSERT INTO reality_internal.isolate_work_backlog_batch_binding_v1 VALUES(own,inv,'man',dep,'ready',t,exp,NULL);
+ INSERT INTO reality_internal.isolate_work_backlog_batch_consent_v1 VALUES(own,inv,dep,'review','session','man','ready',appr,t,exp,NULL);
  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1 VALUES(trial,own,dep,cap_sha,t,exp,NULL);
- INSERT INTO reality_internal.isolate_work_batch_funded_v1 VALUES(own,'inv',dep,'approve','review',cap_sha,trial,100,0);
+ INSERT INTO reality_internal.isolate_work_batch_funded_v1 VALUES(own,inv,dep,appr,'review',cap_sha,trial,100,0);
  INSERT INTO reality_internal.fixture_scope VALUES(own,eid,ev,sid,'scope',t,exp);
  INSERT INTO reality_internal.external_business_observation_outbox_v1(owner_id,event_id,evidence_receipt_sha256,source_ref,known_at,source_provider,observation,provider_revision_sha256,effective_at)
  VALUES(own,eid,ev,'provider:reality-employee-work:fixture',t,'reality-employee-work','Exactly authorized fact.',ev,t);
  INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,snapshot_sha256,claim_id,claim_until,exact_evidence_checkpoint)
  VALUES(eid,snap,claim,exp,jsonb_build_object('status','UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED','evidence_receipt_sha256',ev,'snapshot_sha256',snap));
  p:=jsonb_build_object('claim_id',claim,'snapshot_sha256',snap);
- out:=public.reality_funded_discovery_step_v1('read',own,'inv',dep,'approve',cap_sha,eid,ev,p);
+ out:=public.reality_funded_discovery_step_v1('read',own,inv,dep,appr,cap_sha,eid,ev,p);
  pin:=out#>>'{ppf_context,context_sha256}';
  IF pin IS NULL OR out#>'{ppf_context,external_experiences}' IS DISTINCT FROM '[]'::jsonb
  OR out#>'{ppf_context,forecast_offer}' IS DISTINCT FROM 'null'::jsonb
@@ -78,7 +78,7 @@ BEGIN
  IF out->>'status' IS DISTINCT FROM 'WORK_BATCH_TOKEN_COUNT_ONLY' OR out->'model_call_allowed' IS DISTINCT FROM 'false'::jsonb
  THEN RAISE EXCEPTION 'exact context did not reach provider preflight'; END IF;
  IF public.reality_exact_work_member_context_permit_v1('preflight',cap,trial,own,dep,eid,ev,snap,claim,NULL,req,NULL,50,req) IS NOT NULL
- OR public.reality_funded_discovery_step_v1('read',own,'inv',dep,'approve',cap_sha,eid,ev,p||jsonb_build_object('ppf_context_sha256',req)) IS NOT NULL
+ OR public.reality_funded_discovery_step_v1('read',own,inv,dep,appr,cap_sha,eid,ev,p||jsonb_build_object('ppf_context_sha256',req)) IS NOT NULL
  THEN RAISE EXCEPTION 'substituted context admitted'; END IF;
  UPDATE reality_internal.isolate_work_backlog_batch_consent_v1 SET revoked_at=clock_timestamp() WHERE owner_id=own;
  IF public.reality_exact_work_member_context_permit_v1('preflight',cap,trial,own,dep,eid,ev,snap,claim,NULL,req,NULL,50,pin) IS NOT NULL

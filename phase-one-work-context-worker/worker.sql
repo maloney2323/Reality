@@ -49,7 +49,7 @@ BEGIN
  OR current_scope.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
 
  approved:=reality_internal.read_work_approved_context_candidates_v1(
-  p_owner,p_inventory,p_deployment,p_approval,anchor.known_at);
+  p_owner,p_inventory,p_deployment,p_approval,clock_timestamp());
  IF approved IS NULL THEN RETURN NULL; END IF;
  -- Match the ordinary inquiry's same live source scope and known-before
  -- rules. No lookup across original owners, revision grants, or expired
@@ -213,7 +213,7 @@ BEGIN
   IF p_phase='claim' AND v.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
    AND v.receipt->>'funded_discovery_approval_sha256'=p_approval
    AND coalesce(v.receipt->>'ppf_context_sha256','')~'^sha256:[0-9a-f]{64}$'
-   AND reality_internal.read_work_approved_context_candidates_v1(p_owner,p_inventory,p_deployment,p_approval,a.known_at) IS NOT NULL
+   AND reality_internal.read_work_approved_context_candidates_v1(p_owner,p_inventory,p_deployment,p_approval,clock_timestamp()) IS NOT NULL
   THEN RETURN jsonb_build_object('status','FUNDED_DISCOVERY_RECOVERED','receipt',v.receipt); END IF;
   RETURN NULL;
  END IF;
