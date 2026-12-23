@@ -92,6 +92,5 @@
   },
   "git": {
     "deploymentEnabled": false
-  },
-  "installCommand": "npm install && node scripts/reality-build-work-queue-check.mjs 43bb1819-841f-4008-bf99-3eab9f9246fb 1797995625"
+  }
 }

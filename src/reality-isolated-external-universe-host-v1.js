@@ -1,4 +1,5 @@
 import {bindIsolatedApprovedWorkBatchQueue} from './reality-isolated-approved-work-batch-queue-v1.js';
+import {bindVerifiedWorkArchiveQueue} from './bind-verified-work-archive-queue.mjs';
 import {bindIsolateWorkTransportProbe} from './reality-isolate-work-transport-probe-v1.mjs';
 import {bindIsolatedEmployeeSaveContinuation} from './reality-isolated-employee-save-continuation-v1.js';
 import {bindIsolatedExactEmployeeDelivery} from './reality-isolated-exact-employee-delivery-v1.js';
@@ -141,8 +142,9 @@ export async function configureIsolatedExternalUniverse({
    if(!employee)throw unavailable();
    if(env.REALITY_ISOLATE_SIGNED_WORK_BATCH_QUEUE==='1'){
     if(!exactEmployeeCheckpointOnly||!uuid.test(config.owner))throw unavailable();
-    approvedWorkBatch=bindIsolatedApprovedWorkBatchQueue({owner:config.owner,preview:env.VERCEL_DEPLOYMENT_ID,queue,
-     publishOriginal:employee.publish,readNotices:async wake=>{
+    const prepareApprovedArchive=bindVerifiedWorkArchiveQueue({env,owner:config.owner,db:employeeDb,fetchImpl,now});
+    if(prepareApprovedArchive)approvedWorkBatch=bindIsolatedApprovedWorkBatchQueue({owner:config.owner,preview:env.VERCEL_DEPLOYMENT_ID,queue,
+     prepareApprovedArchive,publishOriginal:employee.publish,readNotices:async wake=>{
       const response=await fetchImpl(employeeDb.url+'/rest/v1/rpc/reality_read_approved_archived_work_notices_v1',{
        method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3500),
        headers:{apikey:employeeDb.secretKey,authorization:'Bearer '+employeeDb.secretKey,'content-type':'application/json'},
@@ -152,7 +154,7 @@ export async function configureIsolatedExternalUniverse({
       if(!response?.ok)throw Error('EXACT_WORK_BATCH_NOTICE_PAGE_UNAVAILABLE');
       return response.json();
      }});
-    if(!approvedWorkBatch)throw unavailable();
+    if(env.REALITY_ISOLATE_EXACT_ARCHIVE_HANDOFF==='1'&&!approvedWorkBatch)throw unavailable();
     if(env.REALITY_ISOLATE_WORK_QUEUE_PROBE==='1')
      workTransportProbe=bindIsolateWorkTransportProbe({env,config,db:employeeDb,queue,fetchImpl,now})??undefined;
    }

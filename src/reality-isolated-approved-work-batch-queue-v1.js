@@ -9,9 +9,9 @@ const topic='reality-universe-external-evidence-v1';
 const route=['kind','owner_id','inventory_sha256','deployment_id','approval_receipt_sha256','after_event'];
 const notAdmitted=()=>({status:'EXACT_WORK_BATCH_WAKE_NOT_ADMITTED',execution_authorized:false});
 
-export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNotices,publishOriginal}={}){
+export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNotices,publishOriginal,prepareApprovedArchive}={}){
  if(!uuid.test(owner??'')||!deployment.test(preview??'')||typeof queue?.send!=='function'||
-  typeof readNotices!=='function'||typeof publishOriginal!=='function')return null;
+  typeof readNotices!=='function'||typeof publishOriginal!=='function'||typeof prepareApprovedArchive!=='function')return null;
  const exact=l=>l&&Object.keys(l).length===route.length&&route.every(k=>Object.hasOwn(l,k))&&
   l.kind===APPROVED_WORK_BATCH_WAKE_KIND&&l.owner_id===owner&&l.deployment_id===preview&&
   sha.test(l.inventory_sha256??'')&&sha.test(l.approval_receipt_sha256??'')&&
@@ -32,6 +32,11 @@ export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNoti
  };
  const deliverAuthenticated=async (wake,metadata)=>{
   if(metadata?.topicName!==topic||!exact(wake))return notAdmitted();
+  const a=await prepareApprovedArchive(wake,metadata);
+  if(a?.status==='ARCHIVE_WAKE_NOT_ADMITTED')return notAdmitted();
+  if(!['ARCHIVE_SIGNED_DISPATCH_PREPARED','ARCHIVE_SIGNED_DISPATCH_ALREADY_PREPARED','ARCHIVE_SIGNED_DISPATCH_RECOVERED'].includes(a?.status)||
+   a.execution_authorized!==false||!sha.test(a.archive_receipt_sha256??'')||!sha.test(a.dispatch_receipt_sha256??''))
+   throw Error('EXACT_WORK_BATCH_ARCHIVE_DISPATCH_RECEIPT_REQUIRED');
   const list=await readNotices(wake);
   if(!Array.isArray(list)||list.length>8)throw Error('EXACT_WORK_BATCH_NOTICE_PAGE_UNCONFIRMED');
   let last=wake.after_event??'';
