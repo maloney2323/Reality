@@ -1,3 +1,4 @@
+import {exactBacklogBatchConsent} from '../../src/reality-isolate-work-backlog-batch-consent-v1.js';
 import {ordinaryChatConsent,trialChatRoute} from '../../src/reality-isolate-ordinary-chat-v1.js';
 import {readOwnerDiscoveryHolds} from '../../src/reality-owner-discovery-hold-v1.js';
 import {githubOwnerTrialConsent,githubOwnerTrialFirstPublish,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
@@ -208,6 +209,20 @@ export default async function handler(req,res){
     session,db:resolvePrivateConversationDatabase(session),fingerprint:review.scope_fingerprint,mode:'read',call:shiftRpc
    }).catch(()=>null):null;
    return res.status(200).json({ok:true,github_trial_review:review,github_first_capture:capture});
+  }
+  if(req.query?.backlog_batch_consent!==undefined){
+   const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
+   const same=req.headers?.['sec-fetch-site']!=='cross-site';
+   const reading=req.method==='GET'&&same;
+   const post=req.method==='POST'&&same&&origin!==null&&req.headers?.origin===origin&&
+     /^application\/json(?:;|$)/i.test(req.headers['content-type']??'')&&
+     Object.keys(req.body??{}).sort().join(',')==='action,scope_fingerprint'&&['approve','revoke'].includes(req.body.action);
+   if(req.query.backlog_batch_consent!=='1'||Object.keys(req.query).length!==1||(!reading&&!post))
+    fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+   const batch=await exactBacklogBatchConsent({session,db:resolvePrivateConversationDatabase(session),call:shiftRpc,
+    action:reading?'read':req.body.action,fingerprint:reading?null:req.body.scope_fingerprint});
+   if(!batch)fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+   return res.status(200).json({ok:true,batch});
   }
   const ppfTrial=readPpfOpenAiTrial();
   const githubTrialOnly=process.env.REALITY_ISOLATE_GITHUB_DISCOVERY==='1';

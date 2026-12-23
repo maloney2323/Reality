@@ -480,6 +480,68 @@
   }catch{if(current())clearGithubReview();}
   finally{if(githubReviewRead?.generation===generation)githubReviewRead=null;}
  };
+ const batchReview=node('article','bubble bot rx-owner-incident');
+ batchReview.id='realityBacklogBatchReview';
+ let batchGeneration=0,batchPending=false;
+ const clearBatch=()=>{batchGeneration++;batchReview.remove();batchReview.replaceChildren();};
+ new MutationObserver(()=>{if(!isSigned())clearBatch();}).observe(signed,{attributes:true,attributeFilter:['style']});
+ async function showBacklogBatchReview(){
+  if(!isSigned()||!isChat()||batchPending||document.visibilityState==='hidden'||
+     new URL(location.href).searchParams.get('backlog_review')!=='1')return;
+  const id=window.realityActiveConversationId?.();
+  const generation=++batchGeneration;
+  const current=()=>generation===batchGeneration&&id===window.realityActiveConversationId?.()&&isSigned()&&isChat();
+  const path='/api/reality/personal-chat?backlog_batch_consent=1';
+  const decode=async response=>{
+   const b=response.ok?(await response.json())?.batch:null;
+   return b?.read_only===true&&b.independent_verification_in_scope===true&&
+    ['model_spend_authorized','job_started','shift_authorized','installation_authorized','external_writes_authorized'].every(k=>b[k]===false)&&
+    Number.isSafeInteger(b.finding_count)&&b.finding_count>0&&b.finding_count<=1000&&
+    Number.isSafeInteger(b.source_count)&&b.source_count>0&&b.source_count<=b.finding_count&&
+    b.max_read_intents===2*b.finding_count&&/^sha256:[0-9a-f]{64}$/.test(b.scope_fingerprint??'')&&
+    ['BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION','BACKLOG_READ_ONLY_REVIEW_READY','BACKLOG_READ_ONLY_CONSENT_RECORDED','BACKLOG_READ_ONLY_CONSENT_REVOKED'].includes(b.status)?b:null;
+  };
+  const render=b=>{
+   if(!current()||!b)return;
+   const ready=b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
+   const approved=b.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED'&&Date.parse(b.consent_expires_at)>Date.now();
+   const info=node('p','rx-owner-incidents-caption',ready?'Ready for your read-only decision.':
+    approved?'Read-only consent saved. This receipt does not say processing has started.':
+    b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
+    'Not ready for approval: the batch evidence and verifier connection must be confirmed first.');
+   batchReview.replaceChildren(node('strong','','Reality · Backlog investigation review'),
+    node('p','',b.finding_count+' pinned findings across '+b.source_count+' sources. Settled work will not be replayed.'),
+    node('p','','Read-only review of pinned repository evidence and owner records, with independent verification. Up to '+b.max_read_intents+' scoped read intents; no OpenAI spend, job, shift, installation, or repository write.'),
+    info);
+   if(batchReview.parentNode!==thread)thread.append(batchReview);
+   if(!ready&&!approved)return;
+   const button=node('button','rx-owner-incidents-refresh',ready?'Approve this read-only batch':'Withdraw batch approval');
+   button.type='button';
+   button.addEventListener('click',async()=>{
+    if(!current()||batchPending||document.visibilityState==='hidden'||
+       Date.now()>=Date.parse(ready?b.binding_expires_at:b.consent_expires_at))return;
+    batchPending=true;button.disabled=true;
+    try{
+     const result=await decode(await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'content-type':'application/json'},signal:AbortSignal.timeout(12000),
+      body:JSON.stringify({action:ready?'approve':'revoke',scope_fingerprint:b.scope_fingerprint})}));
+     if(!result||result.inventory_sha256!==b.inventory_sha256||result.scope_fingerprint!==b.scope_fingerprint)
+      throw Error('BATCH_REVIEW_NOT_CONFIRMED');
+     render(result);
+    }catch{if(current())info.textContent='The decision could not be confirmed. Nothing is assumed to have started.';}
+    finally{batchPending=false;button.disabled=false;}
+   });
+   batchReview.append(button);
+  };
+  try{render(await decode(await fetch(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)})));}
+  catch{if(current())clearBatch();}
+ }
+ window.addEventListener('reality:private-session-ready',()=>void showBacklogBatchReview());
+ window.addEventListener('reality:saved-chat-readback',()=>void showBacklogBatchReview());
+ window.addEventListener('reality:chat-work-opened',()=>void showBacklogBatchReview());
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void showBacklogBatchReview();});
+ void showBacklogBatchReview();
+
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
