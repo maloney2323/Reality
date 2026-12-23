@@ -25,10 +25,26 @@ export function verifiedWorkRows(p,owner,now=Date.now()){
  }
  return jobs;
 }
+export function verifiedRecovery(r){
+ if(r?.execution_authorized!==false)throw Error('UNVERIFIED_RECOVERY_READBACK');
+ if(r.status==='NO_EXACT_WORK_RECOVERY_HOLD')return null;
+ if(r.status!=='EXACT_WORK_RECOVERY_NEEDS_RECONCILIATION'||
+    !Number.isSafeInteger(r.matched_count)||r.matched_count<0||r.matched_count>=128||
+    !Number.isSafeInteger(r.unmatched_count)||r.matched_count+r.unmatched_count!==128||
+    r.finding_count!==128||r.original_approval_recorded!==true||typeof r.original_approval_current!=='boolean'||
+    r.can_continue_with_updated_evidence!==false||r.can_split_batch!==false||r.updated_scope_review_ready!==false||
+    r.next_action!=='RECONCILE_EXACT_CHANGED_MEMBERS_AND_PREPARE_REVIEW'||
+    typeof r.model_reservation_recorded!=='boolean')throw Error('UNVERIFIED_RECOVERY_READBACK');
+ return {status:r.status,matched_count:r.matched_count,unmatched_count:r.unmatched_count,finding_count:r.finding_count,
+    original_approval_current:r.original_approval_current,updated_scope_review_ready:false,
+    model_reservation_recorded:r.model_reservation_recorded,execution_authorized:false};
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
  if(req.method!=='GET')return res.status(405).setHeader('Allow','GET').json({ok:false});
- if(Object.keys(req.query??{}).length)return res.status(400).json({ok:false});
+ const selectors=Object.keys(req.query??{});
+ const recovery=selectors.length===1&&req.query.view==='discovery-recovery';
+ if(!recovery&&selectors.length)return res.status(400).json({ok:false});
  const env=process.env;
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==project)return res.status(403).json({ok:false});
@@ -39,6 +55,10 @@ export default async function handler(req,res){
   const db=shiftDatabase(env);
   if(db.project!==project||db.url!==s.config?.url||db.url!=='https://'+project+'.supabase.co')
    return res.status(403).json({ok:false});
+  if(recovery){
+   const r=await shiftRpc(db,'reality_read_owner_exact_work_recovery_v1',{p_owner:s.user_id});
+   return res.status(200).json({ok:true,recovery:verifiedRecovery(r),execution_authorized:false});
+  }
   const packet=await shiftRpc(db,'reality_read_owner_current_pre_shift_acts_v1',{p_owner:s.user_id});
   return res.status(200).json({ok:true,jobs:verifiedWorkRows(packet,s.user_id),execution_authorized:false});
  }catch{return res.status(503).json({ok:false});}

@@ -480,6 +480,36 @@
   }catch{if(current())clearGithubReview();}
   finally{if(githubReviewRead?.generation===generation)githubReviewRead=null;}
  };
+ // This signed hold readback is independent of the approval form and never grants authority.
+ const recoveryNotice=node('article','bubble bot rx-owner-incident');
+ recoveryNotice.id='realityExactDiscoveryRecovery';
+ let recoveryEpoch=0;
+ const loadRecoveryNotice=async()=>{
+  const epoch=++recoveryEpoch;
+  recoveryNotice.remove();
+  if(signed.style.display!=='block')return;
+  try{
+   const r=await fetch('/api/reality/personal-verified-work?view=discovery-recovery',{
+    credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5500)
+   });
+   const v=r.ok?await r.json():null;
+   const h=v?.recovery;
+   if(epoch!==recoveryEpoch||signed.style.display!=='block'||
+      v?.ok!==true||v.execution_authorized!==false||h?.execution_authorized!==false||
+      h.status!=='EXACT_WORK_RECOVERY_NEEDS_RECONCILIATION'||h.updated_scope_review_ready!==false||
+      !Number.isSafeInteger(h.matched_count)||h.matched_count<0||h.matched_count>=128||
+      !Number.isSafeInteger(h.unmatched_count)||h.matched_count+h.unmatched_count!==128)return;
+   recoveryNotice.replaceChildren(node('strong','','Reality · Discovery paused'),
+    node('p','rx-owner-incidents-caption',h.matched_count+' findings still match the approved evidence. '+h.unmatched_count+
+    ' need reconciliation. The original investigation is preserved.'),
+    node('p','rx-owner-incidents-caption','The updated evidence is not covered by the original approval. No action is needed from you until Reality can present the revised scope.'));
+   thread.append(recoveryNotice);
+  }catch{/* A failed read never creates or replaces an approval. */}
+ };
+ new MutationObserver(()=>{void loadRecoveryNotice();})
+  .observe(signed,{attributes:true,attributeFilter:['style']});
+ window.addEventListener('pageshow',()=>{void loadRecoveryNotice();});
+ void loadRecoveryNotice();
  const batchReview=node('article','bubble bot rx-owner-incident');
  batchReview.id='realityBacklogBatchReview';
  let batchGeneration=0,batchPending=false;
