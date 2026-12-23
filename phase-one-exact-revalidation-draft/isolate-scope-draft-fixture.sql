@@ -87,33 +87,12 @@ BEGIN
    IF jsonb_typeof(q->'missing_original_member_hashes') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
    IF jsonb_array_length(q->'missing_original_member_hashes')<>128-(q->>'matched_count')::integer
     OR EXISTS(SELECT FROM jsonb_array_elements_text(q->'missing_original_member_hashes') z(v)
-     WHERE coalesce(z.v,'')!~'^sha256:[a-f0-9]{64}
- ELSE
-  IF q?'matched_count' OR q?'missing_original_member_hashes' OR q->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_WORK_ARCHIVE_EXPORTED'
-   OR q->'archive_data_read' IS DISTINCT FROM 'true'::jsonb
-   OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR q?'capability_valid_until' THEN RETURN NULL; END IF;
-  IF jsonb_array_length(q->'members')<>128 THEN RETURN NULL; END IF;
- END IF;
- secret:=reality_internal.ppf_employee_delivery_secret_v1(d.vault_key_id);
- IF secret->>'purpose' IS DISTINCT FROM 'EXACT_BENCHMARK_WORK_ARCHIVE_V1'
- OR coalesce(secret->>'seed','')!~'^[0-9a-f]{64}$' THEN RETURN NULL; END IF;
- receipt:='sha256:'||encode(sha256(convert_to(q::text,'UTF8')),'hex');
- IF receipt IS DISTINCT FROM p_response->>'receipt_sha256' OR
-  (r.verified_response_sha256 IS NOT NULL AND r.verified_response_sha256 IS DISTINCT FROM receipt)
- THEN RETURN NULL; END IF;
- req:=reality_internal.work_archive_bridge_request_text_v1(r.phase,r.owner_id,r.inventory_sha256,
-  r.deployment_id,r.manifest_sha256,r.key_id,r.approval_receipt_sha256,r.nonce,r.expires);
- packet:=concat_ws(chr(10),'reality-work-archive-response-v1',req,receipt);
- signature:=encode(extensions.hmac(convert_to(packet,'UTF8'),decode(secret->>'seed','hex'),'sha256'),'hex');
- IF signature IS DISTINCT FROM p_response->>'mac' OR r.expires<=extract(epoch FROM clock_timestamp()) THEN RETURN NULL; END IF;
- RETURN jsonb_build_object('payload',q,'receipt_sha256',receipt);
-END $function$
-)
+     WHERE coalesce(z.v,'')!~'^sha256:[a-f0-9]{64}$')
     OR (SELECT count(DISTINCT z.v) FROM jsonb_array_elements_text(q->'missing_original_member_hashes') z(v))
        <>jsonb_array_length(q->'missing_original_member_hashes') THEN RETURN NULL; END IF;
   END IF;
  ELSE
-  IF q?'matched_count' OR q->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_WORK_ARCHIVE_EXPORTED'
+  IF q?'matched_count' OR q?'missing_original_member_hashes' OR q->>'status' IS DISTINCT FROM 'SIGNED_FROZEN_WORK_ARCHIVE_EXPORTED'
    OR q->'archive_data_read' IS DISTINCT FROM 'true'::jsonb
    OR jsonb_typeof(q->'members') IS DISTINCT FROM 'array' OR q?'capability_valid_until' THEN RETURN NULL; END IF;
   IF jsonb_array_length(q->'members')<>128 THEN RETURN NULL; END IF;
