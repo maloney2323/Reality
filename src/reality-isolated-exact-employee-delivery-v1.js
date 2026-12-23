@@ -97,5 +97,27 @@ export function bindIsolatedExactEmployeeDelivery({config,auth,db,fetchImpl,queu
   }
   return null;
  };
- return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue,invokeSave});
+ // Called only by the existing queue after the native cleaned advisory is
+ // recorded or recovered. The native stage resolves the proposal and exact
+ // authority itself; the wake supplies neither a plan nor a verifier result.
+ const stagePreShiftTarget=async notice=>{
+  if(until<=now()||notice?.owner_id!==owner||!uuid.test(notice?.event_id??'')||
+   Object.keys(notice).length!==2)return null;
+  const response=await fetchImpl(auth.url+'/rest/v1/rpc/reality_stage_isolate_pre_shift_verifier_target_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_owner:owner,p_event:notice.event_id})
+  });
+  if(!response?.ok)throw Error('EXACT_PRE_SHIFT_TARGET_LEDGER_UNAVAILABLE');
+  const receipt=await response.json();
+  if(receipt===null)return null;
+  if(receipt?.status!=='EXACT_PRE_SHIFT_VERIFIER_TARGET_STAGED'||receipt.event_id!==notice.event_id||
+    !uuid.test(receipt.target_event_id??'')||receipt.target_event_id===notice.event_id||
+    !sha.test(receipt.target_evidence_receipt_sha256??'')||!sha.test(receipt.basis_sha256??'')||
+    receipt.verification_pending!==true||receipt.independently_qualified!==false||
+    receipt.new_source_access_authorized!==false||receipt.execution_authorized!==false||receipt.installation_authorized!==false)
+   throw Error('EXACT_PRE_SHIFT_TARGET_RECEIPT_UNCONFIRMED');
+  return receipt;
+ };
+ return Object.assign((phase,payload)=>phases.has(phase)?invokeEmployee(phase,payload):null,{publish,enqueue,invokeSave,stagePreShiftTarget});
 }

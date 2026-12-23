@@ -380,7 +380,7 @@ function courseKey(s){
 }
 export function validateStandaloneUniverseDecision(answer,validId){
  if(!answer||!Object.hasOwn(answer,'findings'))return validateEvidenceOnlyInquiryDecision(answer,validId);
- const {findings,conditional_courses:courses,inquiry_questions:questions,...base}=answer;
+ const {findings,conditional_courses:courses,inquiry_questions:questions,pre_shift_proposal:proposal,...base}=answer;
  const decision=validateEvidenceOnlyInquiryDecision(base,validId);
  if(!decision||!Array.isArray(findings)||findings.length>2)return null;
  const exact='evidence_ids,finding,kind,reconsider_if';
@@ -413,6 +413,29 @@ export function validateStandaloneUniverseDecision(answer,validId){
    ...(Object.hasOwn(row,'temporal_links')?{temporal_links:Object.freeze(links)}:{})}));
  }
  const result={...decision,findings:Object.freeze(clean)};
+ if(proposal!=null){
+  const stage=proposal?.decision;
+  const keys=['decision','evidence_ids','reason','uncertainty','valid_until','reconsider_when'];
+  const limits={success_test:650,failure_condition:650,verification_source_ref:264,authority_required:400,expected_cost:400,expected_benefit:400};
+  if(!['ACT','DEFER','HOLD','NO_ACTION'].includes(stage)||!boundedText(proposal.reason,1,800)||
+     !boundedText(proposal.uncertainty,1,800)||!boundedText(proposal.reconsider_when,1,650)||
+     typeof proposal.valid_until!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(proposal.valid_until)||
+     !Number.isFinite(Date.parse(proposal.valid_until))||
+     !Array.isArray(proposal.evidence_ids)||!proposal.evidence_ids.includes('evidence_1')||
+     new Set(proposal.evidence_ids).size!==proposal.evidence_ids.length||
+     !proposal.evidence_ids.every(id=>decision.evidence_ids.includes(id))||
+     Object.keys(proposal).sort().join(',')!==(stage==='ACT'?[...keys,'execution_plan']:keys).sort().join(','))return null;
+  if(stage==='ACT'){
+   const plan=proposal.execution_plan;
+   if(decision.mode!=='defer'||clean.length===0||!plan||
+      Object.keys(plan).sort().join(',')!==Object.keys(limits).sort().join(',')||
+      !Object.keys(limits).every(k=>boundedText(plan[k],1,limits[k]))||
+      !/^provider:[a-z][a-z0-9-]{1,63}:[^\u0000-\u0020]{2,200}$/.test(plan.verification_source_ref))return null;
+  }
+  result.pre_shift_proposal=Object.freeze({decision:stage,evidence_ids:Object.freeze([...proposal.evidence_ids]),
+   reason:proposal.reason,uncertainty:proposal.uncertainty,valid_until:proposal.valid_until,
+   reconsider_when:proposal.reconsider_when,...(stage==='ACT'?{execution_plan:Object.freeze({...proposal.execution_plan})}:{})});
+ }
  if(Object.hasOwn(answer,'conditional_courses')){
   if(decision.mode!=='suggest'||!courses||
     Object.keys(courses).sort().join(',')!=='evidence_ids,if_confirmed,if_not_confirmed'||

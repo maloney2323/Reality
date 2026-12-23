@@ -804,7 +804,7 @@ export async function readExactUniverseInquiryEvidence({
 }
 
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,claimReconsideration,recheckReconsideration,reviewDraft,admitReasoning,review,selectEvidence,readFreshEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,recheckReconsideration,reviewDraft,admitReasoning,review,selectEvidence,readFreshEvidence,enablePreShiftWorkFormation=false,now=Date.now
 }={}){
  let recordOnly=false;
  const hold=status=>Object.freeze({status,execution_authorized:false,...(recordOnly?{record_check_only:true}:{})});
@@ -1124,7 +1124,10 @@ export async function stimulateStandaloneUniverse({
   amend_the_decision_not_history:true,execution_authorized:false
  };
  const currentCaseEvidenceIds=[rows[0].id,...(selected?[rows[result.anchorCount].id]:[])];
+ const mayProposeWork=enablePreShiftWorkFormation===true&&!result.forecastOffer&&
+  scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'&&/^provider:reality-employee-work:[a-f0-9]{64}$/.test(scope.source_ref);
  const context={evidence:rows,universePPF:{...ppf,evidence_horizons:evidenceHorizons},standalone:true,
+  ...(mayProposeWork?{preShiftWorkFormation:true}:{}),
   ...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{preserveCourses:true}:{}),
   ...(result.forecastOffer?{forecastOffer:result.forecastOffer}:{})};
  const validId=id=>rows.some(row=>row.id===id);
@@ -1135,6 +1138,7 @@ export async function stimulateStandaloneUniverse({
   forecastProposal=null;
   if(!output||typeof output!=='object'||Array.isArray(output))return null;
   const {forecast,...advisory}=output;
+  if(!mayProposeWork&&Object.hasOwn(advisory,'pre_shift_proposal'))return null;
   const decision=validateStandaloneUniverseDecision(advisory,validId);
   if(decision&&!hasCurrentCausalDecisionBasis(decision,evidenceHorizons,currentCaseEvidenceIds))return null;
   if(result.forecastOffer&&forecast!=null){

@@ -1,3 +1,4 @@
+import {APPROVED_WORK_BATCH_WAKE_KIND} from './reality-isolated-approved-work-batch-queue-v1.js';
 import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {EMPLOYEE_SAVE_KIND} from './reality-isolated-employee-save-continuation-v1.js';
 import {EMPLOYEE_PUBLICATION_KIND} from './reality-isolated-exact-employee-delivery-v1.js';
@@ -10,12 +11,17 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,stagePreShiftTarget,approvedWorkBatch,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
  if(independentlyAdmitWork&&!exactEmployeeCheckpointOnly)throw Error('SHARED_QUEUE_REQUIRES_EVIDENCE_ONLY_WORK');
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
  return queue.handleNodeCallback(async(delivery,metadata)=>{
+  if(delivery?.kind===APPROVED_WORK_BATCH_WAKE_KIND){
+   if(typeof approvedWorkBatch?.deliverAuthenticated!=='function')
+    return {status:'EXACT_WORK_BATCH_WAKE_NOT_ADMITTED',execution_authorized:false};
+   return approvedWorkBatch.deliverAuthenticated(delivery,metadata);
+  }
   if(metadata?.topicName===EXTERNAL_UNIVERSE_EVIDENCE_TOPIC&&delivery?.kind===EMPLOYEE_SAVE_KIND){
    if(typeof employeeSaveContinuation?.deliverAuthenticated!=='function')
     return {status:'EMPLOYEE_SAVE_NOT_ADMITTED',execution_authorized:false};
@@ -62,6 +68,7 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
   const invoke=(phase,scope)=>invokeLedger(phase,correction?{...scope,affected_event_id}:scope);
   let exactCheckpoint=null;
   const advisory=await stimulateStandaloneUniverse({delivery:wake,now,review,admitReasoning,selectEvidence,readFreshEvidence,
+   enablePreShiftWorkFormation:workWake&&typeof stagePreShiftTarget==='function',
    ...(draftReview?{reviewDraft:draftReview.review,claimReconsideration:draftReview.claim,recheckReconsideration:draftReview.current}:{}),
    claimExact:async scope=>{
     const receipt=await invoke('claim',scope);
@@ -108,10 +115,15 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
      // This path is evidence staging. Never supply it to a model or a standing trigger.
      return null;
     }
-    return laborCheckpointOnly?null:receipt;
+    // A same-original, already saved Work advisory can be checked by the
+    // existing receipt validator, even in the shared evidence-only lane.
+    // A lease is never passed through this exception.
+    if(laborCheckpointOnly&&!(workWake&&typeof stagePreShiftTarget==='function'&&
+     receipt?.status==='UNIVERSE_WAKE_DECISION_RECORDED'))return null;
+    return receipt;
    },
-   readExact:request=>invoke('read',request),
-   recordExact:({decision,...request})=>invoke('record',{...request,decision_text:JSON.stringify(decision)})});
+   readExact:request=>laborCheckpointOnly?null:invoke('read',request),
+   recordExact:({decision,...request})=>laborCheckpointOnly?null:invoke('record',{...request,decision_text:JSON.stringify(decision)})});
   if(exactCheckpoint)return exactCheckpoint;
   // No additional inquiry on an inventory record check or its redelivery.
   if(correction||advisory.record_check_only)return advisory;
@@ -122,6 +134,16 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
   // A downstream outage is retried on this same delivery, which now
   // recovers the existing advisory instead of sending the model again.
   let downstreamError=null;
+  if(recorded&&workWake&&typeof stagePreShiftTarget==='function'){
+   try{await stagePreShiftTarget({owner_id:wake.owner_id,event_id:wake.event_id});}
+   catch(error){downstreamError=error;}
+  }
+  // Mixed admission doesn't let a recovered Work receipt borrow GitHub
+  // review, fresh-read, or standing schedule authority.
+  if(laborCheckpointOnly){
+   if(downstreamError)throw downstreamError;
+   return advisory;
+  }
   if(recorded&&typeof judgeVerifierRecheck==='function'){
    try{await dispatchGovernedVerifierRechecks({delivery:wake,invokeLedger,publish:(notice,options)=>
     queue.send(EXTERNAL_UNIVERSE_EVIDENCE_TOPIC,notice,options)});}

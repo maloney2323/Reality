@@ -219,9 +219,27 @@ export default async function handler(req,res){
      Object.keys(req.body??{}).sort().join(',')==='action,scope_fingerprint'&&['approve','revoke'].includes(req.body.action);
    if(req.query.backlog_batch_consent!=='1'||Object.keys(req.query).length!==1||(!reading&&!post))
     fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+   const approve=post&&req.body.action==='approve';
+   // Ensure a same-Preview authenticated host can accept the signed wake
+   // before recording approval; revoke remains callable even during outage.
+   let host=null;
+   if(approve){
+    const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
+    host=await configureIsolatedExternalUniverse().catch(()=>null);
+    if(typeof host?.enqueueApprovedWorkBatch!=='function')fail('BACKLOG_BATCH_SIGNED_TRANSPORT_NOT_READY',409);
+   }
    const batch=await exactBacklogBatchConsent({session,db:resolvePrivateConversationDatabase(session),call:shiftRpc,
     action:reading?'read':req.body.action,fingerprint:reading?null:req.body.scope_fingerprint});
    if(!batch)fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+   if(approve){
+    // The exact approval is idempotent; retrying the same request recovers
+    // the same receipt and deterministic wake, without a second authority.
+    let sent;
+    try{sent=await host.enqueueApprovedWorkBatch({owner_id:session.user_id,
+     inventory_sha256:batch.inventory_sha256,approval_receipt_sha256:batch.receipt});}catch{/* durable exact receipt retained */}
+    if(sent?.status!=='EXACT_WORK_BATCH_WAKE_SUBMITTED'||sent.execution_authorized!==false)
+     fail('BACKLOG_BATCH_APPROVAL_RECORDED_WAKE_UNCONFIRMED',503);
+   }
    return res.status(200).json({ok:true,batch});
   }
   const ppfTrial=readPpfOpenAiTrial();
