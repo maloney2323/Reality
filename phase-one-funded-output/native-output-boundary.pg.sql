@@ -85,20 +85,20 @@ CREATE FUNCTION public.reality_read_current_funded_work_wake_v1(uuid,text,text,t
  AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()
  $wake$;
 \i /tmp/funded-output-disposable-migration.sql
-CREATE FUNCTION pg_temp.record_payload(dec jsonb,basis text,claim uuid,snapshot text)
+CREATE FUNCTION pg_temp.record_payload(decision_arg jsonb,basis text,claim uuid,snapshot text)
 RETURNS jsonb LANGUAGE sql AS $payload$
- SELECT jsonb_build_object('claim_id',claim,'snapshot_sha256',snapshot,'basis_sha256',basis,'decision_text',dec::text,
- 'decision_sha256','sha256:'||encode(sha256(convert_to(dec::text,'UTF8')),'hex'),
+ SELECT jsonb_build_object('claim_id',claim,'snapshot_sha256',snapshot,'basis_sha256',basis,'decision_text',decision_arg::text,
+ 'decision_sha256','sha256:'||encode(sha256(convert_to(decision_arg::text,'UTF8')),'hex'),
  'advisory_signal',jsonb_build_object('intake_packet','rsp:'||repeat('1',32),'output_packet','rsp:'||repeat('2',32),
    'intake_transformation','tr:'||repeat('1',32),'output_transformation','tr:'||repeat('2',32),
-   'output_sha256','sha256:'||encode(sha256(convert_to(to_json(dec::text)::text,'UTF8')),'hex')))
+   'output_sha256','sha256:'||encode(sha256(convert_to(to_json(decision_arg::text)::text,'UTF8')),'hex')))
  $payload$;
 DO $test$
 DECLARE f pg_temp.fixture_context%ROWTYPE; k uuid:=gen_random_uuid(); trial uuid:=gen_random_uuid();
  owner0 uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); cid uuid:=gen_random_uuid(); qk uuid:=gen_random_uuid(); hk uuid:=gen_random_uuid();
  rev text:='sha256:'||repeat('9',64); man text:='sha256:'||repeat('8',64); ready text:='sha256:'||repeat('7',64);
  src text:='provider:reality-independent-work-review:'||repeat('6',64); probe text:='sha256:'||repeat('a',64);
- seed text:=repeat('b',64); packet text; policy_hash text; sig text; dec jsonb; proposal jsonb; p jsonb;
+ seed text:=repeat('b',64); packet text; policy_hash text; sig text; decision_arg jsonb; proposal jsonb; p jsonb;
  stamp timestamptz:=clock_timestamp(); ends timestamptz:=stamp+interval '8 minutes'; result jsonb; pending jsonb;
  seen bigint:=floor(extract(epoch FROM stamp))-5; deadline bigint:=floor(extract(epoch FROM ends));
  origin text:='provider:reality-employee-work:'||encode(sha256(convert_to('original-fixture','UTF8')),'hex');
@@ -125,8 +125,8 @@ BEGIN
  "verification_source_ref":"provider:separate-source:check","authority_required":"Owner approval",
  "expected_cost":"One bounded check.","expected_benefit":"Avoid rework."}}'::jsonb||
  jsonb_build_object('valid_until',to_char((stamp+interval '2 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'));
- dec:='{"mode":"suggest","advisory_review":{},"evidence_ids":["evidence_1"],"findings":[]}'::jsonb||jsonb_build_object('pre_shift_proposal',proposal);
- p:=pg_temp.record_payload(dec,rev,cid,man);
+ decision_arg:='{"mode":"suggest","advisory_review":{},"evidence_ids":["evidence_1"],"findings":[]}'::jsonb||jsonb_build_object('pre_shift_proposal',proposal);
+ p:=pg_temp.record_payload(decision_arg,rev,cid,man);
  IF public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,p) IS NOT NULL
  THEN RAISE EXCEPTION 'an unmetered proposal was recorded'; END IF;
  INSERT INTO reality_internal.isolate_work_batch_funded_call_v1 VALUES(trial,e,cid,man,NULL);
@@ -151,7 +151,7 @@ BEGIN
   OR public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,
    p#-'{advisory_signal,output_packet}') IS NOT NULL
   OR public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,
-   pg_temp.record_payload(jsonb_set(dec,'{pre_shift_proposal,evidence_ids}','["unbound"]'),rev,cid,man)) IS NOT NULL
+   pg_temp.record_payload(jsonb_set(decision_arg,'{pre_shift_proposal,evidence_ids}','["unbound"]'),rev,cid,man)) IS NOT NULL
   OR EXISTS(SELECT FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=e AND receipt IS NOT NULL)
  THEN RAISE EXCEPTION 'wrong scope, missing signal boundary, or unbound proposal was recorded'; END IF;
  result:=public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,p);
