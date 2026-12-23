@@ -19,7 +19,7 @@ jobs:
         install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
         gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
         gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
-        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /review/phase-one-funded-work-batch/native-funded-work-adaptive.pg.sql
+        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /review/phase-one-funded-work-batch/native-funded-work-full-approval.pg.sql
         '
     - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       with:
@@ -29,4 +29,4 @@ jobs:
     - name: Test owner cap, existing trigger, and exact source ports without provider calls
       env:
         REALITY_PPF_TEST_TRIGGER: pinned-discovery-baseline/src/reality-governed-auto-trigger-v1.0.js
-      run: node --test phase-one-funded-work-batch/*.test.mjs phase-one-funded-work-batch/hosted-overlay/test/*.test.mjs phase-one-work-transport/archive/test/build-collective-work-inquiry.test.mjs
+      run: node --test phase-one-funded-work-batch/one-tap/card.test.mjs phase-one-funded-work-batch/*.test.mjs phase-one-funded-work-batch/hosted-overlay/test/*.test.mjs phase-one-work-transport/archive/test/build-collective-work-inquiry.test.mjs
