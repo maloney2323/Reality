@@ -19,7 +19,7 @@ jobs:
         install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
         gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
         gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
-        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /review/phase-one-funded-work-batch/native-funded-work-batch.pg.sql
+        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /review/phase-one-funded-work-batch/native-funded-work-handoff.pg.sql
         '
     - name: Test owner cap presentation, no-data model transport and collective input
-      run: node --test phase-one-funded-work-batch/*.test.mjs phase-one-work-transport/archive/test/build-collective-work-inquiry.test.mjs
+      run: node --test phase-one-funded-work-batch/*.test.mjs phase-one-funded-work-batch/hosted-overlay/test/*.test.mjs phase-one-work-transport/archive/test/build-collective-work-inquiry.test.mjs
