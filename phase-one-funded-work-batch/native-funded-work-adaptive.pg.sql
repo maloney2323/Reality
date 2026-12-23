@@ -16,6 +16,20 @@ CREATE TABLE reality_internal.isolate_work_historical_exact_exchange_v1(
 \ir ../phase-one-work-transport/archive/sql/read-funded-work-collective-snapshot.draft.sql
 \ir hosted-overlay/sql/funded-work-approval-worker-handoff.draft.sql
 \ir hosted-overlay/sql/funded-work-member-continuation.draft.sql
+-- Stage the exact existing optional-read columns in this combined fixture.
+ALTER TABLE reality_internal.external_business_observation_outbox_v1 ADD COLUMN IF NOT EXISTS effective_at timestamptz;
+ALTER TABLE reality_internal.external_universe_inquiry_v1 ADD COLUMN IF NOT EXISTS selected_read_sha256 text,
+ ADD COLUMN IF NOT EXISTS fresh_read_id uuid, ADD COLUMN IF NOT EXISTS fresh_read_observation jsonb;
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_exact_employee_evidence_v1(uuid,uuid,text,text,timestamptz)
+RETURNS text LANGUAGE sql AS 'SELECT observation FROM reality_internal.external_business_observation_outbox_v1
+ WHERE (event_id,owner_id,source_ref,provider_revision_sha256,known_at)=($1,$2,$3,$4,$5)';
+CREATE FUNCTION public.reality_read_owner_external_universe_advisories_v1(p_owner_id uuid) RETURNS jsonb LANGUAGE sql AS $fixture$
+ SELECT jsonb_build_object('coverage','CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY','items',coalesce(jsonb_agg(d.receipt),'[]'::jsonb))
+ FROM reality_internal.external_business_observation_outbox_v1 a JOIN reality_internal.external_universe_inquiry_v1 d ON d.event_id=a.event_id
+ CROSS JOIN (SELECT NULL::uuid AS owner_id) g
+ WHERE a.owner_id=p_owner_id AND CASE WHEN a.source_provider='github-work' THEN false ELSE g.owner_id IS NOT NULL END
+$fixture$;
+\ir hosted-overlay/sql/funded-work-discovery-ports.draft.sql
 CREATE FUNCTION pg_temp.h_dummy() RETURNS text LANGUAGE sql AS 'SELECT ''sha256:''||repeat(''f'',64)';
 BEGIN;
 -- The existing archive/source suite covers exact owner binding. Supply one
@@ -36,7 +50,7 @@ DECLARE own uuid:=gen_random_uuid(); qkey uuid:=gen_random_uuid(); dkey uuid:=ge
  dep text:='dpl_FundedWorkFixture'; origin text:='https://reality-funded-fixture.vercel.app';
  secret text:=repeat('a',64); cap_hash text; fixture_archive text:='sha256:'||repeat('b',64);
  model_request text:='sha256:'||repeat('c',64); snapshot jsonb; s text; model_reply jsonb:='{"status":"completed","id":"resp_fixture"}';
- attempt uuid:=gen_random_uuid(); trial uuid; advisory jsonb; event0 uuid:=gen_random_uuid(); claim0 uuid:=gen_random_uuid(); continuation jsonb; probe jsonb; prior_legacy uuid:=gen_random_uuid();
+ attempt uuid:=gen_random_uuid(); trial uuid; advisory jsonb; event0 uuid:=gen_random_uuid(); claim0 uuid:=gen_random_uuid(); continuation jsonb; probe jsonb; opt jsonb; input jsonb; fresh jsonb; saved jsonb; dt text; prior_legacy uuid:=gen_random_uuid();
 BEGIN
  cap_hash:='sha256:'||encode(sha256(convert_to(secret,'UTF8')),'hex');
  r:='sha256:'||encode(sha256(convert_to(concat_ws(chr(10),'reality-work-investigation-readiness-v2',
@@ -90,7 +104,7 @@ BEGIN
  SELECT own,inv,dep,app,m,pg_temp.h_dummy(),fixture_archive,
   jsonb_agg(jsonb_build_object('source_identity','orig-'||i,'evidence_sha256',pg_temp.h_dummy(),'title','fixture '||i,
   'disposition',CASE WHEN i<=125 THEN 'NEEDS_CURRENT_VALIDATION' ELSE 'SETTLED_NO_REPLAY' END,
-  'source_family','GITHUB_ISSUE','first_discovered_at',t) ORDER BY i),65,t FROM generate_series(1,128)i;
+  'source_family','GITHUB_ISSUE','first_discovered_at',t,'source_ref','https://github.com/maloney2323/Reality/issues/'||i) ORDER BY i),65,t FROM generate_series(1,128)i;
  INSERT INTO reality_internal.isolate_work_archive_dispatch_receipt_v1 VALUES(fixture_archive,'sha256:'||repeat('d',64),t);
  INSERT INTO reality_internal.isolate_work_historical_exact_exchange_v1
  SELECT own,inv,dep,'sha256:'||encode(sha256(convert_to('orig-'||i,'UTF8')),'hex'),app,fixture_archive,
@@ -127,8 +141,8 @@ BEGIN
  INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,claim_id,claim_until,snapshot_sha256,exact_evidence_checkpoint)
  VALUES(event0,claim0,t,s,jsonb_build_object('status','UNIVERSE_EXACT_EMPLOYEE_EVIDENCE_CHECKPOINTED',
   'evidence_receipt_sha256',pg_temp.h_dummy(),'snapshot_sha256',s));
- INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,owner_id,evidence_receipt_sha256,source_ref,source_provider,published_at)
- VALUES(event0,own,pg_temp.h_dummy(),'provider:reality-employee-work:fixture','reality-employee-work',clock_timestamp());
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,owner_id,evidence_receipt_sha256,source_ref,source_provider,published_at,known_at,provider_revision_sha256,observation)
+ VALUES(event0,own,pg_temp.h_dummy(),'provider:reality-employee-work:fixture','reality-employee-work',t,t,pg_temp.h_dummy(),'This archived statement is only a fixture.');
  INSERT INTO reality_internal.external_observation_source_scope_v1(event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,
   scope_id,scope_revision,grant_activated_at,expires_at)
  VALUES(event0,own,'reality-employee-work','provider:reality-employee-work:fixture',pg_temp.h_dummy(),gen_random_uuid(),sc,t,ends);
@@ -141,10 +155,57 @@ BEGIN
  THEN RAISE EXCEPTION 'exact funded continuation did not preserve first question and claim'; END IF;
  IF public.reality_claim_funded_work_member_continuation_v1(own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy())
   IS DISTINCT FROM continuation THEN RAISE EXCEPTION 'duplicate changed claim or deadline'; END IF;
+
+ IF public.reality_read_funded_discovery_event_scope_v1(own,event0,pg_temp.h_dummy(),dep,cap_hash)->>'owner_id' IS DISTINCT FROM own::text
+ OR public.reality_funded_discovery_step_v1('claim',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),'{}')->>'claim_id' IS DISTINCT FROM claim0::text
+ OR public.reality_read_funded_discovery_event_scope_v1(own,event0,pg_temp.h_dummy(),'dpl_WrongFixture',cap_hash) IS NOT NULL
+ THEN RAISE EXCEPTION 'discovery exact event scope rejected good case or accepted wrong deployment'; END IF;
+ input:=jsonb_build_object('claim_id',claim0,'snapshot_sha256',s);
+ opt:=public.reality_funded_discovery_step_v1('read',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input)->'authorized_read_options'->0;
+ IF opt->>'id' IS DISTINCT FROM 'read_1' OR public.reality_funded_discovery_step_v1('access',
+  own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input) IS NOT NULL
+ THEN RAISE EXCEPTION 'unselected or missing exact fresh read'; END IF;
+ input:=input||jsonb_build_object('evidence_option_id',opt->>'id','evidence_option_sha256',opt->>'basis_sha256');
+ fresh:=public.reality_funded_discovery_step_v1('access',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input);
+ IF fresh->>'source_url' IS DISTINCT FROM 'https://github.com/maloney2323/Reality/issues/1'
+ OR fresh->>'read_id' IS NULL THEN RAISE EXCEPTION 'exact archive locator was not selected'; END IF;
+ IF public.reality_funded_discovery_step_v1('read',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input)->>'status'
+ IS DISTINCT FROM 'UNIVERSE_FRESH_READ_REQUIRED' THEN RAISE EXCEPTION 'unsaved live data was read'; END IF;
+ saved:=public.reality_funded_discovery_step_v1('commit',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input||
+  jsonb_build_object('read_id',fresh->>'read_id','remote',jsonb_build_object(
+   'source_url',fresh->>'source_url','provider_proof_sha256',pg_temp.h_dummy(),'checked_at',clock_timestamp(),
+   'effective_at',t,'observation','This current fixture uses a separate source read.')));
+ IF saved->>'status' IS DISTINCT FROM 'FUNDED_DISCOVERY_SOURCE_RECORDED'
+ OR public.reality_funded_discovery_step_v1('read',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input)
+ ->'selected_observation'->>'observation_receipt_sha256' IS DISTINCT FROM saved->>'observation_receipt_sha256'
+ THEN RAISE EXCEPTION 'current follow-up was not durably recovered'; END IF;
+ dt:='{"mode":"defer","reason":"No intervention justified by evidence.","evidence_ids":["evidence_1"],"findings":[]}';
+ input:=input||jsonb_build_object('basis_sha256',pg_temp.h_dummy(),'decision_text',dt,
+  'decision_sha256','sha256:'||encode(sha256(convert_to(dt,'UTF8')),'hex'),
+  'advisory_signal',jsonb_build_object('intake_packet','rsp:'||repeat('1',32),'output_packet','rsp:'||repeat('2',32),
+   'intake_transformation','tr:'||repeat('1',32),'output_transformation','tr:'||repeat('2',32),
+   'output_sha256','sha256:'||encode(sha256(convert_to(to_json(dt)::text,'UTF8')),'hex')));
+ IF public.reality_funded_discovery_step_v1('record',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input)
+ IS NOT NULL THEN RAISE EXCEPTION 'unmetered member advisory was saved'; END IF;
+ attempt:=gen_random_uuid();
+ IF public.reality_exact_work_batch_model_permit_v1('reserve',secret,trial,own,dep,event0,pg_temp.h_dummy(),s,claim0,attempt,model_request,100,100,NULL)->>'status'
+ IS DISTINCT FROM 'WORK_BATCH_MODEL_CALL_RESERVED' THEN RAISE EXCEPTION 'same batch could not meter the member'; END IF;
+ IF public.reality_exact_work_batch_model_permit_v1('record',secret,trial,own,dep,event0,pg_temp.h_dummy(),s,claim0,attempt,model_request,100,100,model_reply)->>'status'
+ IS DISTINCT FROM 'WORK_BATCH_MODEL_RESPONSE_SAVED' THEN RAISE EXCEPTION 'meter did not save the member reply'; END IF;
+ saved:=public.reality_funded_discovery_step_v1('record',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),input);
+ IF saved->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+ OR saved->'independently_verified' IS DISTINCT FROM 'false'::jsonb
+ OR public.reality_funded_discovery_step_v1('claim',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),'{}')->'receipt' IS DISTINCT FROM saved
+ OR (public.reality_read_owner_external_universe_advisories_v1(own)->'items'->0) IS DISTINCT FROM saved
+ OR jsonb_array_length(public.reality_read_owner_external_universe_advisories_v1(gen_random_uuid())->'items')<>0
+ OR EXISTS(SELECT FROM reality_internal.external_outcome_source_allowance_v1 WHERE owner_id=own)
+ THEN RAISE EXCEPTION 'recorded discovery depended on verifier, lost receipt, or widened scope'; END IF;
  UPDATE reality_internal.isolate_work_backlog_batch_consent_v1 SET revoked_at=clock_timestamp() WHERE owner_id=own;
  IF public.reality_read_current_funded_work_wake_v1(own,inv,dep,app,cap_hash,NULL) IS NOT NULL
  OR public.reality_record_collective_work_advisory_v1(own,inv,dep,app,cap_hash,advisory) IS NOT NULL
  OR public.reality_claim_funded_work_member_continuation_v1(own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy()) IS NOT NULL
+ OR public.reality_funded_discovery_step_v1('claim',own,inv,dep,app,cap_hash,event0,pg_temp.h_dummy(),'{}') IS NOT NULL
+ OR jsonb_array_length(public.reality_read_owner_external_universe_advisories_v1(own)->'items')<>0
  THEN RAISE EXCEPTION 'revoked consent could continue'; END IF;
 END $test$;
 ROLLBACK;

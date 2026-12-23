@@ -25,16 +25,23 @@ export function projectedWorkGatewayEvidence(rows,horizon){
 // may pick a URL, grant an allowance, or certify its own advice.
 export function bindFundedWorkAdaptive({
  stimulate,readFundedClaim,ledgerPorts,selectExisting,reviewExisting,reviewDraftExisting,
- invokePermit,stagePreShiftTarget,requestExistingIndependentReview,apiKey,fetchImpl=fetch,now=Date.now
+ invokePermit,stagePreShiftTarget,requestExistingIndependentReview,discoveryOnly=false,apiKey,fetchImpl=fetch,now=Date.now
 }={}){
  if([stimulate,readFundedClaim,ledgerPorts,selectExisting,reviewExisting,reviewDraftExisting,
-  invokePermit,stagePreShiftTarget,requestExistingIndependentReview].some(f=>typeof f!=='function')||
+  invokePermit].some(f=>typeof f!=='function')||
+  typeof discoveryOnly!=='boolean'||(!discoveryOnly&&[stagePreShiftTarget,requestExistingIndependentReview].some(f=>typeof f!=='function'))||
   typeof apiKey!=='string'||!apiKey.trim())return null;
  return async ({scope,delivery}={})=>{
   if(!scope||!uuid.test(scope.trial_id??'')||!sha.test(scope.approval_receipt_sha256??'')||
    scope.owner_id!==delivery?.owner_id||!uuid.test(delivery?.event_id??'')||
    !sha.test(delivery?.evidence_receipt_sha256??''))return held('FUNDED_WORK_SCOPE_NOT_ADMITTED');
   const grant=await readFundedClaim(scope,delivery);
+  if(discoveryOnly&&grant?.status==='FUNDED_DISCOVERY_RECOVERED'){
+   // Use the same existing trigger's receipt validator rather than accepting
+   // a worker status as proof of a recorded finding.
+   return stimulate({delivery,now,claimExact:async()=>grant.receipt,readExact:async()=>null,
+    recordExact:async()=>null}).then(r=>({...r,independently_verified:false}));
+  }
   if(grant?.status!=='EXACT_FUNDED_WORK_MEMBER_CONTINUATION'||grant.trial_id!==scope.trial_id||
    !['owner_id','event_id','evidence_receipt_sha256'].every(k=>grant[k]===delivery[k])||
    !uuid.test(grant.claim_id??'')||!sha.test(grant.snapshot_sha256??'')||!(Date.parse(grant.expires_at)>now())||
@@ -55,7 +62,7 @@ export function bindFundedWorkAdaptive({
     memberStage:stage,invokePermit,apiKey,expectedEvidence,fetchImpl});
    return send?invoke({...ctx,model,apiKey,fetchImpl:send}):null;
   };
-  const out=await stimulate({...ports,delivery,now,enablePreShiftWorkFormation:true,
+  const out=await stimulate({...ports,delivery,now,enablePreShiftWorkFormation:!discoveryOnly,
    claimExact:async input=>{
     const claim=await ports.claimExact(input);
     return claim?.claim_id===grant.claim_id?claim:null;
@@ -64,6 +71,7 @@ export function bindFundedWorkAdaptive({
    reviewDraft:run('review',reviewDraftExisting)});
   if(out?.status!=='UNIVERSE_WAKE_DECISION_RECORDED'||out.execution_authorized!==false||
     !sha.test(out.decision_receipt_sha256??''))return out;
+  if(discoveryOnly)return {...out,independently_verified:false};
   const notice={owner_id:delivery.owner_id,event_id:delivery.event_id};
   const pending=await stagePreShiftTarget(notice);
   if(!pending)return out; // A defer/hold/no useful check does not create work.

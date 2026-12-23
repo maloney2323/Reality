@@ -12,7 +12,7 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,stagePreShiftTarget,approvedWorkBatch,workTransportProbe,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,stagePreShiftTarget,approvedWorkBatch,workTransportProbe,runFundedDiscovery,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
  if(independentlyAdmitWork&&!exactEmployeeCheckpointOnly)throw Error('SHARED_QUEUE_REQUIRES_EVIDENCE_ONLY_WORK');
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
@@ -135,6 +135,13 @@ export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,sel
    },
    readExact:request=>laborCheckpointOnly?null:invoke('read',request),
    recordExact:({decision,...request})=>laborCheckpointOnly?null:invoke('record',{...request,decision_text:JSON.stringify(decision)})});
+  // The checkpoint itself has no model allowance. The funded resolver
+  // rechecks exact current approval. Also call it on receipt recovery, where
+  // the legacy evidence-only claim intentionally returns no new checkpoint.
+  if(workWake&&typeof runFundedDiscovery==='function'){
+   const discovered=await runFundedDiscovery(wake);
+   if(discovered)return discovered;
+  }
   if(exactCheckpoint)return exactCheckpoint;
   // No additional inquiry on an inventory record check or its redelivery.
   if(correction||advisory.record_check_only)return advisory;

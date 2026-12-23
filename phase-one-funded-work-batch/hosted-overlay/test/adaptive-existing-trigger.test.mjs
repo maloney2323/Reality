@@ -22,12 +22,12 @@ const member={status:'EXACT_FUNDED_WORK_MEMBER_CONTINUATION',owner_id:scope.owne
  read_only:true,new_source_access_authorized:false,independently_verified:false,execution_authorized:false};
 const option={id:'read_1',owner_id:scope.owner_id,source_ref:delivery.source_ref,read_only:true,exact_read_authorized:true,
  basis_sha256:h('d'),description:'Current exact source revision',max_cost_units:1};
-function fixture({choose,withdrawAfterRead=false,unscoped=false}={}){
+function fixture({choose,withdrawAfterRead=false,unscoped=false,discoveryOnly=false}={}){
  let receipt, selected, fresh=0, revised=0, staged=0, requested=0;
  const row=(r,obs,stamp,proof)=>({owner_id:scope.owner_id,source_ref:delivery.source_ref,source_read_authorized:true,
   observation_receipt_sha256:r,evidence_basis_sha256:proof,known_at:new Date(stamp).toISOString(),observation:obs});
  const run=bindFundedWorkAdaptive({
-  stimulate:stimulateStandaloneUniverse,apiKey:'test-only',now:()=>at,
+  stimulate:stimulateStandaloneUniverse,discoveryOnly,apiKey:'test-only',now:()=>at,
   invokePermit:()=>assert.fail('No model I/O in this real-trigger rehearsal'),
   fetchImpl:()=>assert.fail('No network in this real-trigger rehearsal'),
   readFundedClaim:async()=>unscoped?null:member,
@@ -61,13 +61,13 @@ function fixture({choose,withdrawAfterRead=false,unscoped=false}={}){
     evidence_ids:[choose?'evidence_2':'evidence_1'],findings:[]};
   },
   reviewDraftExisting:async()=>({status:'RETAIN'}),
-  stagePreShiftTarget:async input=>{
+  stagePreShiftTarget:discoveryOnly?undefined:async input=>{
    staged++;assert.deepEqual(input,{owner_id:scope.owner_id,event_id:delivery.event_id});
    return choose?{status:'EXACT_PRE_SHIFT_VERIFIER_TARGET_STAGED',event_id:delivery.event_id,
     target_event_id:id(7),target_evidence_receipt_sha256:h('7'),verification_pending:true,
     independently_qualified:false,execution_authorized:false}:null;
   },
-  requestExistingIndependentReview:async notice=>{requested++;assert.deepEqual(notice,{
+  requestExistingIndependentReview:discoveryOnly?undefined:async notice=>{requested++;assert.deepEqual(notice,{
    owner_id:scope.owner_id,target_observation_id:id(7),target_receipt_sha256:h('7')});return null;}
  });
  return {run:()=>run({scope,delivery}),counts:()=>({fresh,revised,staged,requested})};
@@ -89,4 +89,15 @@ test('existing trigger may abstain; a missing grant or withdrawn read never hand
  assert.deepEqual(blocked.counts(),{fresh:1,revised:0,staged:0,requested:0});
  const no=fixture({choose:true,unscoped:true});assert.equal((await no.run()).status,'FUNDED_WORK_QUESTION_NOT_ADMITTED');
  assert.deepEqual(no.counts(),{fresh:0,revised:0,staged:0,requested:0});
+});
+
+test('discovery records a revised advisory without Work, shifts or verifier configuration',async()=>{
+ const f=fixture({choose:true,discoveryOnly:true});
+ const result=await f.run();
+ assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(result.independently_verified,false);
+ assert.equal(result.execution_authorized,false);
+ assert.deepEqual(f.counts(),{fresh:1,revised:1,staged:0,requested:0});
+ assert.equal((await f.run()).recovered,true);
+ assert.deepEqual(f.counts(),{fresh:1,revised:1,staged:0,requested:0});
 });

@@ -511,10 +511,10 @@
    const info=node('p','rx-owner-incidents-caption',ready?'Choose a maximum total OpenAI spend to review before approving.':
     approved?'Batch approval saved. This receipt does not say processing has started.':
     b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
-    'Not ready for approval: the batch evidence and verifier connection must be confirmed first.');
-   batchReview.replaceChildren(node('strong','','Reality · Backlog investigation review'),
+    'Not ready for approval: the evidence connection and discovery worker must be confirmed first.');
+   batchReview.replaceChildren(node('strong','','Reality · Read-only discovery review'),
     node('p','',b.finding_count+' pinned findings across '+b.source_count+' sources. Settled work will not be replayed.'),
-    node('p','','Reality will compare the 128 original findings to identify what still matters, what overlaps, and what evidence is missing. OpenAI spending is limited to the cap you approve. Jobs, shifts, installations, and repository writes are not authorized.'),
+    node('p','','Reality will compare the 128 original findings to identify what still matters, what overlaps, and what evidence is missing. OpenAI spending is limited to the cap you approve. Findings remain advisory unless independently verified. Jobs, shifts, installations, and repository writes are not authorized.'),
     info);
    if(batchReview.parentNode!==thread)thread.append(batchReview);
    if(ready){
