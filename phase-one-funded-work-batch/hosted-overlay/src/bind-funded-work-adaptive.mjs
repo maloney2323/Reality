@@ -56,6 +56,10 @@ export function bindFundedWorkAdaptive({
    return send?invoke({...ctx,model,apiKey,fetchImpl:send}):null;
   };
   const out=await stimulate({...ports,delivery,now,enablePreShiftWorkFormation:true,
+   claimExact:async input=>{
+    const claim=await ports.claimExact(input);
+    return claim?.claim_id===grant.claim_id?claim:null;
+   },
    selectEvidence:run('select',selectExisting),review:run('revise',reviewExisting),
    reviewDraft:run('review',reviewDraftExisting)});
   if(out?.status!=='UNIVERSE_WAKE_DECISION_RECORDED'||out.execution_authorized!==false||
@@ -70,8 +74,10 @@ export function bindFundedWorkAdaptive({
    throw Error('FUNDED_WORK_VERIFIER_TARGET_UNCONFIRMED');
   // The existing verifier port must require separately scoped proof. This
   // receipt is not proof and may never be shown as independent approval.
-  await requestExistingIndependentReview({owner_id:delivery.owner_id,target_observation_id:pending.target_event_id,
+  const dispatch=await requestExistingIndependentReview({owner_id:delivery.owner_id,target_observation_id:pending.target_event_id,
    target_receipt_sha256:pending.target_evidence_receipt_sha256});
-  return out;
+  return {...out,independent_verification:dispatch?.status==='EXACT_INDEPENDENT_WORK_REVIEW_DELIVERY_CONFIRMED'&&
+   dispatch.target_observation_id===pending.target_event_id&&dispatch.target_receipt_sha256===pending.target_evidence_receipt_sha256&&
+   dispatch.execution_authorized===false?'PENDING_RESULT':'WAITING_FOR_SEPARATE_SOURCE',independently_verified:false};
  };
 }
