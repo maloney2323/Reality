@@ -2715,7 +2715,7 @@ BEGIN
    FOR SHARE OF g
  ) AND NOT reality_internal.exact_employee_evidence_event_is_current_v1(e.owner_id,e.event_id,e.evidence_receipt_sha256,
   w.scope_id,w.scope_revision,w.grant_activated_at)) OR e.observation$old$;
- after_text:=$new$ ) OR CASE WHEN EXISTS(
+ after_text:=$new$ ) OR (CASE WHEN EXISTS(
     SELECT 1 FROM reality_internal.archived_work_event_approval_v1 link WHERE link.event_id=e.event_id
   ) THEN NOT EXISTS (
    SELECT 1 FROM reality_internal.archived_work_event_approval_v1 link
@@ -2735,7 +2735,7 @@ BEGIN
     FOR SHARE OF g
    ) AND NOT reality_internal.exact_employee_evidence_event_is_current_v1(e.owner_id,e.event_id,e.evidence_receipt_sha256,
     w.scope_id,w.scope_revision,w.grant_activated_at)
-  ) END OR e.observation$new$;
+  ) END) OR e.observation$new$;
  revised:=replace(base,before_text,after_text);
  IF revised=base THEN RAISE EXCEPTION 'EXACT_ARCHIVED_PUBLICATION_SPLICE_NOT_FOUND'; END IF;
  EXECUTE revised;
