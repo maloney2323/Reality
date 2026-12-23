@@ -530,16 +530,22 @@
     ['model_spend_authorized','job_started','shift_authorized','installation_authorized','external_writes_authorized'].every(k=>b[k]===false)&&
     Number.isSafeInteger(b.finding_count)&&b.finding_count>0&&b.finding_count<=1000&&
     Number.isSafeInteger(b.source_count)&&b.source_count>0&&b.source_count<=b.finding_count&&
+    Number.isSafeInteger(b.unresolved_count)&&b.unresolved_count>=0&&
+    Number.isSafeInteger(b.not_current_count)&&b.not_current_count>=0&&
+    Number.isSafeInteger(b.settled_no_replay_count)&&b.settled_no_replay_count>=0&&
+    b.unresolved_count+b.not_current_count+b.settled_no_replay_count===b.finding_count&&
+    /^sha256:[0-9a-f]{64}$/.test(b.inventory_sha256??'')&&/^sha256:[0-9a-f]{64}$/.test(b.manifest_sha256??'')&&
     b.max_read_intents===2*b.finding_count&&/^sha256:[0-9a-f]{64}$/.test(b.scope_fingerprint??'')&&
     ['BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION','BACKLOG_READ_ONLY_REVIEW_READY','BACKLOG_READ_ONLY_CONSENT_RECORDED','BACKLOG_READ_ONLY_CONSENT_REVOKED'].includes(b.status)?b:null;
   };
   const render=b=>{
    if(!current()||!b)return;
-   const ready=b.funded_connected===true&&b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
+   const ready=b.unresolved_count>0&&b.funded_connected===true&&b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
    const approved=b.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED'&&Date.parse(b.consent_expires_at)>Date.now();
    if(!explicitReview&&!ready&&!approved&&b.status!=='BACKLOG_READ_ONLY_CONSENT_REVOKED'){batchReview.remove();return;}
    const info=node('p','rx-owner-incidents-caption',ready?
-    'Review 128 findings. OpenAI may receive short evidence excerpts. Maximum total cost: $1; the run may stop at that limit. No jobs or shifts will start.':
+    'Investigate '+b.unresolved_count+' unresolved findings from the original '+b.finding_count+'. '+
+    'Settled and outdated findings are excluded from investigation. OpenAI may receive short evidence excerpts. Maximum total cost: $1. No jobs or shifts will start.':
     approved?'Discovery approved. Waiting for Reality to start.':
     b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
     'Discovery approval is not available right now.');
@@ -558,14 +564,14 @@
     button.addEventListener('click',async event=>{
      if(!event.isTrusted||!current()||batchPending||document.visibilityState==='hidden'||
         Date.parse(b.binding_expires_at)<=Date.now())return;
-     const manifest='sha256:87e9f674fa5ece514e8f7acdd11529d7e4860fd5c5ba87d7d628eb5a5edc32c2';
-     const inventory='sha256:cf2db7d394363ac3e52ba3e7391b04f00bd7f1c3b26e869dee73e60ff81abd9e';
+     const manifest=b.manifest_sha256;
+     const inventory=b.inventory_sha256;
      batchPending=true;button.disabled=true;
      let submitting=false;
      try{
       const f=await postFunded({action:'prepare',cap_cents:cents});
       if(!current()||document.visibilityState==='hidden')return;
-      if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==128||
+      if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==b.finding_count||
        b.inventory_sha256!==inventory||f.inventory_sha256!==inventory||f.manifest_sha256!==manifest||f.currency!=='USD'||
        f.model_spend_authorized!==false||f.execution_authorized!==false||
        !/^sha256:[0-9a-f]{64}$/.test(f.approval_fingerprint??'')||

@@ -54,10 +54,13 @@ export async function exactBacklogBatchConsent({session,db,env=process.env,actio
     typeof call!=='function')return null;
  const r=await call(db,'reality_isolate_work_backlog_batch_consent_v1',{...context,p_action:action,p_fingerprint:fingerprint},{timeoutMs:3500});
  const approved=r?.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED';
- if(!states.includes(r?.status)||!sha.test(r.inventory_sha256??'')||!sha.test(r.scope_fingerprint??'')||
+ if(!states.includes(r?.status)||!sha.test(r.inventory_sha256??'')||!sha.test(r.manifest_sha256??'')||!sha.test(r.scope_fingerprint??'')||
     !Number.isSafeInteger(r.finding_count)||r.finding_count<1||r.finding_count>1000||
     !Number.isSafeInteger(r.source_count)||r.source_count<1||r.source_count>r.finding_count||
     !Number.isSafeInteger(r.settled_no_replay_count)||r.settled_no_replay_count<0||r.settled_no_replay_count>r.finding_count||
+    !Number.isSafeInteger(r.not_current_count)||r.not_current_count<0||
+    !Number.isSafeInteger(r.unresolved_count)||r.unresolved_count<0||
+    r.unresolved_count+r.not_current_count+r.settled_no_replay_count!==r.finding_count||
     r.max_read_intents!==r.finding_count*2||r.read_only!==true||r.independent_verification_in_scope!==true||
     !['model_spend_authorized','job_started','shift_authorized','installation_authorized','external_writes_authorized'].every(k=>r[k]===false)||
     (r.status==='BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION'?r.binding_expires_at!==null:!Number.isFinite(Date.parse(r.binding_expires_at)))||
@@ -65,9 +68,9 @@ export async function exactBacklogBatchConsent({session,db,env=process.env,actio
      Date.parse(r.consent_expires_at)>Date.parse(r.binding_expires_at)):r.receipt!==null)||
     (action!=='read'&&r.scope_fingerprint!==fingerprint)||(action==='approve'&&!approved)||
     (action==='revoke'&&r.status!=='BACKLOG_READ_ONLY_CONSENT_REVOKED'))return null;
- return {status:r.status,inventory_sha256:r.inventory_sha256,scope_fingerprint:r.scope_fingerprint,
+ return {status:r.status,inventory_sha256:r.inventory_sha256,manifest_sha256:r.manifest_sha256,scope_fingerprint:r.scope_fingerprint,
   finding_count:r.finding_count,source_count:r.source_count,settled_no_replay_count:r.settled_no_replay_count,
-  max_read_intents:r.max_read_intents,binding_expires_at:r.binding_expires_at,consent_expires_at:r.consent_expires_at,
+  unresolved_count:r.unresolved_count,not_current_count:r.not_current_count,max_read_intents:r.max_read_intents,binding_expires_at:r.binding_expires_at,consent_expires_at:r.consent_expires_at,
   receipt:r.receipt,read_only:true,independent_verification_in_scope:true,model_spend_authorized:false,
   job_started:false,shift_authorized:false,installation_authorized:false,external_writes_authorized:false};
 }
