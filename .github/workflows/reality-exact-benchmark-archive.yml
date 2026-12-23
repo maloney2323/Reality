@@ -1,0 +1,31 @@
+name: Test exact passive Benchmark archive connection
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: ["phase-one-work-transport/archive/**", "phase-one-archive-isolate-bridge/**", ".github/workflows/reality-exact-benchmark-archive.yml"]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        persist-credentials: false
+    - name: Verify native archive source in disposable PostgreSQL (no egress)
+      shell: bash
+      run: |
+        docker run --rm --network none -v "$PWD:/review:ro" --entrypoint bash postgres:17 -ceu '
+        install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
+        gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+        gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
+        mkdir /tmp/fixture
+        cp /review/phase-one-work-transport/archive/sql/*.sql /tmp/fixture
+        fp="$(gosu postgres psql -XAtq -h /tmp/socket -U postgres -d postgres -c "select encode(sha256(system_identifier::text::bytea),chr(104)||chr(101)||chr(120)) from pg_control_system()" | head -1)"
+        test "${#fp}" -eq 64
+        sed -i "s/1a11b3c6f4a0e8035d012588726324a4e7a09192265b11ea8222c90f8af418af/$fp/g" /tmp/fixture/benchmark-exact-archive-endpoint.sql
+        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /tmp/fixture/native-benchmark-archive-endpoint.pg.sql
+        '
+    - name: Verify exact archive relay and continuation
+      run: node --test phase-one-work-transport/archive/test/*.mjs

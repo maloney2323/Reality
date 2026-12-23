@@ -1,0 +1,27 @@
+name: Issue 188 independent receipt verifier qualification
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: [".github/workflows/isolate-issue-188-verifier.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 805eb19378f62354b97fbfc52c6054667f042313
+          persist-credentials: false
+      - name: Verify provenance and run the unchanged tests without credentials or network
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 805eb19378f62354b97fbfc52c6054667f042313
+          test "$(git hash-object test/reality-frozen-regressions/reality-general-execution-receipt-v1.test.js)" = 884603a7bce028ff95307815d5bab5e183f992fc
+          test "$(git hash-object test/reality-business-value-execution-receipt-governed-holdout-v2.test.js)" = 321b33b755ddc5c4945ae2bb613214d75173229e
+          docker run --rm --network none --read-only -v "$GITHUB_WORKSPACE:/checkout:ro" -w /checkout node:22-bookworm-slim node --test \
+            test/reality-frozen-regressions/reality-general-execution-receipt-v1.test.js \
+            test/reality-business-value-execution-receipt-governed-holdout-v2.test.js \
+            test/reality-general-execution-receipt.test.js

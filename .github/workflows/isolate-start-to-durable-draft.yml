@@ -1,0 +1,56 @@
+name: Exact Start Job to signed isolate worker
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: ["carryover/**", ".github/workflows/isolate-start-to-durable-draft.yml"]
+permissions:
+  contents: read
+jobs:
+  native-carryover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Rehearse real owner Start Job through existing notifier and worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd carryover && sha256sum --strict -c manifest.sha256)
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/rehearsal:ro" --entrypoint bash postgres:17 -ceu '
+          install -d -m 700 -o postgres -g postgres /tmp/proof-db /tmp/proof-socket
+          gosu postgres initdb -D /tmp/proof-db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          gosu postgres pg_ctl -D /tmp/proof-db -o "-h \"\" -k /tmp/proof-socket" -w start
+          gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/proof-socket -U postgres -d postgres -f /rehearsal/carryover/start-to-durable-draft.pg.sql
+          '
+      - name: Check out the installed isolated app
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8fcadb1c31c70de94282360c0eb80e70cd0f2bd3
+          path: integrated-app
+          persist-credentials: false
+      - name: Check out the exact passive deployment candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c27acc60ae45cb79ac3c6fa78e6645b611ac5047
+          path: passive-candidate
+          persist-credentials: false
+      - name: Exercise the actual signed HTTP worker on the persisted Start Job handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd integrated-app
+          git apply --check ../carryover/application.patch
+          git apply ../carryover/application.patch
+          while read -r path; do cmp "$path" "../passive-candidate/$path"; done < <(sed -n 's#^+++ b/##p' ../carryover/application.patch)
+          cd ../passive-candidate
+          test "$(git rev-parse HEAD)" = c27acc60ae45cb79ac3c6fa78e6645b611ac5047
+          cmp supabase/migrations/20261222144500_isolate_exact_start_job_carryover.sql ../carryover/continuation-passive.sql
+          cp ../carryover/start-to-durable-draft.mjs test/
+          docker run -d --name isolate-carryover-app --network none -v "$GITHUB_WORKSPACE:/rehearsal:ro" --entrypoint sleep postgres:17 270
+          trap 'docker rm -f isolate-carryover-app' EXIT
+          docker exec isolate-carryover-app install -d -m 700 -o postgres -g postgres /tmp/ppf-data /tmp/ppf-socket
+          docker exec isolate-carryover-app gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          docker exec isolate-carryover-app gosu postgres pg_ctl -D /tmp/ppf-data -o '-h "" -k /tmp/ppf-socket' -w start
+          node test/start-to-durable-draft.mjs

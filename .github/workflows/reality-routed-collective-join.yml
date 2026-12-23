@@ -1,0 +1,16 @@
+name: Prove stable adaptive finding routing without spending
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-funded-ppf-input/**, .github/workflows/reality-routed-collective-join.yml]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash phase-one-funded-ppf-input/run-native-routed-collective-join.sh

@@ -1,0 +1,71 @@
+name: PPF native PostgreSQL rehearsal 20261221
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+permissions:
+  contents: read
+jobs:
+  native-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact candidate SQL inputs
+        run: sha256sum --strict -c candidate.sha256
+      - name: Run the transaction-only fixture in disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/rehearsal:ro" \
+            --entrypoint bash postgres:17 -ceu '
+            install -d -m 700 -o postgres -g postgres /tmp/ppf-data /tmp/ppf-socket
+            gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
+            gosu postgres pg_ctl -D /tmp/ppf-data -o "-h \"\" -k /tmp/ppf-socket" -w start
+            gosu postgres psql -X -h /tmp/ppf-socket -U postgres -d postgres -c "SELECT version()"
+            gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/ppf-socket -U postgres -d postgres \
+              -f /rehearsal/test/reality-ppf-prior-question-roundtrip-v1.pg.sql
+            remaining=$(gosu postgres psql -X -v ON_ERROR_STOP=1 -At -h /tmp/ppf-socket -U postgres -d postgres \
+              -c "SELECT count(*) FROM pg_namespace WHERE nspname = \$\$reality_internal\$\$")
+            test "$remaining" = 0
+            echo "Native PPF SQL rehearsal passed; fixture rolled back."
+          '
+      - name: Check out the pinned isolate application
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 4b6e6275a9910c89348c9aff172012c8328db9f2
+          path: pinned-app
+          persist-credentials: false
+      - name: Check out the full passive application candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8fcadb1c31c70de94282360c0eb80e70cd0f2bd3
+          path: passive-app
+          persist-credentials: false
+      - name: Exercise the signed application and native Ledger together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd pinned-app
+          (cd .. && sha256sum --strict -c migration.sha256)
+          git apply --check ../application-patch/isolate-governed-worker.patch
+          git apply ../application-patch/isolate-governed-worker.patch
+          cp ../application-patch/*.mjs test/
+          node --test test/isolate-diagnostic-delivery-route.test.mjs
+          docker run -d --name ppf-worker-test --network none -v "$GITHUB_WORKSPACE:/rehearsal:ro" --entrypoint sleep postgres:17 300
+          trap 'docker rm -f ppf-worker-test' EXIT
+          docker exec ppf-worker-test install -d -m 700 -o postgres -g postgres /tmp/ppf-data /tmp/ppf-socket
+          docker exec ppf-worker-test gosu postgres initdb -D /tmp/ppf-data --auth-local=peer --auth-host=reject -U postgres >/dev/null
+          docker exec ppf-worker-test gosu postgres pg_ctl -D /tmp/ppf-data -o '-h "" -k /tmp/ppf-socket' -l /tmp/ppf-data/log -w start
+          node test/governed-worker-native.mjs
+          docker exec ppf-worker-test gosu postgres psql -qX -v ON_ERROR_STOP=1 \
+            -h /tmp/ppf-socket -U postgres -d postgres -f /rehearsal/test/isolate-diagnostic-passive-install.pg.sql
+          cd ../passive-app
+          cmp supabase/migrations/20261222140500_isolate_signed_corrective_test_preparation.sql ../migration/isolate-passive.sql
+          while read -r path; do cmp "$path" "../pinned-app/$path"; done < <(sed -n 's#^+++ b/##p' ../application-patch/isolate-governed-worker.patch)
+          test -s package.json && test -s vercel.json
+          npm install --package-lock=false --ignore-scripts --no-audit --no-fund
+          cp ../application-patch/governed-worker-passive-native.mjs test/
+          node test/governed-worker-passive-native.mjs

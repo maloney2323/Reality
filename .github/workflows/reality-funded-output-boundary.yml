@@ -1,0 +1,16 @@
+name: Qualify funded Work output without a provider
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-funded-output/**, .github/workflows/reality-funded-output-boundary.yml]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash phase-one-funded-output/run-native-output-boundary.sh

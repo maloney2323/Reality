@@ -1,0 +1,34 @@
+name: Requalify shared admission on the deployed isolate revision
+on:
+  push:
+    branches: ["ci/ppf-native-20261221"]
+    paths: ["shared-admission-install/**",".github/workflows/reality-shared-admission-install-qualification.yml"]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 687b25e50b702ba77ee38950b4bfc67851a4fc5c
+          path: installed-preview-source
+          persist-credentials: false
+      - name: Rehearse exact source-specific claims using the deployed Preview base
+        run: |
+          cd installed-preview-source
+          test "$(git rev-parse HEAD)" = 687b25e50b702ba77ee38950b4bfc67851a4fc5c
+          if node --test test/reality-shared-external-universe-queue-recovery-v1.test.js > /tmp/baseline-recovery.tap; then :; else cat /tmp/baseline-recovery.tap; fi
+          cp ../shared-admission-install/src/*.js src/
+          cp ../source-admission-qualification/test/reality-shared-source-admission-v1.test.js test/
+          cp ../exact-employee-consent-qualification/exact-universe-worker.test.js test/
+          node --test test/reality-shared-source-admission-v1.test.js test/exact-universe-worker.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
+          if node --test test/reality-shared-external-universe-queue-recovery-v1.test.js > /tmp/candidate-recovery.tap; then :; else cat /tmp/candidate-recovery.tap; fi
+          grep -E '^not ok ' /tmp/baseline-recovery.tap | sort >/tmp/baseline-failures || :
+          grep -E '^not ok ' /tmp/candidate-recovery.tap | sort >/tmp/candidate-failures || :
+          diff -u /tmp/baseline-failures /tmp/candidate-failures
+          if grep -qv 'queue retry after lost advisory acknowledgment' /tmp/candidate-failures; then exit 1; fi
