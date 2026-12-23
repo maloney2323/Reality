@@ -179,7 +179,17 @@ export function createUniversePostgresPersistence({
     return Object.freeze({ ...event, ...record, prior_lineage_hash: priorLineageHash, status: 'PERSISTED' });
   }
 
-  async function reconstruct({ continuityRootId, worldlineId, assertionTime = new Date().toISOString() }) {
+  async function reconstruct({ continuityRootId, worldlineId, assertionTime = new Date().toISOString(), recordedByCutoff = false }) {
+    // Explicit historical reads also exclude later backfills. Keep ordinary
+    // continuity recovery unchanged. The caller still verifies lineage.
+    if (typeof recordedByCutoff !== 'boolean') throw Error('HISTORICAL_CUTOFF_INVALID');
+    if (recordedByCutoff) {
+      if (typeof assertionTime !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(assertionTime) ||
+          !Number.isFinite(Date.parse(assertionTime))) throw Error('HISTORICAL_CUTOFF_INVALID');
+      const iso = new Date(assertionTime).toISOString();
+      if (iso.slice(0,19) !== assertionTime.slice(0,19)) throw Error('HISTORICAL_CUTOFF_INVALID');
+      assertionTime = iso;
+    }
     // Full canonical history, not the first PostgREST page. Freeze the
     // assertion-time cutoff and keep a deterministic, unique sort order
     // across pages. The runtime's existing integrity verifier checks the
@@ -193,6 +203,7 @@ export function createUniversePostgresPersistence({
         continuity_root_id: 'eq.' + root,
         worldline_id: 'eq.' + worldline,
         assertion_time: 'lte.' + assertionTime,
+        ...(recordedByCutoff ? {created_at:'lte.' + assertionTime} : {}),
         order: 'assertion_time.asc,created_at.asc,event_id.asc',
         limit: String(pageSize),
         offset: String(offset),
@@ -205,6 +216,13 @@ export function createUniversePostgresPersistence({
           throw Error('CONTINUITY_RECONSTRUCTION_DUPLICATE_OR_INVALID');
         if (row.continuity_root_id !== root || row.worldline_id !== worldline)
           throw Error('CONTINUITY_RECONSTRUCTION_SCOPE_MISMATCH');
+        if (recordedByCutoff && [row.created_at,row.assertion_time].some(value => {
+          if (typeof value !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return true;
+          const delta = Date.parse(value) - Date.parse(assertionTime);
+          // Postgres can retain microseconds beyond JS millisecond precision.
+          return !Number.isFinite(delta) || delta > 0 ||
+            (delta === 0 && /\.\d{3}\d*[1-9]/.test(value));
+        })) throw Error('HISTORICAL_CUTOFF_UNVERIFIED');
         seen.add(row.event_id);
         history.push(row);
       }

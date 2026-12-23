@@ -68,7 +68,8 @@
   const actualWork=Boolean(legitimateDevelopment||chain||broker);
   // Never show ordinary conversational PENDING / NEEDS_AUTHORIZED_SCOPE /
   // model-advice checks as a nine-step "operational" workflow.
-  if(state.answer&&!actualWork){
+  const savedNotice=validUuid(state.requestId)&&transcript.querySelector?.('[data-saved-reply-for="'+state.requestId+'"]');
+  if((state.answer||savedNotice)&&!actualWork){
    block.hidden=true;
    return;
   }

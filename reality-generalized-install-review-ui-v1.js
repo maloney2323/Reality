@@ -23,7 +23,7 @@ function panel(){
   p.className='team-proof bubble reality-chat-live-work';p.hidden=true;
   p.style.cssText='margin:12px 0;padding:16px;border:1px solid #5284a5;border-radius:14px;background:#0d263b;max-width:100%;overflow-wrap:anywhere';
   p.setAttribute('aria-live','polite');
-  add('h4',p,'Reality · your decision is needed');
+  add('h4',p,'Installation review');
   add('p',p).id='generalizedOriginalInstallReviewStatus';
   add('p',p).id='generalizedOriginalInstallRecoveryUpdate';
   // One concise conversation update comes first. Long source and CI proof
@@ -204,32 +204,40 @@ async function approveExactFromUserClick(){
   status.textContent='Approval transport result is unknown. Refresh and inspect the owner receipt before any further action.';
  }finally{submitting=false;activeCard=null;refresh();}
 }
+function reviewNotice(unavailable){
+ const proof=get('realityChatPanelProof');
+ let note=get('generalizedInstallReadbackNotice');
+ if(!note&&proof&&unavailable){
+  note=add('p',proof);note.id='generalizedInstallReadbackNotice';
+ }
+ if(note){
+  note.hidden=!unavailable;
+  note.textContent=unavailable?'Installation review is unavailable. No approval can be requested.':'';
+ }
+}
+function clearReview(p,unavailable){
+ activeCard=null;activeRecovery=null;
+ for(const id of ['generalizedOriginalInstallApproveExactButton','generalizedOriginalRecoveryApproveButton']){
+  const button=get(id);
+  if(button){button.disabled=true;button.hidden=true;}
+ }
+ p.hidden=true;p.style.display='none';
+ reviewNotice(unavailable);
+}
 async function refresh(){
  if(busy)return;const p=panel();if(!p)return;
  busy=true;
  try{
   const response=await fetch(API,{method:'GET',cache:'no-store',
    credentials:'same-origin',headers:{accept:'application/json'}});
-  if(response.status===401){p.hidden=true;return;}
+  if(response.status===401){clearReview(p,false);return;}
   const d=await response.json().catch(()=>null);
   if(response.ok&&d?.status==='NO_CURRENT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
-   p.hidden=true;return;
+   clearReview(p,false);return;
   }
-  if(!response.ok||!safe(d)){
-   const btn=get('generalizedOriginalInstallApproveExactButton');
-   if(btn)btn.hidden=true;activeCard=null;
-   const rb=get('generalizedOriginalRecoveryApproveButton');
-   if(rb)rb.hidden=true;activeRecovery=null;
-   p.hidden=false;
-   get('generalizedOriginalInstallReviewStatus').textContent=
-    'Current original installation review is unavailable or not independently verified.';
-   get('generalizedOriginalInstallReviewArtifact').textContent='';
-   get('generalizedOriginalInstallRecoveryUpdate').textContent='';
-   get('generalizedOriginalInstallReviewGates').textContent='';
-   get('generalizedOriginalInstallReviewEvidence').replaceChildren();
-   return;
-  }
-  p.hidden=false;
+  if(!response.ok||!safe(d)){clearReview(p,true);return;}
+  reviewNotice(false);
+  p.hidden=false;p.style.display='';
   const approvalButton=get('generalizedOriginalInstallApproveExactButton');
   const canApprove=actionable(d)&&!submitted&&!submitting;
   approvalButton.hidden=!canApprove;approvalButton.disabled=!canApprove;
@@ -248,7 +256,7 @@ async function refresh(){
    d.roi_status==='NOT_MEASURED';
   p.querySelector('h4').textContent=completed?
     'Reality · original job completed':
-    d.phase==='READY_FOR_EXACT_OWNER_APPROVAL'?
+    (canApprove||canRecover)?
     'Reality · your decision is needed':'Reality · original repair progress';
   get('generalizedOriginalInstallReviewStatus').textContent=completed?
    originalLabel+' · independently verified · final receipt saved':
@@ -266,7 +274,7 @@ async function refresh(){
    typeof investigation.repair_proposal==='string'&&
    investigation.repair_proposal.length<=2500;
   const recovery=d.recovery_publication;
-  const reviewReady=actionableRecovery(d);
+  const reviewReady=canRecover;
   const recoveryApproved=recovery?.phase==='OWNER_APPROVED'||
     recovery?.phase==='RECOVERY_WRITE_FENCED';
   get('generalizedOriginalInstallRecoveryUpdate').textContent=
@@ -290,9 +298,9 @@ async function refresh(){
   ];
   get('generalizedOriginalInstallReviewGates').textContent=
    gates.map(([name,ok])=>(ok?'Verified: ':'Not yet independently verified: ')+name).join(' · ')+
-   (actionableRecovery(d)?
+   (canRecover?
     ' · A separate one-use recovery approval is now needed because the first installation fence was consumed':
-    d.phase==='READY_FOR_EXACT_OWNER_APPROVAL'&&d.owner_approval_ready?
+    canApprove?
     ' · Ready for exact owner decision through Reality governance':
     ' · No additional installation authorization currently available');
   const links=get('generalizedOriginalInstallReviewEvidence');
@@ -324,8 +332,7 @@ async function refresh(){
     });
    }
   }
- }catch{if(p){p.hidden=false;get('generalizedOriginalInstallReviewStatus').textContent=
-   'Owner verification readback unavailable; no installation approved.';}}
+ }catch{clearReview(p,true);}
  finally{busy=false;}
 }
 if(document.readyState==='loading')

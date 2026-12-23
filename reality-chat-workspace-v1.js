@@ -395,6 +395,31 @@
   // All original controls and handlers remain intact. The page rearranges DOM
   // nodes instead of copying or recreating an approval form or worker action.
   ready.append(workspace);
+  // Ignore null placeholders left by optional controls in the shell.
+  // Never alter message content, input fields or operational evidence.
+  function clearEmptyChrome(root){
+    if(!root||root.closest?.('#privateTranscript,textarea,input,select,[contenteditable],.bubble,article,#realityChatApprovalInbox'))return;
+    if(root.children?.length){
+      if([chat,ready,workspace,conversation,composer].includes(root)){
+        for(const node of [...root.childNodes]){
+          if(node.nodeType===3&&/^(?:null\s*)+$/i.test(node.textContent.trim()))node.remove();
+        }
+      }
+      return;
+    }
+    if(!/^(?:null\s*){2,}$/i.test(root.textContent?.trim()||''))return;
+    root.replaceChildren();
+    if(!root.matches?.('button,[role="status"]'))root.classList.add('reality-empty-placeholder');
+  }
+  clearEmptyChrome(chat);
+  for(const item of chat.querySelectorAll('*'))clearEmptyChrome(item);
+  new MutationObserver(records=>{
+   for(const {target,addedNodes} of records){
+    if(target.closest?.('#privateTranscript'))continue;
+    clearEmptyChrome(target);
+    for(const item of addedNodes)if(item.nodeType===1)clearEmptyChrome(item);
+   }
+  }).observe(chat,{childList:true,subtree:true});
   // Show a single navigation action only when existing exact decision controls are ready.
   // No action or approval is submitted here; real handlers remain unchanged.
   function syncDecisionAction(){
@@ -576,7 +601,7 @@
         (window.matchMedia && window.matchMedia('(pointer:fine)').matches);
       if(!keyboardSubmit || !prompt.value.trim())return;
       event.preventDefault();
-      if(!send.disabled)send.click();
+      if(!send.disabled&&event.isTrusted)send.onclick?.(event);
     });
     const originalLabel=send.textContent;
     const updateBusy=()=>{

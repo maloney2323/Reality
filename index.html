@@ -955,6 +955,11 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
  <link rel="stylesheet" href="/reality-chat-maintenance-continuation-v1.css">
   <link rel="stylesheet" href="/reality-chat-repair-scope-approval-v1.css">
   <link rel="stylesheet" href="/reality-chat-handoff-health-v1.css">
+<style>
+#privateChat .reality-empty-placeholder:empty{display:none!important}
+#privateTranscript .reality-reply-action{align-self:flex-start;margin:6px 0 14px;padding:0 10px;color:#c6d8eb;font-size:14px;line-height:1.45;max-width:34rem}
+#privateTranscript .reality-reply-action button{margin-top:8px;min-height:44px;padding:8px 16px;border-radius:14px}
+</style>
 </head>
 <body class="reality-simple-home">
 <main>
@@ -1689,7 +1694,8 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   </div>
 
   <div id="realityChatComposer" class="reality-chat-composer" aria-label="Talk to Reality">
-      <textarea id="privatePrompt" placeholder="Continue the conversation. Reality will retrieve your saved history."></textarea>
+      <div id="ordinarySendTerms" hidden style="font-size:12px;line-height:1.35;color:#bbd2e8;padding:4px 8px">Send requests one read-only OpenAI reply with saved context. Shared cap $1 · 8 calls.</div>
+      <textarea aria-describedby="ordinarySendTerms" id="privatePrompt" placeholder="Continue the conversation. Reality will retrieve your saved history."></textarea>
   <label for="privateGoalCommand" style="display:block;margin-top:8px;font-size:13px">What should Reality do with this message?</label>
   <select id="privateGoalCommand" style="width:100%;background:#0b0e14;color:#eef1f7;padding:10px;border:1px solid #303847;border-radius:10px">
    <option value="">Ordinary conversation (do not change my ongoing goal)</option>
@@ -7163,6 +7169,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  }
  el('privatePinnedRehearsalRetry').onclick=()=>{void loadPinnedRehearsal(guidedSetup.authenticated===true)};
  function showSignedIn(yes){
+  if(!yes){ordinarySend=false;refreshSendTerms();}
   const previouslySignedIn=el('privateReady').style.display==='block';
   el('accountShortcut').textContent=yes?'Account · Signed in':'Account · Sign in';
   el('privateAccountState').textContent=yes?
@@ -7221,6 +7228,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  async function loadConversations(){
   const r=await fetch('/api/reality/personal-chat?list=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Unable to list saved conversations');
+  ordinarySend=data.ordinary_send===true;refreshSendTerms();
   const select=el('privateConversations');select.replaceChildren();
   const active=conversationId(),existing=(data.conversations||[]);
   const start=document.createElement('option');start.value=active;
@@ -7457,11 +7465,52 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateStopGoal').onclick=()=>changeActiveGoal('ABANDON','privateStopGoal');
  el('privateReportGoal').onclick=()=>changeActiveGoal('REPORT_COMPLETE','privateReportGoal');
 
+ function localSalutation(text){
+  const hit=/^(hello|hi|hey|good morning|good afternoon|good evening)(?:[, ]+reality)?[.!?… ]*$/i.exec(text.trim());
+  return hit?hit[1][0].toUpperCase()+hit[1].slice(1).toLowerCase()+'!':null;
+ }
+ let ordinarySend=false;
+ const replyFailures=new Map();
+ function refreshSendTerms(){
+  const terms=el('ordinarySendTerms');
+  const input=el('privatePrompt').value.trim();
+  terms.hidden=!ordinarySend||!input||!!localSalutation(input)||!!el('privateGoalCommand').value;
+ }
+ el('privatePrompt').addEventListener('input',refreshSendTerms);
+ el('privateGoalCommand').addEventListener('change',refreshSendTerms);
+ async function authorizeFreshTurn(id,requestId,saved,current){
+  if(saved?.conversation_id!==id||saved.request_id!==requestId||saved.saved!==true||
+     saved.replayed!==false||saved.duplicate_content!==false||
+     saved.save_receipt_kind!=='AUTHENTICATED_POSTGREST_INSERT_ROW'||!current())
+   throw Error('CHAT_NOT_A_NEW_TURN');
+  const refs={conversation_id:id,request_id:requestId};
+  const url='/api/reality/personal-chat?ordinary_chat_consent=1';
+  async function scope(fingerprint){
+   const r=await fetch(fingerprint?url:url+'&'+new URLSearchParams(refs),{
+    credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000),
+    ...(fingerprint?{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({...refs,scope_fingerprint:fingerprint})}:{})});
+   const data=await r.json();
+   const c=data?.ordinary_chat_consent;
+   if(!current()||!r.ok||data?.ok!==true||c?.conversation_id!==id||c.request_id!==requestId||
+      c.execution_authorized!==false||c.installation_authorized!==false||c.external_actions_authorized!==false||
+      c.maximum_calls!==8||c.maximum_usd!=='1.00'||!(Date.parse(c.expires_at)>Date.now())||
+      !/^sha256:[a-f0-9]{64}$/.test(c.fingerprint??'')||
+      (fingerprint?c.fingerprint!==fingerprint||c.status!=='ORDINARY_CHAT_APPROVED':
+        c.status!=='ORDINARY_CHAT_APPROVAL_REQUIRED'))throw Error('CHAT_SCOPE_UNCONFIRMED');
+   return c;
+  }
+  const proposed=await scope();
+  if(!current())throw Error('CHAT_SCOPE_UNCONFIRMED');
+  const approved=await scope(proposed.fingerprint);
+  if(proposed.expires_at!==approved.expires_at||!current())throw Error('CHAT_SCOPE_UNCONFIRMED');
+ }
  async function loadSaved(){
   const requestedConversation=conversationId();
   const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(requestedConversation),{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Could not read saved conversation.');
   if(requestedConversation!==conversationId()||data.conversation_id!==requestedConversation)return;
+  ordinarySend=Array.isArray(data.ordinary_reply_review_ids);refreshSendTerms();
   const thread=el('privateTranscript');
   const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=90;
   const previousTop=thread.scrollTop,previousHeight=thread.scrollHeight;
@@ -7911,12 +7960,12 @@ function appendIsolatedRehearsalReview(host,m,review){
     notice.setAttribute('role','status');
     const heading=document.createElement('div');
     heading.className='label';
-    heading.textContent='Reply unavailable · message saved';
+
     const explanation=document.createElement('div');
-    explanation.textContent='Your message is saved, but an answer is not available. Reality will not restart the response automatically.';
+
     const retry=document.createElement('button');
     retry.type='button';
-    retry.textContent='Check for saved answer';
+
     retry.dataset.recoverRequestId=message.request_id;
     retry.onclick=async()=>{
      retry.disabled=true;
@@ -7949,16 +7998,21 @@ function appendIsolatedRehearsalReview(host,m,review){
       explanation.textContent='Saved answer lookup is unavailable. Your message has not been resubmitted.';
      }finally{retry.disabled=false;}
     };
-    notice.append(heading,explanation,retry);
-    appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
+    notice.dataset.savedReplyFor=message.request_id;
     thread.append(notice);
+    if(Array.isArray(data.ordinary_reply_review_ids)&&data.ordinary_reply_review_ids.includes(message.request_id)){
+     notice.className='reality-reply-action';
+     explanation.textContent=replyFailures.get(message.request_id)||'No reply was saved.';
+     notice.append(explanation);
+    }else{
+     explanation.textContent='Message saved. No reply yet.';
+     retry.textContent='Refresh';
+     notice.append(explanation,retry);
+     appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
+    }
    }
   }
-  status(unmatched.size?
-   'Saved conversation recovered · '+unmatched.size+
-    ' message(s) have no verified Reality reply. Open the delivery-status notice under the message for the actual limitation.':
-   (data.messages?.length||0)+' saved messages restored'+
-    (data.continuity?.older_messages_may_be_missing?' · Older history is not fully loaded':''));
+  status(data.continuity?.older_messages_may_be_missing?'Older messages may be missing.':'');
   // A readback must not force the owner to the newest message while
   // scrolling through earlier conversation history.
   thread.scrollTop=atBottom?thread.scrollHeight:
@@ -8182,7 +8236,7 @@ function appendIsolatedRehearsalReview(host,m,review){
   }finally{reader.releaseLock()}
  }
  let privateChatSending=false;
- el('privateSend').onclick=async()=>{
+ el('privateSend').onclick=async event=>{
   // A disabled control is not enough to prevent a second Enter/click event
   // from racing the first request's immutable source identity.
   if(privateChatSending)return;
@@ -8190,7 +8244,7 @@ function appendIsolatedRehearsalReview(host,m,review){
   // A second click/paste must not create a second original work request
   // when this EXACT text is already durably saved and awaiting a reply.
   const outstanding=(window.realitySavedUnansweredTurns||[]).find(x=>x.text===value);
-  if(outstanding){
+  if(outstanding&&!(ordinarySend&&localSalutation(value))){
    el('privatePrompt').value='';
    el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
    status('This exact instruction is already saved in Reality. Check for a saved answer underneath the original message; no duplicate was submitted.');
@@ -8200,6 +8254,13 @@ function appendIsolatedRehearsalReview(host,m,review){
   const goalCommand=el('privateGoalCommand').value||null;
   const sentConversation=conversationId();
   let sentRequest=crypto.randomUUID();
+  const freshId=sentRequest;
+  const greeting=ordinarySend&&!goalCommand?localSalutation(value):null;
+  const terms=el('ordinarySendTerms');
+  const paidSend=ordinarySend&&!goalCommand&&!greeting&&event?.isTrusted===true&&
+    !terms.hidden&&terms.getClientRects().length>0;
+  const current=()=>sentConversation===conversationId()&&sentRequest===freshId&&
+    el('privateReady').style.display==='block'&&ordinarySend;
   // Present the owner's typed words immediately in their conversation.
   // This is a LOCAL delivery candidate until the authenticated RLS readback
   // verifies it; no synthetic saved history, model response or job event.
@@ -8209,7 +8270,12 @@ function appendIsolatedRehearsalReview(host,m,review){
   el('privatePrompt').value='';
   el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
   el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
-  window.dispatchEvent(new CustomEvent('reality:chat-request-started',{
+  const localReply=greeting?bubble('assistant',greeting):null;
+  if(localReply){
+   pendingBubble.querySelector('.label').textContent='YOU';
+   el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
+  }
+  if(!localReply)window.dispatchEvent(new CustomEvent('reality:chat-request-started',{
    detail:{conversation_id:sentConversation,request_id:sentRequest,
     // UI dispatch hint only; the server re-reads the signed user message,
     // current original and source warrant independently before any write.
@@ -8223,7 +8289,7 @@ function appendIsolatedRehearsalReview(host,m,review){
   }));
   el('privateSend').disabled=true;
   let intakeVerified=false,responseFailureStage=null;
-  status('Sending your message. Reality will show independently verified delivery and response stages below it.');
+  status('');
   try{
    // A conversation is durably accepted before model/reliability processing.
    // Even if cognition times out, the exact signed-in turn can be resumed.
@@ -8246,6 +8312,7 @@ function appendIsolatedRehearsalReview(host,m,review){
       'CHAT_USER_SAVE_READBACK_UNVERIFIED');
     }
    }catch(intakeError){
+    saved=null;
     // An HTTP timeout is NOT evidence that the INSERT failed. Confirm the
     // exact saved owner turn before declaring failure; do not POST intake a
     // second time or mint another request. If saved, continue cognition.
@@ -8286,8 +8353,7 @@ function appendIsolatedRehearsalReview(host,m,review){
     detail:{conversation_id:sentConversation,request_id:sentRequest,
      source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true}
    }));
-   if(pendingBubble.isConnected)
-    pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
+   if(pendingBubble.isConnected)pendingBubble.querySelector('.label').textContent='YOU';
    window.realityJustSavedWorkRequest={conversation_id:sentConversation,
     request_id:sentRequest};
    // Restore the PRE-EXISTING explicit owner Chat command. The prior simple
@@ -8295,7 +8361,7 @@ function appendIsolatedRehearsalReview(host,m,review){
    // No broad LLM intent inference, no duplicate shift, no worker dispatch
    // from this UI, and no new installation authority. Ordinary Chat remains
    // on its original saved-request cognition path.
-   if(!goalCommand){
+   if(!goalCommand&&!greeting){
     const {interpretChatShiftProposal}=await import('/reality-owner-chat-shift-command-v1.js');
     const proposal=interpretChatShiftProposal(value);
     if(proposal){
@@ -8303,10 +8369,14 @@ function appendIsolatedRehearsalReview(host,m,review){
      status('Your shift request is saved. Review the exact proposal in Chat before authorizing any work.');
     }
    }
-   status('Your message is saved in Reality. Preparing the conversation answer.');
+   if(ordinarySend&&!goalCommand&&!greeting&&!paidSend)throw Error('CHAT_SCOPE_UNCONFIRMED');
+   if(paidSend){
+    await authorizeFreshTurn(sentConversation,freshId,saved,current);
+    if(!current())throw Error('CHAT_SCOPE_UNCONFIRMED');
+   }
    const r=await fetch('/api/reality/personal-chat',{method:'POST',
     credentials:'same-origin',signal:AbortSignal.timeout(95000),
-    headers:{'content-type':'application/json',accept:goalCommand?'application/json':'application/x-ndjson'},
+    headers:{'content-type':'application/json',...(paidSend||greeting?{'x-reality-reply':'exact'}:{}),accept:goalCommand?'application/json':'application/x-ndjson'},
     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
       message:value,...(goalCommand?{goal_command:goalCommand}:{})})});
    const data=await readRealityChatResponse(r,sentConversation,sentRequest);
@@ -8315,6 +8385,10 @@ function appendIsolatedRehearsalReview(host,m,review){
    if(!r.ok||data?.ok!==true){
     const code=String(data?.error||'CHAT_RESPONSE_UNAVAILABLE');
     throw Error(/^[A-Z][A-Z0-9_]{3,119}$/.test(code)?code:'CHAT_RESPONSE_UNAVAILABLE');
+   }
+   if(greeting&&data.answer===greeting&&data.continuity?.current_answer_persisted===true){
+    void loadConversations().catch(()=>{});
+    return;
    }
    const transientAnswer=data.transient_answer_only===true&&
     data.read_only_conversation===true&&
@@ -8332,7 +8406,7 @@ function appendIsolatedRehearsalReview(host,m,review){
    if(pendingBubble.isConnected)
     pendingBubble.querySelector('.label').textContent=transientAnswer?
      'YOU · SAVED · ANSWER NOT YET PERSISTED':
-     'YOU · RETURNED WITH VERIFIED ANSWER';
+     'YOU';
    // The server independently verified its saved answer before returning 200.
    // Display it now; the GET readback below replaces temporary DOM entries
    // with the exact authenticated history when available.
@@ -8340,7 +8414,7 @@ function appendIsolatedRehearsalReview(host,m,review){
     const answerBubble=bubble('assistant',data.answer);
     answerBubble.querySelector('.label').textContent=transientAnswer?
      'REALITY · TEMPORARY ANSWER · NOT SAVED · NO EXECUTION':
-     'REALITY · VERIFIED SAVED ANSWER';
+     'REALITY';
     el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
    }
    if(transientAnswer){
@@ -8365,7 +8439,7 @@ function appendIsolatedRehearsalReview(host,m,review){
    // diagnostics belong to Work, not a giant status string after each answer.
    if(data.read_only_conversation===true&&
       data.reliability?.chat_lane==='PROPORTIONAL_READ_ONLY'){
-    status('Reply saved.');
+    status('');
     return;
    }
    const reliability=data.reliability||{};
@@ -8481,6 +8555,11 @@ function appendIsolatedRehearsalReview(host,m,review){
     (data.continuity?.older_messages_may_be_missing?' · Earlier history incomplete':'')+
     ' · External truth not independently verified');
   }catch(e){
+   if(greeting&&localReply?.isConnected){
+    pendingBubble.querySelector('.label').textContent='YOU';
+    status('Greeting shown locally. Couldn’t confirm the save.');
+    return;
+   }
    const errorCode=String(e?.message||'CHAT_RESPONSE_UNAVAILABLE');
    const safeCode=/^[A-Z][A-Z0-9_]{3,119}$/.test(errorCode)?errorCode:'CHAT_RESPONSE_UNAVAILABLE';
    // Distinguish a saved user turn from an unsaved draft after a
@@ -8515,6 +8594,15 @@ function appendIsolatedRehearsalReview(host,m,review){
    if(pendingBubble.isConnected)
     pendingBubble.querySelector('.label').textContent=(savedUser||intakeVerified)?
      'YOU · SAVED · REPLY NOT VERIFIED':'YOU · DELIVERY NOT VERIFIED';
+   if(ordinarySend&&intakeVerified&&!goalCommand){
+    const why={
+     CHAT_REQUIRED_CONTEXT_TOO_LARGE:'The evidence was too large for this reply.',
+     PPF_OPENAI_TRIAL_REQUEST_NOT_SUPPORTED:'The trial couldn’t process this request.',
+     PPF_OPENAI_TRIAL_CAP_OR_AUTHORITY_UNAVAILABLE:'The trial budget or permission was unavailable.',
+     CHAT_TRIAL_ANSWER_INCOMPLETE:'The answer was cut off before it could be verified.'
+    }[safeCode];
+    if(why)replyFailures.set(sentRequest,why);
+   }
    if(savedUser||intakeVerified||window.realityJustSavedWorkRequest?.request_id===sentRequest)
     void loadSaved().catch(()=>{});
    // On authenticated save, keep the text in history rather than putting
@@ -8527,6 +8615,14 @@ function appendIsolatedRehearsalReview(host,m,review){
     detail:{request_id:sentRequest,code:safeCode,
      ...(responseFailureStage?{stage:responseFailureStage}:{})}
    }));
+   if(ordinarySend&&!goalCommand&&intakeVerified){
+    status('');
+    return;
+   }
+   if(safeCode==='CHAT_ORDINARY_REASONING_APPROVAL_REQUIRED'){
+    status('');
+    return;
+   }
    const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
     'CHAT_MODEL_AUTHENTICATION_FAILED','CHAT_MODEL_PROVIDER_UNAVAILABLE'].includes(safeCode);
    const reason=providerFailure?'Reality could not reach its AI provider ('+safeCode+'). ':

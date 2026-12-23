@@ -25,7 +25,8 @@ function mockResponse(){
 function provider(){
  const messages=[],ledger=[],calls=[],user=crypto.randomUUID(),conversation=crypto.randomUUID();
  const access='access-token-fixture',refresh='refresh-token-fixture';
- let rejectHistory=false,serveOriginals=false;
+ let rejectHistory=false,serveOriginals=false,ownerValueFixture=null;
+ const ownerValueModelInputs=[];
  const fetch=async(url,opts={})=>{
   const u=new URL(String(url)),method=opts.method||'GET';
   calls.push({path:u.pathname,method});
@@ -55,6 +56,12 @@ function provider(){
       source_ref:'https://github.com/example/repo/issues/7',phase:'SOURCE_ADMITTED',
       original_job_completed:false,production_changed:false
      }]});
+   }
+   if(ownerValueFixture&&u.pathname==='/rest/v1/rpc/reality_read_owner_shift_final_value_receipts_v1'){
+    assert.equal(method,'POST');
+    assert.deepEqual(JSON.parse(opts.body),{p_owner_id:user});
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json(ownerValueFixture);
    }
    if(u.pathname==='/rest/v1/rpc/reality_read_execution_epoch'){
     const params=JSON.parse(opts.body||'{}');
@@ -159,6 +166,11 @@ function provider(){
       }),
     }),{status:200});
    }
+   if(ownerValueFixture){
+    ownerValueModelInputs.push(JSON.parse(body.input[1].content[0].text));
+    return Response.json({id:'owner-value-model',status:'completed',
+     output_text:'A settlement is confirmed, but independently verified net savings are unavailable.'});
+   }
    if(body.input[1].content[0].text.includes('conversation_continuity')){
     const context=JSON.parse(body.input[1].content[0].text).system_context.conversation_continuity;
     if(context.source_message_count>=2&&messages.length>=3)
@@ -169,7 +181,7 @@ function provider(){
   }
   throw Error('UNEXPECTED_PROVIDER_URL '+url);
  };
- return {fetch,messages,ledger,calls,user,conversation,setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
+ return {fetch,messages,ledger,calls,user,conversation,ownerValueModelInputs,setOwnerValue:value=>{ownerValueFixture=value},setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
 }
 async function runFixture(fn){
  const saved=Object.fromEntries(envKeys.map(x=>[x,process.env[x]]));
@@ -365,5 +377,48 @@ test('owner time and qualification displays share the authenticated Chat databas
   process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='aaaaaaaaaaaaaaaaaaaa';
   assert.notEqual((await call(horizonApi,'GET',null,cookie,{})).status,200);
   assert.notEqual((await call(qualifiedApi,'GET',null,cookie,{})).status,200);
+ });
+});
+
+test('signed-in plain economic question uses the exact owner receipt in general Chat, not a trial or action', async()=>{
+ await runFixture(async({call,provider:p})=>{
+  const digest='sha256:'+'2'.repeat(64);
+  const receiptRef='supabase:riley_pr_review_originals_v1:'+crypto.randomUUID();
+  const date=new Date(Date.now()-60000).toISOString();
+  p.setOwnerValue({
+   status:'OWNER_SHIFT_FINAL_VALUE_RECEIPTS_READ_ONLY',owner_scope_verified:true,
+   economic_calculation:'NO_UNSUPPORTED_SAVINGS_INFERRED',installation_authorized:false,
+   new_shift_created:false,original_job_replayed:false,production_changed:false,
+   receipts:[{status:'INDEPENDENTLY_SETTLED_SOURCE_NATIVE_ORIGINAL',kind:'PR_CODE_REVIEW',
+    original_work_id:'work:'+'a'.repeat(32),shift_id:crypto.randomUUID(),
+    source_ref:'https://github.com/maloney2323/Reality/pull/20',source_proof_sha256:digest,
+    final_receipt_sha256:digest,final_receipt_ref:receiptRef,final_outcome:'SUCCEEDED',
+    settled_at:date,independent_verification:true,production_changed:false,
+    provider_proof_ref:'https://github.com/maloney2323/Reality/pull/20#issuecomment-9',
+    economic_evidence_scope:'SOURCE_RECORDED_UNVERIFIED_NET_SAVINGS',
+    model_cost_usd_verified:null,infrastructure_cost_usd_verified:null,
+    human_baseline_minutes_verified:null,human_supervision_minutes_verified:null,
+    verified_net_savings_usd:null,verified_roi_percent:null,installed_commit_sha:null,
+    model_output_tokens_recorded:null,model_usage_scope:'PR_REVIEW_USAGE_NOT_RECORDED',
+    economic_observations:[{metric_type:'MODEL_PROVIDER_COST_USD',unit:'USD',value:813.625,
+     source_class:'OWNER_REPORTED_UNVERIFIED',source_ref:'owner-private-line-item',
+     evidence_sha256:'a'.repeat(64),observed_at:date}]}]});
+  const question={conversation_id:p.conversation,request_id:crypto.randomUUID(),message:'Are we spending more than we save?'};
+  const denied=await call(chatApi,'POST',question);
+  assert.equal(denied.status,401,JSON.stringify(denied.payload));
+  assert.equal(p.calls.filter(x=>x.path.endsWith('/reality_read_owner_shift_final_value_receipts_v1')).length,0);
+  const session=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  assert.equal(session.status,200);
+  const response=await call(chatApi,'POST',question,session.headers['Set-Cookie'].split(';')[0]);
+  assert.equal(response.status,200,JSON.stringify(response.payload));
+  assert.match(response.payload.answer,/verified net savings are unavailable/);
+  assert.equal(response.payload.reliability.business_outcome_verified,false);
+  assert.equal(p.calls.filter(x=>x.path.endsWith('/reality_read_owner_shift_final_value_receipts_v1')).length,1);
+  assert.equal(p.ownerValueModelInputs.length,1);
+  const reasonerInput=JSON.stringify(p.ownerValueModelInputs[0]);
+  assert.ok(reasonerInput.includes(digest),reasonerInput);
+  assert.ok(reasonerInput.includes(receiptRef));
+  assert.doesNotMatch(reasonerInput,/813\.625|owner-private-line-item/);
+  assert.doesNotMatch(p.calls.map(x=>x.path).join('\n'),/ppf.*trial|enqueue|start_shift|installation/);
  });
 });

@@ -457,3 +457,78 @@ export async function runContinuousReliabilityCycle({
   });
 }
 
+
+// Replay compares UTC instants at storage precision. An expected delivery
+// can be in the future. A receipt used to describe it must already be known.
+function replayInstant(value){
+ if(Number.isSafeInteger(value)&&Number.isFinite(new Date(value).getTime()))return BigInt(value)*1000n;
+ if(typeof value!=='string')return null;
+ const m=/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(value);
+ if(!m)return null;
+ const ms=Date.parse(m[1]+'Z');
+ if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,19)!==m[1])return null;
+ return BigInt(ms)*1000n+BigInt((m[2]??'').padEnd(6,'0'));
+}
+
+const knowledgeFields=new Set(['known_at','knowledge_time','verification_known_at','verified_at',
+ 'recorded_at','created_at','asserted_at','assertion_time','received_at','learned_at']);
+const timedRecords=new Set(['lesson','lessons','experience','experiences','external_experiences',
+ 'evidence','verified_outcomes','checked_causal_premises','independently_checked_causal_premises']);
+function checkReplayPayload(value,cutoff,requireTime=false,depth=0){
+ const reject=()=>{throw Error('HISTORICAL_PAYLOAD_UNVERIFIED')};
+ if(depth>48)reject();
+ if(Array.isArray(value)){
+  for(const child of value)checkReplayPayload(child,cutoff,requireTime,depth+1);
+  return;
+ }
+ if(!value||typeof value!=='object'){
+  if(requireTime)reject();
+  return;
+ }
+ if(requireTime&&!['known_at','knowledge_time','learned_at','verification_known_at'].some(k=>Object.hasOwn(value,k)))reject();
+ if(value.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME'){
+  const [known,verified,returned]=[value.known_at,value.verified_at,value.verification_known_at].map(replayInstant);
+  if([known,verified,returned].includes(null)||known>verified||verified>returned)reject();
+ }
+ for(const [key,entry] of Object.entries(value)){
+  if(knowledgeFields.has(key)){
+   const time=replayInstant(entry);
+   if(time===null||time>cutoff)reject();
+  }
+  if(key.endsWith('_authorized')&&entry!==false)reject();
+  checkReplayPayload(entry,cutoff,timedRecords.has(key),depth+1);
+ }
+}
+
+// Private read-only replay. The existing server-side authorization adapter
+// must bind the owner, scope, cutoff and exact historical tip. Never accept
+// approval flags from a client or treat a past permission as current.
+export async function replayRecordedHistory({persistence,authorize,ownerId,continuityRootId,
+ worldlineId,assertionTime,tipId,tipHash}={}){
+ const scope=Object.freeze({ownerId,continuityRootId,worldlineId,assertionTime,tipId,tipHash});
+ if(typeof authorize!=='function'||typeof persistence?.reconstruct!=='function'||
+    !Object.values(scope).every(s=>typeof s==='string'&&s.length>0&&s.trim()===s)||
+    replayInstant(assertionTime)===null||await authorize(scope)!==true)
+  throw Error('HISTORICAL_REPLAY_NOT_ADMITTED');
+ const history=orderContinuityHistory(structuredClone(await persistence.reconstruct({
+  continuityRootId,worldlineId,assertionTime,recordedByCutoff:true
+ })));
+ const tip=history.at(-1);
+ const cutoff=replayInstant(assertionTime);
+ for(const row of history){
+  const asserted=replayInstant(row.assertion_time),stored=replayInstant(row.created_at);
+  if(asserted===null||stored===null||asserted>cutoff||stored>cutoff)
+   throw Error('HISTORICAL_CUTOFF_UNVERIFIED');
+  checkReplayPayload(row.payload,asserted);
+ }
+ if(!tip||tip.event_id!==tipId||tip.lineage_hash!==tipHash||
+    history.some(r=>r.continuity_root_id!==continuityRootId||r.worldline_id!==worldlineId))
+  throw Error('HISTORICAL_REPLAY_INCOMPLETE');
+ if(await authorize(scope)!==true)throw Error('HISTORICAL_REPLAY_NOT_ADMITTED');
+ // Only return verified lineage content to the calling server. Do not
+ // pass entire raw storage records or old operational permissions to Chat.
+ return {as_of:assertionTime,tip_id:tipId,tip_hash:tipHash,execution_authorized:false,
+  observations:history.map(r=>({event_id:r.event_id,kind:r.event_kind,
+   effective_at:r.effective_time,asserted_at:r.assertion_time,recorded_at:r.created_at,
+   standing:r.epistemic_status,payload:structuredClone(r.payload)}))};
+}

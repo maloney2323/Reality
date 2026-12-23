@@ -1,3 +1,4 @@
+import {isDiscoveryQuestionRequestId,discoveryQuestionRequestId,readExactSelectedDiscovery} from './reality-owner-external-universe-chat-v1.js';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha=/^sha256:[a-f0-9]{64}$/;
 const sourcePattern=/^supabase:reality_chat_messages:([a-f0-9-]{36})$/;
@@ -10,14 +11,28 @@ export function chatVerifiedExperienceAvailable(env=process.env){
  return env.VERCEL_ENV==='preview'&&env.VERCEL_GIT_COMMIT_REF===branch&&
   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF===isolate;
 }
-function sourceFor({session,db,env,conversationId,requestId,source,fetchImpl}){
+const selectedFreshBindings=new WeakSet();
+function sourceFor({session,db,env,conversationId,requestId,source,fetchImpl,selected=null}){
  if(!chatVerifiedExperienceAvailable(env)||db?.project!==isolate||
     db?.strictSecrets!==true||db.url!==session?.config?.url||
     db.url!=='https://'+isolate+'.supabase.co'||!db.secretKey||
-    !uuid.test(session?.user_id??'')||!uuid.test(conversationId??'')||!uuid.test(requestId??'')||
+    !uuid.test(session?.user_id??'')||!uuid.test(conversationId??'')||!uuid.test(requestId??'')||(isDiscoveryQuestionRequestId(requestId)&&!(selectedFreshBindings.has(selected)&&
+     selected.owner===session.user_id&&selected.conversationId===conversationId&&selected.requestId===requestId))||
     source?.role!=='user'||typeof fetchImpl!=='function')return null;
  const id=sourcePattern.exec(source.source_ref??'')?.[1];
  return uuid.test(id??'')?id:null;
+}
+export async function bindSelectedDiscoveryFreshScope({session,db,conversationId,requestId,selection,revokeOnly=false}={}){
+ if(!isDiscoveryQuestionRequestId(requestId)||!selection||
+    Object.keys(selection).sort().join(',')!=='nonce,receipt_sha256'||
+    discoveryQuestionRequestId({conversationId,nonce:selection.nonce,receipt:selection.receipt_sha256})!==requestId)return null;
+ const read=()=>readExactSelectedDiscovery({session,db,receipt:selection.receipt_sha256});
+ const advisory=revokeOnly?null:await read();
+ if(!revokeOnly&&(!advisory||!/^provider:google-calendar:[a-f0-9]{64}$/.test(advisory.source_ref??'')))return null;
+ const binding=Object.freeze({owner:session.user_id,conversationId,requestId,advisory,revokeOnly,
+  current:async()=>!revokeOnly&&JSON.stringify(await read())===JSON.stringify(advisory)});
+ selectedFreshBindings.add(binding);
+ return binding;
 }
 async function requestLedger(db,fetchImpl,rpc,params){
  const response=await fetchImpl(db.url+'/rest/v1/rpc/'+rpc,{
@@ -86,10 +101,10 @@ export async function setChatVerifiedExperienceScope({
 // Supplies exact existing records to the authenticated owner only. Never sent
 // to the model or used as proof of approval.
 export async function readChatFreshEvidenceChoices({
- session,db,env=process.env,conversationId,requestId,source,fetchImpl=fetch
+ session,db,env=process.env,conversationId,requestId,source,fetchImpl=fetch,selected=null
 }={}){
- const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl});
- if(!sourceId||!env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS)return null;
+ const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl,selected});
+ if(!sourceId||!env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS||(selected&&!await selected.current()))return null;
  const r=await requestLedger(db,fetchImpl,'reality_read_saved_work_fresh_choices_v1',
   {p_owner:session.user_id,p_conversation:conversationId,p_request:requestId,p_source:sourceId});
  if(r?.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||r.owner_id!==session.user_id||
@@ -117,20 +132,39 @@ export async function readChatFreshEvidenceChoices({
   const {target_event_id,target_receipt_sha256,observed_at,observation_preview}=row;
   targets.push({target_event_id,target_receipt_sha256,observed_at,observation_preview});
  }
+ if(selected){
+  const target=targets.filter(x=>x.target_receipt_sha256===selected.advisory.evidence_receipt_sha256);
+  const entry=entries.filter(x=>x.entry_kind==='SAVED_CHAT_INQUIRY'&&x.entry_id===requestId);
+  if(!await selected.current()||target.length!==1||entry.length!==1||
+     (entry[0].target_event_id!==null&&(entry[0].target_event_id!==target[0].target_event_id||
+      entry[0].target_receipt_sha256!==target[0].target_receipt_sha256)))return null;
+  return {status:r.status,source_head_sha256:r.source_head_sha256,entries:entry,targets:target,
+   provider_read_authorized:false,execution_authorized:false};
+ }
  return {status:r.status,source_head_sha256:r.source_head_sha256,entries,targets,
   provider_read_authorized:false,execution_authorized:false};
 }
 
 export async function setChatFreshEvidenceScope({
- session,db,env=process.env,body,conversationId,requestId,source,fetchImpl=fetch
+ session,db,env=process.env,body,conversationId,requestId,source,fetchImpl=fetch,selected=null
 }={}){
- const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl});
+ const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl,selected});
  const fields=['action','entry_kind','entry_id','approval_id','source_head_sha256','target_event_id','target_receipt_sha256'];
  if(!sourceId||!body||Object.keys(body).length!==fields.length||!fields.every(k=>Object.hasOwn(body,k))||
   !['approve','revoke'].includes(body.action)||!['SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION'].includes(body.entry_kind)||
   (body.entry_kind==='SAVED_CHAT_INQUIRY'&&body.entry_id!==requestId)||
   ![body.entry_id,body.approval_id,body.target_event_id].every(id=>uuid.test(id??''))||
   ![body.source_head_sha256,body.target_receipt_sha256].every(id=>sha.test(id??'')))return null;
+ if(selected){
+  if(body.entry_kind!=='SAVED_CHAT_INQUIRY'||body.entry_id!==requestId||
+     (body.action==='revoke'?!selected.revokeOnly:selected.revokeOnly||!await selected.current()))return null;
+  if(body.action==='approve'){
+   const choices=await readChatFreshEvidenceChoices({session,db,env,conversationId,requestId,source,fetchImpl,selected});
+   if(choices?.source_head_sha256!==body.source_head_sha256||
+      !choices.targets.some(x=>x.target_event_id===body.target_event_id&&
+       x.target_receipt_sha256===body.target_receipt_sha256))return null;
+  }
+ }
  const p={p_owner:session.user_id,p_conversation:conversationId,p_request:requestId,p_source:sourceId,
   p_head:body.source_head_sha256,p_target:body.target_event_id,p_target_receipt:body.target_receipt_sha256,
   p_kind:body.entry_kind,p_entry:body.entry_id,p_approval:body.approval_id,p_action:body.action};
@@ -145,20 +179,34 @@ export async function setChatFreshEvidenceScope({
 }
 
 export async function bindChatFreshEvidence({
- session,db,env=process.env,conversationId,requestId,source,apiKey,fetchImpl=fetch,now=Date.now
+ session,db,env=process.env,conversationId,requestId,source,apiKey,fetchImpl=fetch,now=Date.now,selected=null,approvalId=null,modelOptions=null
 }={}){
- const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl});
+ const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl,selected});
  if(!sourceId||!apiKey)return undefined;
+ if(selected){
+  if(!uuid.test(approvalId??'')||!await selected.current())return undefined;
+  const approved=await readChatFreshEvidenceChoices({session,db,env,conversationId,requestId,source,fetchImpl,selected});
+  if(!approved?.entries.some(e=>e.state==='APPROVED'&&e.approval_id===approvalId))return undefined;
+ }
  let access;
  try{access=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS??'null');}
  catch{return undefined;}
  const {bindSavedWorkCalendarFreshEvidence}=await import('./reality-calendar-evidence-queue-binding-v1.js');
  const transport=bindSavedWorkCalendarFreshEvidence({access,owner:session.user_id,fetchImpl,now,
-  invokeLedger:(phase,r)=>r.kind==='SAVED_CHAT_INQUIRY'&&r.request_id===requestId&&
-   r.source_ref===source.source_ref?requestLedger(db,fetchImpl,'reality_saved_chat_fresh_read_v1',
-    {p_phase:phase,p_owner:session.user_id,p:r}):null});
+  invokeLedger:async(phase,r)=>{
+   if(r.kind!=='SAVED_CHAT_INQUIRY'||r.request_id!==requestId||r.source_ref!==source.source_ref||
+      (selected&&!await selected.current()))return null;
+   const result=await requestLedger(db,fetchImpl,'reality_saved_chat_fresh_read_v1',{p_phase:phase,p_owner:session.user_id,p:r});
+   if(selected){
+    if(!await selected.current())return null;
+    if(phase==='read'&&result?.authorized_read_options?.some(o=>o.source_ref!==selected.advisory.source_ref))return null;
+    if(phase.startsWith('fresh_')&&result&&(result.evidence_receipt_sha256!==selected.advisory.evidence_receipt_sha256||
+        result.source_ref!==selected.advisory.source_ref))return null;
+   }
+   return result;
+  }});
  if(!transport)return undefined;
  const {selectStandaloneUniverseEvidence}=await import('./reality-model-gateway-v0.1.js');
- return {...transport,selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey,
-  model:env.REALITY_CHAT_OPENAI_MODEL,fetchImpl})};
+ return {...transport,selectEvidence:context=>selectStandaloneUniverseEvidence({...context,
+  ...(selected&&modelOptions?modelOptions:{apiKey,model:env.REALITY_CHAT_OPENAI_MODEL,fetchImpl})})};
 }

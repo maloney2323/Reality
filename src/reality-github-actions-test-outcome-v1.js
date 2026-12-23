@@ -58,7 +58,9 @@ export function bindGitHubActionsTestOutcome({sourceRef,expectedConclusion,acces
    repo,run,attempt,job,head,entry.status,entry.conclusion,entry.started_at,entry.completed_at
   ])).digest('hex');
   return Object.freeze({schema:'reality-independent-outcome-source-readback-v1',...scope,
-   source_receipt_sha256,verified_at:new Date(at).toISOString(),
+   // Retrospective public release receipts retain their installed contract.
+   source_receipt_sha256,...(publicPpf?{}:{actual_event_at:new Date(completed).toISOString()}),
+   verified_at:new Date(at).toISOString(),
    outcome_check:entry.conclusion===expectedConclusion?'MATCH':'CONTRADICTS',
    read_only:true,source_read_authorized:true,execution_authorized:false});
  };

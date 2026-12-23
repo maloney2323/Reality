@@ -123,7 +123,7 @@ function hasBoundHistoricalFailureEvidence(c){
 // It is NOT historical CI evidence and grants no provider dispatch or repair.
 // The caller must hold an exact signed event scope independently read by SQL.
 const REVIEWED_TEST_ACTION='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
-export function matchesReviewedDiagnosticTestDraftScope(claim,expected){
+export function matchesReviewedDiagnosticTestDraftScope(claim,expected,isolatedEvent=null){
  const e=claim?.diagnostic_test_scope;
  const same=['owner_id','shift_id','maintenance_id','original_work_id','source_ref',
   'source_head_sha','source_proof_sha256','continuity_root_id','continuity_head_sha256',
@@ -137,7 +137,10 @@ export function matchesReviewedDiagnosticTestDraftScope(claim,expected){
     e.schema!=='reality-qualified-diagnostic-test-scope-v1'||
     e.status!=='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'||
     e.next_action!==REVIEWED_TEST_ACTION||
-    e.authority_basis!=='STANDING_DIAGNOSTIC_MAINTENANCE_GRANT'||
+    (isolatedEvent===null?e.authority_basis!=='STANDING_DIAGNOSTIC_MAINTENANCE_GRANT':
+     (!UUID.test(isolatedEvent)||claim.diagnostic_event_id!==isolatedEvent||e.authority_basis!=='OWNER_EXACT_START_JOB_SCOPE'||
+      !UUID.test(e.origin_shift_id||'')||e.origin_shift_id!==expected.origin_shift_id||
+      claim.origin_shift_id!==e.origin_shift_id))||
     e.registered_existing_capability!=='RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'||
     !['owner_id','shift_id','maintenance_id','continuity_root_id','review_worker_run_id'].every(k=>UUID.test(e[k]||''))||
     !['source_proof_sha256','continuity_head_sha256','review_receipt_sha256','investigation_receipt_sha256',
@@ -193,7 +196,7 @@ async function askFrozenTest({apiKey,model,claim,source,path,fetchImpl}){
 }
 export async function generateOneSignedMaintenanceFrozenTestDraft({
  db,env=process.env,shiftId,workerRunId,fetchImpl=fetch,call=shiftRpc,
- expectedDiagnosticScope=null
+ expectedDiagnosticScope=null,expectedDiagnosticEvent=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -202,13 +205,16 @@ export async function generateOneSignedMaintenanceFrozenTestDraft({
  const apiKey=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
  if(apiKey.length<20)return hold('FROZEN_TEST_MODEL_PROVIDER_NOT_CONFIGURED');
+ if(expectedDiagnosticEvent!==null&&(!UUID.test(expectedDiagnosticEvent)||!expectedDiagnosticScope||
+   env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||db.project!=='txqgqqievsttobujcsli'||
+   env.REALITY_ISOLATED_DIAGNOSTIC_TEST_DELIVERY_ENABLED!=='true'))return hold('ISOLATE_DRAFT_SCOPE_UNVERIFIED');
  // A diagnostic lane must not consume an older unrelated maintenance lease.
  const c=await call(db,'reality_claim_signed_maintenance_frozen_test_draft_v1',{
   p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA
  },{fetchImpl,timeoutMs:6000});
  const reviewed=c?.action===REVIEWED_TEST_ACTION;
  if((reviewed||expectedDiagnosticScope!==null)&&c?.status==='SIGNED_FROZEN_TEST_DRAFT_LEASED'&&
-    (!reviewed||!matchesReviewedDiagnosticTestDraftScope(c,expectedDiagnosticScope)||
+    (!reviewed||!matchesReviewedDiagnosticTestDraftScope(c,expectedDiagnosticScope,expectedDiagnosticEvent)||
      c.diagnostic_test_scope.review_worker_run_id===workerRunId))
   fail('REVIEWED_DIAGNOSTIC_TEST_EXACT_LEASE_UNVERIFIED');
  if(c?.status==='NO_NEW_SIGNED_FROZEN_TEST_DRAFT_READY'&&c.model_invocation_authorized===false)

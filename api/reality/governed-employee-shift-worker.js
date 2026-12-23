@@ -26,7 +26,7 @@ import {attestSignedWorkerLoadedCapabilities}
  from '../../src/reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from '../../src/reality-signed-worker-operating-lane-v1.js';
-import {routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
+import {routeIsolateDiagnosticTestWake,routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
 export const maxDuration=60;
 function validSecret(req,env){
  const secret=String(env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN||'');
@@ -74,6 +74,9 @@ export default async function handler(req,res){
    receipt.original_job_completed===false&&receipt.installation_authorized===false;
  };
  try{
+  if(req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION'&&
+   (process.env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||process.env.REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED!=='true'))
+   return res.status(409).json({status:'ISOLATE_TEST_WAKE_UNBOUND',worker_started:false});
   const canonicalEventRuntime=process.env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
   if(process.env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'&&
      process.env.REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED==='true'){
@@ -83,16 +86,23 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false});
    try{
     const env=process.env,scope=parseFinalLoopGovernedWake(req.headers);
+    const exactTestWake=req.headers['x-reality-isolate-delivery-stage']==='DIAGNOSTIC_TEST_PREPARATION';
     const project=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
     if(scope?.kind!=='DIAGNOSTIC'||env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
      project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
      !/^[a-z]{20}$/.test(project||'')||env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF!==project||
      env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==project||!env.REALITY_UNIVERSE_PERSISTENCE_KEY||
      !/^[a-z0-9-]{6,145}[.]vercel[.]app$/.test(env.REALITY_SIGNED_WORKER_STABLE_ALIAS||'')||
-     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+     scope.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+     (!exactTestWake&&scope.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID)||
      scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA)
      return reject('ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED');
     const db=shiftDatabase(env);
+    if(exactTestWake){
+     const args={db,env,scope,headers:req.headers};
+     if(routeIsolateDiagnosticTestWake(args)!=='READ_GRAPH')return reject('ISOLATE_TEST_WAKE_DISABLED_OR_UNBOUND');
+     return await receiveIsolatedDiagnosticTest(args,res);
+    }
     if(req.headers['x-reality-governed-source-check']==='1'){
      if(env.REALITY_ISOLATED_CHECKPOINT_SIGNED_WORKER_ENABLED!=='true'||
       db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||db.project!==project||
@@ -1377,3 +1387,55 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt,so
  }
 }
 
+
+async function receiveIsolatedDiagnosticTest(args,res){
+ const {db,env,scope}=args;
+ const worker=crypto.randomUUID(),lease=crypto.randomUUID();
+ const reply=(code,status,extra={})=>res.status(code).json({status,...extra,original_job_completed:false,
+  execution_authorized:false,installation_authorized:false,replay_authorized:false,production_changed:false});
+ const transport=(url,options)=>{
+  const headers={...options.headers};
+  if(db.secretKey.startsWith('sb_secret_')&&url.startsWith(db.url+'/rest/v1/rpc/'))delete headers.authorization;
+  return fetch(url,{...options,headers,redirect:'error'});
+ };
+ const ledger=(name,payload)=>shiftRpc(db,name,payload,{fetchImpl:transport});
+ const graph=await ledger('reality_read_current_shift_execution_graph_v1',{});
+ if(routeIsolateDiagnosticTestWake({...args,graph})!=='CLAIM_EXACT_DIAGNOSTIC_TEST')
+  return reply(409,'ISOLATE_TEST_GRAPH_CHANGED',{worker_started:false});
+ let claim;
+ try{
+  claim=await ledger('reality_receive_isolate_diagnostic_test_v1',{
+   p_owner:scope.owner_id,p_shift:scope.shift_id,p_event:scope.event_id,p_nonce:scope.nonce,
+   p_release_sha:scope.release_sha,p_worker:worker,p_lease:lease,p_plan:scope.plan_fingerprint,p_deployment:env.VERCEL_DEPLOYMENT_ID});
+ }catch{return reply(503,'ISOLATE_TEST_CLAIM_UNKNOWN_RECONCILE_NO_REPLAY')}
+ if(!claim)return reply(409,'ISOLATE_TEST_NO_ELIGIBLE_EVENT',{worker_started:false});
+ if(claim.status!=='ISOLATED_DIAGNOSTIC_TEST_WORKER_CLAIMED'||claim.worker_run_id!==worker||
+    claim.lease_id!==lease||claim.event_id!==scope.event_id||claim.owner_id!==scope.owner_id||
+    claim.shift_id!==scope.shift_id||claim.release_sha!==scope.release_sha||claim.deployment_id!==env.VERCEL_DEPLOYMENT_ID)
+  return reply(409,'ISOLATE_TEST_CLAIM_UNVERIFIED_NO_REPLAY');
+ let draft,closed=false,attempted=false,released=false;
+ try{
+  const out=await Universe.prepareClaimedDiagnosticFrozenTest({db,env,delivery:scope,claim,release:claim,
+   workerRunId:worker,fetchImpl:transport});
+  if(out.status!=='DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')throw Error('UNVERIFIED_RESULT');
+  draft=out.draft;
+  const pulse=await ledger('reality_record_employee_shift_worker_pulse_v1',{
+   p_shift_id:scope.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:out.status});
+  if(!isDurablyCompletedShiftWorkerPulse(pulse,scope.shift_id))throw Error('UNVERIFIED_PULSE');
+  attempted=true;
+  const run=await ledger('reality_record_signed_worker_actual_run_v1',{
+   p_run_id:worker,p_status:'COMPLETED',p_stage:'DIAGNOSTIC_TEST_RESPONSE_PUBLICATION'});
+  closed=run?.status==='SIGNED_WORKER_RUN_COMPLETED'&&run.run_id===worker&&run.production_changed===false&&
+   run.installation_authorized===false&&run.original_job_completed===false;
+ }catch{
+  if(!attempted&&!draft)await ledger('reality_record_signed_worker_actual_run_v1',{
+   p_run_id:worker,p_status:'FAILED',p_stage:'EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION'}).catch(()=>null);
+ }finally{
+  const r=await ledger('reality_release_governed_shift_worker_run_v1',{p_claim_id:lease}).catch(()=>null);
+  released=r?.status==='WAKE_RELEASED'&&r.original_job_completed===false&&r.installation_authorized===false;
+ }
+ if(!closed||!released)return reply(503,'ISOLATE_TEST_RECONCILE_NO_REPLAY');
+ return reply(draft.draft_state==='DRAFT'?200:409,draft.draft_state==='DRAFT'?
+  'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN':'ISOLATE_TEST_DRAFT_NEEDS_REVIEW',
+  {event_id:scope.event_id,draft_state:draft.draft_state,receipt_sha256:draft.receipt_sha256});
+}

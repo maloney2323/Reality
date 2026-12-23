@@ -2,6 +2,7 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {projectStandaloneInquiryHorizons} from '../src/reality-universe-cognition-v0.1.js';
 import {reviewExactEmployeeInquiry} from '../src/reality-model-gateway-v0.1.js';
 function modelInquiryOutput({mode,next_step,check_basis,findings,...data}){
  return {...data,materiality:{significance:findings.length?'SUPPORTED_OPERATIONAL_IMPLICATION':'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings},
@@ -154,7 +155,7 @@ function experience(disposition='DISPROVEN'){
  };
  const verification={
   owner_id:owner,verification_id:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',source_ref:'provider:recipient:historic',
-  receipt_sha256:sha('6'),verified_at:'2026-12-15T02:00:00Z',target_observation_id:observation.observation_id,
+  receipt_sha256:sha('6'),verified_at:'2026-12-15T02:00:00Z',known_at:'2026-12-15T02:05:00Z',target_observation_id:observation.observation_id,
   target_receipt_sha256:observation.receipt_sha256,target_claim_sha256,source_read_authorized:true,
   schema:'reality-independent-external-outcome-readback-v1',read_only:true,execution_authorized:false,
   standing:'CURRENT_VERIFIED',disposition
@@ -195,29 +196,40 @@ test('unscoped, circular, modified or not-yet-known verification never enters mo
   assert.equal(r.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  }
 });
-test('an independently verified late correction revises present understanding without rewriting what was known',async()=>{
+test('late independent evidence is not backdated into an ordinary saved inquiry',async()=>{
  const f=fixture(),item=experience('DISPROVEN');
  item.verification.verified_at='2026-12-16T13:00:01Z';
- let reviewed=false;
+ const lateKnown='2026-12-16T13:00:04Z';
+ item.verification.known_at=lateKnown;
  const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
   return {...await f.args.readExact(scope),external_experiences:[item]};
- },async review({evidence,universePPF}){
-  reviewed=true;
-  const historical=JSON.parse(evidence[2].observation);
-  assert.equal(historical.known_at,'2026-12-15T01:00:00Z');
-  assert.equal(historical.verified_at,'2026-12-16T13:00:01Z');
-  assert.equal(historical.causal_explanation_verified,false);
-  const horizon=universePPF.evidence_horizons;
-  assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
-  assert.deepEqual(horizon.past.independently_checked_outcomes,[]);
-  assert.deepEqual(horizon.present.independent_checks_after_anchor,[{
-   id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
-  }]);
-  return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
+ },review:async()=>assert.fail('late verifier evidence reached the older inquiry'),
+  recordExact:async()=>assert.fail('late verifier evidence permitted an older write')});
+ assert.equal(r.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+ const rows=[
+  {id:'evidence_1',observation:JSON.stringify({known_at:when})},
+  {id:'evidence_3',observation:JSON.stringify({kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
+   known_at:item.observation.known_at,verified_at:item.verification.verified_at,
+   verification_known_at:lateKnown,disposition:'DISPROVEN'})}
+ ];
+ const h=projectStandaloneInquiryHorizons(rows);
+ assert.ok(h.past.known_before_anchor.includes('evidence_3'));
+ assert.deepEqual(h.past.independently_checked_outcomes,[]);
+ assert.deepEqual(h.present.independent_checks_after_anchor,[{id:'evidence_3',disposition:'DISPROVEN',
+  verified_at:item.verification.verified_at,verification_known_at:lateKnown}]);
+ delete item.verification.known_at;
+ const unknown=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+  return {...await f.args.readExact(scope),external_experiences:[item]};
+ },async review({universePPF}){
+  const h=universePPF.evidence_horizons;
+  assert.deepEqual(h.past.independently_checked_outcomes,[]);
+  assert.deepEqual(h.present.independent_checks_after_anchor,[]);
+  assert.deepEqual(h.present.independent_checks_knowledge_time_unknown,[{id:'evidence_3',
+   disposition:'DISPROVEN',verified_at:item.verification.verified_at}]);
+  return {mode:'defer',next_step:'',reason:'When the older result became known is not established.',
    evidence_ids:['evidence_1','evidence_3']};
  }});
- assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
- assert.equal(reviewed,true);
+ assert.equal(unknown.status,'UNIVERSE_WAKE_DECISION_RECORDED');
 });
 
 test('a withdrawn prior verification changes the record basis without overwriting history',async()=>{
@@ -355,7 +367,7 @@ test('objective-free inquiry distinguishes past knowledge, late effective eviden
   const h=universePPF.evidence_horizons;
   assert.deepEqual(h.past.known_before_anchor,['evidence_4']);
   assert.deepEqual(h.past.earlier_effective_time,['evidence_2']);
-  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED',verified_at:'2026-12-15T02:00:00Z'}]);
+  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED',verified_at:'2026-12-15T02:00:00Z',verification_known_at:'2026-12-15T02:05:00Z'}]);
   assert.deepEqual(h.present.known_at_or_after_anchor,['evidence_1','evidence_2','evidence_3']);
   assert.deepEqual(h.present.effective_time_unknown,['evidence_1','evidence_4']);
   assert.deepEqual(h.future.future_effective_claims,['evidence_3']);

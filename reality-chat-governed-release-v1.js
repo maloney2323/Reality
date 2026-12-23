@@ -226,10 +226,11 @@
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
     publishPending(data.status==='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ'?0:null);
-    if(data.status!=='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ')presentPreparationBlocker(data);
+    if(automatic)hide();
+    else if(data.status!=='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ')presentPreparationBlocker(data);
     else message.textContent=report(data);
    }
-  }catch{if(started===epoch&&signed()){publishPending(null);presentPreparationBlocker(null);}}
+  }catch{if(started===epoch&&signed()){publishPending(null);if(automatic)hide();else presentPreparationBlocker(null);}}
   finally{busy=false;check.disabled=false;if(started!==epoch&&signed())sync();}
  }
  check.addEventListener('click',()=>void prepareRelease());

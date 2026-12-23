@@ -496,7 +496,7 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
 // A private binding may offer an exact fresh read under a separate,
 // already reserved saved-turn grant. This never consumes a learning link
 // as permission. No binding means no provider IO or additional model call.
-async function prepareSavedWorkFollowUp({binding,ownerId,requestId,source,rows,now}){
+export async function prepareSavedWorkFollowUp({binding,ownerId,requestId,source,rows,now}){
  if(!binding)return {row:null};
  const invalid=()=>null;
  const {claimExact,readExact,readFreshEvidence,selectEvidence}=binding;

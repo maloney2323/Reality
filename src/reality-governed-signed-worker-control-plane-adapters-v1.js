@@ -62,11 +62,11 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
  'reality_read_exact_prepared_maintenance_ci_admission_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_current_pinned_builder_triage_review_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_isolate_diagnostic_test_delivery_v1','reality_record_review_release_alias_observation_v1','reality_read_current_pinned_builder_triage_review_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 const identityFields=new Set(['alias','project_id','deployment_id','repository','release_sha','release_ref',
  'ready_state','preview_target','schedule_contract','branch_ancestry','ci_identity','ci_result','peer_host']);
 const writeOps=new Set(['reality_record_exact_target_reviewer_alias_v1','reality_derive_exact_isolated_maintenance_test_approval_v1','VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_isolate_diagnostic_test_delivery_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 // Vercel GET /v13/deployments documents readyState; state is the
 // legacy compatible shape. Never accept missing or contradictory evidence.
 export function verifiedVercelDeploymentReadiness(deployment){
@@ -296,10 +296,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     'reality_claim_governed_signed_worker_release_v1',
     'reality_read_governed_signed_worker_release_approval_v1',
     'reality_prepare_governed_signed_worker_release_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
-    'reality_record_review_release_alias_observation_v1','reality_record_exact_target_reviewer_alias_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
+    'reality_record_isolate_diagnostic_test_delivery_v1','reality_record_review_release_alias_observation_v1','reality_record_exact_target_reviewer_alias_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
    throw Error('RELEASE_CONTROL_RPC_NOT_ALLOWLISTED');
   return requestJson(fetchImpl,db.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
-   method:'POST',headers:dbHeaders,body:JSON.stringify(payload)
+   method:'POST',headers:name==='reality_record_isolate_diagnostic_test_delivery_v1'&&db.secretKey.startsWith('sb_secret_')&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'?
+    {apikey:db.secretKey,'Content-Type':'application/json',Accept:'application/json'}:dbHeaders,body:JSON.stringify(payload)
   },name);
  };
  const deployment=async id=>{
@@ -1084,6 +1085,33 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(result.alias!==alias)fail(releaseIdentityFailure('RELEASE_PROVIDER_ASSIGNMENT_ACK_UNVERIFIED','VERCEL_ALIAS_ASSIGN',result,['alias']));
   return Object.freeze({provider:'VERCEL',alias,release_sha,claim_id});
  }
+ // Isolated diagnostic preparation is already independently deployed and
+ // claimed. This is reconciliation only: never request an alias switch or
+ // create an approval. The database rechecks the signed review and warrant.
+ async function reconcileIsolatedDiagnosticTestDelivery(){
+  const owner=env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,shift=env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID;
+  if(inspectionOnly||env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+   db.project!=='txqgqqievsttobujcsli'||env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==db.project||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true'||!UUID.test(owner||'')||!UUID.test(shift||''))
+   throw Error('ISOLATED_TEST_DELIVERY_SCOPE_UNVERIFIED');
+  const a=await observeAlias(env.REALITY_SIGNED_WORKER_STABLE_ALIAS);
+  if(a.deployment_id!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
+   a.resolved_release_sha!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||
+   a.resolved_branch!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF)
+   throw Error('ISOLATED_TEST_DELIVERY_ALIAS_DRIFT_NO_REPLAY');
+  const r=await serviceRpc('reality_record_isolate_diagnostic_test_delivery_v1',{
+   p_owner_id:owner,p_shift_id:shift,p_release_sha:a.resolved_release_sha,p_release_ref:a.resolved_branch,
+   p_scheduled_alias:a.alias,p_deployment_id:a.deployment_id
+  });
+  if(r?.status!=='ISOLATED_DIAGNOSTIC_TEST_DELIVERY_RECORDED'||r.owner_id!==owner||r.shift_id!==shift||
+   r.release_sha!==a.resolved_release_sha||r.release_ref!==a.resolved_branch||r.scheduled_alias!==a.alias||
+   r.deployment_id!==a.deployment_id||!UUID.test(r.claim_id||'')||!UUID.test(r.event_id||'')||
+   !/^work:[a-f0-9]{32}$/.test(r.original_work_id||'')||
+   ['execution_authorized','installation_authorized','original_job_completed','production_changed','replay_authorized'].some(k=>r[k]!==false))
+   throw Error('ISOLATED_TEST_DELIVERY_READBACK_UNVERIFIED');
+  return Object.freeze(r);
+ }
  async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null}={}){
   const exactTarget=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===MAINTENANCE_TARGET_REVIEW_RELEASE&&
    maintenanceTargetApproval?.capability_key===MAINTENANCE_TARGET_REVIEW_RELEASE&&
@@ -1113,7 +1141,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  return Object.freeze({
   status:'TRUSTED_SIGNED_WORKER_RELEASE_ADAPTERS_CONFIGURED',
   ready:true,read_only:inspectionOnly===true,
-  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
+  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,reconcileIsolatedDiagnosticTestDelivery,persistProviderCheckpoint,
   readLastProviderFailure:()=>lastFailure,
   confirmedDiagnosticReadFailure:error=>error&&error===confirmedReadError?
    (releaseFailureReceipt(error).classification==='TIMEOUT'?'TIMEOUT':'UNAVAILABLE'):null,

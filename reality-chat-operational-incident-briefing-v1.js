@@ -50,6 +50,55 @@
  // A status card INSIDE the conversation, separate from saved dialog and
  // model turns. Reuse the original evidence readers and the existing
  // session/visibility events; no polling schedule or hidden commands.
+ const discovery=node('details','rx-owner-incidents');
+ function placeDiscovery(hasAdvisory){
+  const host=hasAdvisory?thread:(document.getElementById('realityChatPanelWork')||thread);
+  if(discovery.parentNode!==host)host.append(discovery);
+ }
+ discovery.id='realityOwnerUniverseDiscovery';
+ discovery.hidden=true;
+ const discoveryHeading=node('summary','','Universe · Understanding cycle');
+ const discoveryItems=node('div','rx-owner-incidents-items');
+ let seenDiscovery='';
+ // A server-backed Reality message, not a generated assistant turn and
+ // never a modal. Do not expand the discovery panel or move chat focus.
+ const githubReview=node('article','bubble bot rx-owner-incident');
+ githubReview.id='realityGithubDiscoveryReviewMessage';
+ githubReview.setAttribute('aria-label','Reality · GitHub discovery approval');
+ githubReview.hidden=true;
+ let githubReviewConversation=null,githubReviewExpiry=0,githubReviewTimer=null,githubReviewGeneration=0;
+ let githubReviewRead=null,githubReviewDecision=false;
+ const clearGithubReview=()=>{
+  if(githubReviewTimer!==null)clearTimeout(githubReviewTimer);
+  githubReviewTimer=null;
+  githubReviewConversation=null;githubReviewExpiry=0;
+  githubReview.hidden=true;githubReview.replaceChildren();
+  if(githubReview.parentNode===thread)thread.removeChild(githubReview);
+ };
+ const attachGithubReview=()=>{
+  if(githubReview.hidden)return;
+  if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==githubReviewConversation||
+     Date.now()>=githubReviewExpiry){clearGithubReview();return;}
+  if(githubReview.parentNode!==thread)thread.append(githubReview);
+ };
+ new MutationObserver(attachGithubReview).observe(thread,{childList:true});
+ const githubHold=node('article','bubble bot rx-owner-incident');
+ githubHold.id='realityGithubDiscoveryHoldMessage';
+ githubHold.hidden=true;
+ let holdConversation=null;
+ const clearGithubHold=()=>{
+  holdConversation=null;githubHold.hidden=true;githubHold.replaceChildren();
+  if(githubHold.parentNode)githubHold.parentNode.removeChild(githubHold);
+ };
+ const attachGithubHold=()=>{
+  if(githubHold.hidden)return;
+  if(!isSigned()||!isChat()||window.realityActiveConversationId?.()!==holdConversation){clearGithubHold();return;}
+  const work=document.getElementById('realityChatPanelWork')||thread;
+  if(githubHold.parentNode!==work)work.append(githubHold);
+ };
+ new MutationObserver(attachGithubHold).observe(thread,{childList:true});
+
+ discovery.append(discoveryHeading,discoveryItems);
  const progressCard=node('article','bubble bot');
  progressCard.id='realityMaintenanceChatProgress';
  progressCard.setAttribute('aria-label','Reality maintenance shift update');
@@ -140,7 +189,7 @@
  }
  recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+  if(!isSigned()){githubReviewGeneration++;githubReviewRead=null;clearGithubReview();clearGithubHold();discovery.hidden=true;discoveryItems.replaceChildren();seenDiscovery='';progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
@@ -335,13 +384,216 @@
    'Read-only source deliverable. Not a code installation or settled customer job.'));
   return article;
  };
+ const githubTrial='PPF-GITHUB-OWNER-TRIAL-01';
+ const showGithubReview=async()=>{
+  const id=window.realityActiveConversationId?.();
+  if(!isSigned()||!isChat()||document.visibilityState==='hidden'||
+     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id??'')){
+   githubReviewGeneration++;githubReviewRead=null;clearGithubReview();return;
+  }
+  attachGithubReview();
+  if(githubReviewDecision||githubReviewRead?.id===id)return;
+  const generation=++githubReviewGeneration;
+  githubReviewRead={id,generation};
+  const current=()=>generation===githubReviewGeneration&&isSigned()&&isChat()&&id===window.realityActiveConversationId?.();
+  const mayAct=a=>current()&&document.visibilityState!=='hidden'&&
+   githubReviewConversation===id&&!githubReview.hidden&&Date.parse(a.expires_at)>Date.now()&&!githubReviewDecision;
+  const decode=async r=>{
+   const envelope=r.ok?await r.json():null;
+   const a=envelope?.github_trial_review;
+   return a?.kind===githubTrial&&a.repository_id==='1388852445'&&a.repository==='maloney2323/Reality'&&
+    a.model==='gpt-5.4-2026-03-05'&&a.maximum_usd==='1.00'&&
+    /^sha256:[a-f0-9]{64}$/.test(a.scope_fingerprint??'')&&a.trial_started===false&&a.provider_called===false&&
+    a.installation_authorized===false&&Date.parse(a.expires_at)>Date.now()&&
+    ['PENDING','APPROVED','REVOKED'].includes(a.state)?{...a,firstCapture:envelope.github_first_capture?.status}:null;
+  };
+  const render=a=>{
+   if(!current())return;
+   if(!a){clearGithubReview();return;}
+   const message=node('p','rx-owner-incidents-caption',
+    a.state==='PENDING'?'Awaiting your decision.':a.state==='APPROVED'?
+    a.firstCapture==='QUEUED'?'First GitHub capture queued. Discovery is not confirmed yet.':
+    a.firstCapture==='READY'?'Consent recorded. Start below when you’re ready.':
+    'Consent recorded. This did not start the trial.':'Consent withdrawn. It cannot start or continue this trial.');
+   const reviewedScope=a.advisory_review_scope==='REVIEW_EXACT_CAPTURE_V1';
+   githubReview.replaceChildren(node('strong','','Reality · Approval request'),
+    node('p','','Review the isolated GitHub discovery scope'),
+    node('p','','Read only public issues and pull requests in maloney2323/Reality, up to 20 of each. Compact public excerpts and your optional follow-up on a saved finding may be sent to OpenAI gpt-5.4-2026-03-05. The shared limit for discovery and its Chat follow-up is $1 total, at most eight calls. No repository writes, private logs, other repositories, or shifts.'),
+    node('p','',reviewedScope?'This includes one evidence review of a finding from the exact capture under the same $1 cap. It does not allow a new investigation or a reconsideration call.':'This older scope does not authorize the advisory review required for a new run.'),
+    node('p','rx-owner-incidents-caption','Expires '+when(a.expires_at)+'. This does not install or activate anything.'),message);
+   githubReviewConversation=id;githubReviewExpiry=Date.parse(a.expires_at);
+   if(githubReviewTimer!==null)clearTimeout(githubReviewTimer);
+   githubReviewTimer=setTimeout(attachGithubReview,Math.max(0,githubReviewExpiry-Date.now()));
+   githubReview.hidden=false;
+   attachGithubReview();
+   if(a.state==='REVOKED')return;
+   if(reviewedScope&&a.state==='APPROVED'&&a.firstCapture==='READY'){
+    const start=node('button','rx-owner-incidents-refresh','Start one GitHub discovery run');
+    start.type='button';
+    start.addEventListener('click',async()=>{
+     if(!mayAct(a)||start.disabled)return;
+     githubReviewDecision=true;start.disabled=true;
+     try{
+      const r=await fetch('/api/reality/personal-chat?github_trial_capture='+githubTrial,{
+       method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(9000),
+       headers:{'content-type':'application/json'},body:JSON.stringify({scope_fingerprint:a.scope_fingerprint})
+      });
+      const captured=(await r.json())?.capture;
+      if(!current())return;
+      if(!r.ok||captured?.status!=='QUEUED')throw Error('QUEUE_SEND_UNCONFIRMED');
+      render({...a,firstCapture:'QUEUED'});
+     }catch{
+      if(current())message.textContent='Queue delivery is unconfirmed. Retry checks the same exact capture, never creates another.';
+     }finally{start.disabled=false;githubReviewDecision=false;}
+    });
+    githubReview.append(start);
+   }
+   for(const action of a.state==='PENDING'&&reviewedScope?['approve','revoke']:['revoke']){
+    const button=node('button','rx-owner-incidents-refresh',action==='approve'?'Approve this exact scope':a.state==='PENDING'?'Decline':'Withdraw consent');
+    button.type='button';
+    button.addEventListener('click',async()=>{
+     if(!mayAct(a)||button.disabled)return;
+     githubReviewDecision=true;button.disabled=true;
+     try{
+      const r=await fetch('/api/reality/personal-chat?github_trial_consent='+githubTrial,{
+       method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000),
+       headers:{'content-type':'application/json'},body:JSON.stringify({action,scope_fingerprint:a.scope_fingerprint})
+      });
+      const result=await decode(r);
+      if(!result)throw Error('CONNECTION_UNCONFIRMED');
+      render(result);
+      // Redraw the existing findings from Ledger after a successful withdrawal.
+      if(action==='revoke')void update();
+      else {githubReviewDecision=false;void showGithubReview();}
+     }catch{
+      if(current())message.textContent='The decision could not be confirmed. Reopen Reality Chat to recheck the exact scope.';
+     }finally{button.disabled=false;githubReviewDecision=false;}
+    });
+    githubReview.append(button);
+   }
+  };
+  try{
+   const r=await fetch('/api/reality/personal-chat?github_trial_review='+githubTrial,{
+    method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)
+   });
+   render(await decode(r));
+  }catch{if(current())clearGithubReview();}
+  finally{if(githubReviewRead?.generation===generation)githubReviewRead=null;}
+ };
+ const batchReview=node('article','bubble bot rx-owner-incident');
+ batchReview.id='realityBacklogBatchReview';
+ let batchGeneration=0,batchPending=false;
+ const clearBatch=()=>{batchGeneration++;batchReview.remove();batchReview.replaceChildren();};
+ new MutationObserver(()=>{if(!isSigned())clearBatch();}).observe(signed,{attributes:true,attributeFilter:['style']});
+ async function showBacklogBatchReview(){
+  if(!isSigned()||!isChat()||batchPending||document.visibilityState==='hidden')return;
+  const explicitReview=new URL(location.href).searchParams.get('backlog_review')==='1';
+  const id=window.realityActiveConversationId?.();
+  const generation=++batchGeneration;
+  const current=()=>generation===batchGeneration&&id===window.realityActiveConversationId?.()&&isSigned()&&isChat();
+  const path='/api/reality/personal-chat?backlog_batch_consent=1';
+  const decode=async response=>{
+   const envelope=response.ok?(await response.json()):null;
+   const b=envelope?.batch;
+   if(b)b.funded_connected=envelope.funded_connected===true;
+   return b?.read_only===true&&b.independent_verification_in_scope===true&&
+    ['model_spend_authorized','job_started','shift_authorized','installation_authorized','external_writes_authorized'].every(k=>b[k]===false)&&
+    Number.isSafeInteger(b.finding_count)&&b.finding_count>0&&b.finding_count<=1000&&
+    Number.isSafeInteger(b.source_count)&&b.source_count>0&&b.source_count<=b.finding_count&&
+    b.max_read_intents===2*b.finding_count&&/^sha256:[0-9a-f]{64}$/.test(b.scope_fingerprint??'')&&
+    ['BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION','BACKLOG_READ_ONLY_REVIEW_READY','BACKLOG_READ_ONLY_CONSENT_RECORDED','BACKLOG_READ_ONLY_CONSENT_REVOKED'].includes(b.status)?b:null;
+  };
+  const render=b=>{
+   if(!current()||!b)return;
+   const ready=b.funded_connected===true&&b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
+   const approved=b.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED'&&Date.parse(b.consent_expires_at)>Date.now();
+   if(!explicitReview&&!ready&&!approved&&b.status!=='BACKLOG_READ_ONLY_CONSENT_REVOKED'){batchReview.remove();return;}
+   const info=node('p','rx-owner-incidents-caption',ready?
+    'Review 128 findings. OpenAI may receive short evidence excerpts. Maximum total cost: $1; the run may stop at that limit. No jobs or shifts will start.':
+    approved?'Discovery approved. Waiting for Reality to start.':
+    b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
+    'Discovery approval is not available right now.');
+   batchReview.replaceChildren(node('strong','','Reality · Discovery approval'),info);
+   if(batchReview.parentNode!==thread)thread.append(batchReview);
+   if(ready){
+    const cents=100;
+    const button=node('button','rx-owner-incidents-refresh','Approve');button.type='button';
+    button.setAttribute('aria-label','Approve discovery with a maximum total OpenAI cost of one US dollar');
+    batchReview.append(button);
+    const postFunded=async body=>{
+     const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify(body)});
+     return r.ok?(await r.json())?.funded:null;
+    };
+    button.addEventListener('click',async event=>{
+     if(!event.isTrusted||!current()||batchPending||document.visibilityState==='hidden'||
+        Date.parse(b.binding_expires_at)<=Date.now())return;
+     const manifest='sha256:87e9f674fa5ece514e8f7acdd11529d7e4860fd5c5ba87d7d628eb5a5edc32c2';
+     const inventory='sha256:cf2db7d394363ac3e52ba3e7391b04f00bd7f1c3b26e869dee73e60ff81abd9e';
+     batchPending=true;button.disabled=true;
+     let submitting=false;
+     try{
+      const f=await postFunded({action:'prepare',cap_cents:cents});
+      if(!current()||document.visibilityState==='hidden')return;
+      if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==128||
+       b.inventory_sha256!==inventory||f.inventory_sha256!==inventory||f.manifest_sha256!==manifest||f.currency!=='USD'||
+       f.model_spend_authorized!==false||f.execution_authorized!==false||
+       !/^sha256:[0-9a-f]{64}$/.test(f.approval_fingerprint??'')||
+       !(Date.parse(f.expires_at)>Date.now())||Date.parse(f.expires_at)>Date.parse(b.binding_expires_at))
+       throw Error('FUNDED_BATCH_REVIEW_CHANGED');
+      submitting=true;
+      const a=await postFunded({action:'approve',cap_cents:cents,scope_fingerprint:f.approval_fingerprint});
+      if(!a||a.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||a.cap_cents!==cents||
+       a.model_spend_authorized!==true||a.execution_authorized!==false)throw Error('FUNDED_BATCH_APPROVAL_NOT_CONFIRMED');
+      if(current())render({...b,status:'BACKLOG_READ_ONLY_CONSENT_RECORDED',consent_expires_at:a.expires_at});
+     }catch{
+      if(current())info.textContent=submitting?'Could not confirm approval. Refresh Reality Chat to check its status.':
+       'The review changed or expired. Nothing was approved.';
+     }finally{batchPending=false;if(!submitting)button.disabled=false;}
+    });
+    return;
+   }
+   if(!approved)return;
+   const button=node('button','rx-owner-incidents-refresh','Withdraw batch approval');
+   button.type='button';
+   button.addEventListener('click',async()=>{
+    if(!current()||batchPending||document.visibilityState==='hidden'||
+       Date.now()>=Date.parse(b.consent_expires_at))return;
+    batchPending=true;button.disabled=true;
+    try{
+     const result=await decode(await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'content-type':'application/json'},signal:AbortSignal.timeout(12000),
+      body:JSON.stringify({action:'revoke',scope_fingerprint:b.scope_fingerprint})}));
+     if(!result||result.inventory_sha256!==b.inventory_sha256||result.scope_fingerprint!==b.scope_fingerprint)
+      throw Error('BATCH_REVIEW_NOT_CONFIRMED');
+     render(result);
+    }catch{if(current())info.textContent='The decision could not be confirmed. Nothing is assumed to have started.';}
+    finally{batchPending=false;button.disabled=false;}
+   });
+   batchReview.append(button);
+  };
+  try{render(await decode(await fetch(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)})));}
+  catch{if(current())clearBatch();}
+ }
+ window.addEventListener('reality:private-session-ready',()=>void showBacklogBatchReview());
+ window.addEventListener('reality:saved-chat-readback',()=>void showBacklogBatchReview());
+ window.addEventListener('reality:chat-work-opened',()=>void showBacklogBatchReview());
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void showBacklogBatchReview();});
+ void showBacklogBatchReview();
+
  const update=async()=>{
   if(busy||!isChat()||!isSigned())return;
   busy=true;refresh.disabled=true;
+  let holdReadbackProcessed=false;
+  discovery.hidden=true;discoveryItems.replaceChildren();
   try{
    const id=window.realityActiveConversationId?.();
    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id||''))
     throw Error('OWNER_CONVERSATION_SCOPE_UNVERIFIED');
+   discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',
+    'Discovery readback unavailable until the current evidence loads.'));
+   discovery.hidden=false;
+   placeDiscovery(false);
    const result=await fetch(
     '/api/reality/personal-chat?conversation_id='+encodeURIComponent(id)+
      '&incident_readback=1',{
@@ -349,6 +601,292 @@
       signal:AbortSignal.timeout(12000)
      });
    const data=await result.json().catch(()=>null);
+   if(result.ok&&data?.ok===true&&isSigned()&&id===window.realityActiveConversationId?.()){
+    const proof=data.universe_discovery_readback;
+    const safe=v=>v?.advisory_only===true&&v.independently_verified===false&&v.absence_established===false&&
+      v.execution_authorized===false&&v.installation_authorized===false&&v.external_actions_authorized===false;
+    const available=proof?.status==='OWNER_EXTERNAL_UNIVERSE_ADVISORIES_READ_ONLY'&&
+      proof.coverage==='CURRENT_AUTHORIZED_RECORDED_ADVISORIES_ONLY'&&safe(proof)&&
+      Array.isArray(proof.items)&&proof.items.length<=5&&proof.items.every(safe);
+    discoveryItems.replaceChildren(node('p','rx-owner-incidents-caption',available?
+      'Only saved advisory records from current authorized sources. No claim about what is missing outside those records.':
+      'Discovery readback unavailable. Nothing about broader business conditions is inferred.'));
+    // A held review is a separate historical status, never an advisory,
+    // customer brief, or new permission to read evidence or start work.
+    const holds=data.conversation_id===id&&Array.isArray(data.universe_discovery_holds)&&
+      data.universe_discovery_holds.length<=5?data.universe_discovery_holds:[];
+    const heldCards=[];
+    for(const h of holds){
+     if(!['NO_SUPPORTED_FINDING','DRAFT_WITHHELD'].includes(h?.disposition)||
+      h.review_status!=='UNCERTAIN'||h.source_ref!=='provider:github-work:maloney2323/Reality'||
+      !/^sha256:[a-f0-9]{64}$/.test(h.evidence_receipt_sha256??'')||
+      !Number.isFinite(Date.parse(h.reviewed_at))||Date.parse(h.reviewed_at)>Date.now()||
+      h.additional_evidence!=='NO_AUTHORIZED_READ_OPTION'||h.execution_authorized!==false||
+      h.independently_verified!==false||h.learning_recorded!==false)continue;
+     const held=node('article','rx-owner-incident');
+     held.append(node('strong','','Reality · Discovery held'),
+      node('p','',h.disposition==='NO_SUPPORTED_FINDING'?
+       'The sampled GitHub evidence did not support an operational finding.':
+       'The draft did not clear the final Governed Signal Cleaner.'),
+      node('p','','The final review remained uncertain. This run had no authorized follow-up read.'),
+      node('p','rx-owner-incidents-caption','Source: maloney2323/Reality · Reviewed '+when(h.reviewed_at)),
+      node('p','rx-owner-incidents-caption','Evidence receipt: '+h.evidence_receipt_sha256),
+      node('p','rx-owner-incidents-caption','No finding, independent verification, learning, or action was released.'));
+     heldCards.push(held);
+    }
+    if(heldCards.length){
+     holdConversation=id;githubHold.replaceChildren(...heldCards);githubHold.hidden=false;attachGithubHold();
+    }else clearGithubHold();
+    holdReadbackProcessed=true;
+    if(available){
+      for(const item of proof.items){
+       const card=node('article','rx-owner-incident');
+       const addCorrectionHistory=(parent)=>{
+        const h=item.correction_history;
+        if(h?.status!=='INDEPENDENT_CORRECTION_RECORDED'||!item.superseded_decision_receipt_sha256||
+          h.previous_decision_receipt_sha256!==item.superseded_decision_receipt_sha256||
+          h.correction_receipt_sha256!==item.evidence_receipt_sha256||
+          h.revised_decision_receipt_sha256!==item.decision_receipt_sha256||
+          ![h.previous_decision_receipt_sha256,h.correction_receipt_sha256,h.revised_decision_receipt_sha256]
+            .every(x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x)))return;
+        const prior=h.before;
+        if(prior&&[prior.finding,prior.uncertainty].every(x=>typeof x==='string'&&x.trim()&&x.length<=220)&&
+           typeof prior.evidence_receipt_sha256==='string'&&/^sha256:[a-f0-9]{64}$/.test(prior.evidence_receipt_sha256)){
+         parent.append(node('strong','','Before · earlier interpretation'),
+          node('p','',prior.finding),node('p','','Evidence available then: '+prior.evidence_receipt_sha256),
+          node('p','','Uncertainty then: '+prior.uncertainty));
+        }else parent.append(node('p','','Earlier interpretation text is not available.'));
+        parent.append(node('strong','','What changed · independent correction'),
+         node('p','','This receipt corrects the earlier basis. It does not verify the revised interpretation or authorize action.'));
+       };
+       if(item.correction_notice_only===true){
+        card.append(node('strong','','Earlier advisory corrected'),node('p','',item.reason));
+        const correction=node('details','rx-owner-incident-details');
+        correction.append(node('summary','','Correction evidence'),
+         node('p','','Previous decision receipt: '+item.superseded_decision_receipt_sha256),
+         node('p','','Independent correction receipt: '+item.evidence_receipt_sha256),
+         node('p','','Revised advisory receipt: '+item.decision_receipt_sha256));
+        addCorrectionHistory(correction);
+        card.append(correction);discoveryItems.append(card);continue;
+       }
+       card.append(node('strong','',item.record_check_only?'Record comparison · no physical action':
+        item.summary_only?'Unverified finding':'Unverified suggestion'),
+        node('p','',item.question_or_suggestion||(item.summary_only?'Recommendation text withheld.':'No additional action suggested.')),
+        node('p','',item.reason));
+       const brief=item.reviewed_brief;
+       if(brief?.status==='REVIEWED_NOT_INDEPENDENTLY_VERIFIED'&&
+          [brief.finding,brief.implication,brief.uncertainty].every(s=>typeof s==='string'&&s.trim()&&s.length<=220)){
+        card.append(node('strong','',item.correction_history?'After · revised interpretation':'What Reality found'),node('p','',brief.finding),
+         node('strong','','Why it matters'),node('p','',brief.implication),
+         node('strong','','What is uncertain'),node('p','',brief.uncertainty));
+        const scenarios=brief.conditional_futures;
+        if(scenarios&&[scenarios.if_confirmed,scenarios.if_not_confirmed].every(x=>typeof x==='string'&&x.length<=140)){
+         card.append(node('strong','','Possible futures · conditional'),
+          node('p','','If confirmed: '+scenarios.if_confirmed),node('p','','If unconfirmed: '+scenarios.if_not_confirmed));
+        }
+        if(Array.isArray(brief.questions)&&brief.questions.length>0&&brief.questions.length<=4&&
+           brief.questions.every(x=>typeof x==='string'&&x.length<=140)){
+         card.append(node('strong','','Questions that could change this finding'));
+         for(const question of brief.questions)card.append(node('p','',question));
+        }
+       }
+       if(item.summary_only&&Number.isInteger(item.question_count)&&item.question_count>0)
+        card.append(node('p','','Open questions considered: '+item.question_count+'. No additional reads authorized.'));
+       const courses=item.conditional_courses;
+       if(item.question_or_suggestion&&courses&&[courses.if_confirmed,courses.if_not_confirmed]
+         .every(s=>typeof s==='string'&&s.trim()&&s.length<=140)){
+        card.append(node('strong','',item.record_check_only?'What the records could establish':'How the answer could change the recommendation'),
+         node('p','','If confirmed: '+courses.if_confirmed),
+         node('p','',(item.record_check_only?'If ruled out: ':'If unconfirmed: ')+courses.if_not_confirmed));
+       }
+       const horizon={PAST:'Past',PRESENT:'Present',FUTURE:'Future'};
+       let hasTemporalClaim=false;
+       for(const f of item.findings||[]){
+        if(typeof f?.finding!=='string'||!f.finding.trim())continue;
+        card.append(node('p','',f.finding));
+        if(typeof f.reconsider_if==='string'&&f.reconsider_if.trim())
+         card.append(node('p','rx-owner-incidents-caption','Revisit if: '+f.reconsider_if));
+        for(const link of f.temporal_links||[]){
+         if(!Object.hasOwn(horizon,link?.from)||!Object.hasOwn(horizon,link?.to)||
+           typeof link.assessment!=='string'||!link.assessment.trim())continue;
+         if(!hasTemporalClaim)card.append(node('strong','','Past, present and future · saved reasoning'));
+         hasTemporalClaim=true;
+         card.append(node('p','rx-owner-incidents-caption',
+          horizon[link.from]+' → '+horizon[link.to]+' (advisory): '+link.assessment));
+        }
+       }
+       if(!hasTemporalClaim)card.append(node('p','rx-owner-incidents-caption',
+        'No past, present or future relationship is available in this saved advisory.'));
+       const evidence=node('details','rx-owner-incident-details');
+       evidence.append(node('summary','','Evidence and continuity'),
+        node('p','rx-owner-incidents-caption','Source: '+item.source_ref+' · Recorded or known at '+when(item.known_at)),
+        node('p','rx-owner-incidents-caption','Evidence receipt: '+item.evidence_receipt_sha256),
+        node('p','rx-owner-incidents-caption','Decision receipt: '+item.decision_receipt_sha256),
+        node('p','rx-owner-incidents-caption','Detailed inquiry and revision history: not available in this readback.'),
+        node('p','rx-owner-incidents-caption','Independent outcome and verified learning transfer: not available in this readback.'));
+       if(typeof item.superseded_decision_receipt_sha256==='string'&&
+          /^sha256:[a-f0-9]{64}$/.test(item.superseded_decision_receipt_sha256)){
+        evidence.append(node('p','','Earlier advisory corrected. Previous decision receipt: '+item.superseded_decision_receipt_sha256),
+         node('p','','Independent correction receipt: '+item.evidence_receipt_sha256));
+       }
+       addCorrectionHistory(evidence);
+       card.append(evidence);
+       if(!item.record_check_only){
+       const ask=node('details','rx-owner-incident-details');
+       ask.append(node('summary','','Ask Reality about this'));
+       const form=node('form','rx-owner-incidents-items');
+       const input=node('textarea','');
+       input.setAttribute('aria-label','Question about this saved discovery');
+       input.maxLength=2000;input.required=true;
+       const send=node('button','rx-owner-incidents-refresh','Ask about this discovery');
+       send.type='submit';
+       const reply=node('p','rx-owner-incidents-caption');
+       reply.setAttribute('aria-live','polite');
+       let attempt=null;
+       form.append(input,send,reply);ask.append(form);card.append(ask);
+       const reviewSource=node('button','rx-owner-incidents-refresh','Review a separate source check');
+       reviewSource.type='button';reviewSource.hidden=true;
+       const approvalPanel=node('div','rx-owner-incidents-items');card.append(reviewSource,approvalPanel);
+       reviewSource.addEventListener('click',async()=>{
+        if(!attempt||!attempt.saved||reviewSource.disabled||!isSigned()||id!==window.realityActiveConversationId?.())return;
+        const request=attempt,receipt=item.decision_receipt_sha256;
+        const selection={nonce:request.nonce,receipt_sha256:receipt};
+        const live=()=>request===attempt&&isSigned()&&!discovery.hidden&&id===window.realityActiveConversationId?.();
+        const questionParams=new URLSearchParams({conversation_id:id,request_id:request.requestId,
+         universe_fresh_evidence_choices:'1',discovery_nonce:request.nonce,discovery_receipt:receipt});
+        const status=node('p','rx-owner-incidents-caption','Checking separately authorized options…');
+        reviewSource.disabled=true;approvalPanel.replaceChildren(status);
+        const requestWrite=async body=>{
+         const r=await fetch('/api/reality/personal-chat',{method:'POST',credentials:'same-origin',cache:'no-store',
+          headers:{'content-type':'application/json',accept:'application/json'},signal:AbortSignal.timeout(75000),
+          body:JSON.stringify({conversation_id:id,request_id:request.requestId,discovery_question:selection,...body})});
+         const data=await r.json().catch(()=>null);
+         if(!r.ok||data?.ok!==true)throw Error('SOURCE_CHECK_NOT_CONFIRMED');
+         return data;
+        };
+        try{
+         const r=await fetch('/api/reality/personal-chat?'+questionParams.toString(),
+          {method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+         const options=await r.json().catch(()=>null);
+         const entry=options?.entries?.[0],target=options?.targets?.[0];
+         if(!live())return;
+         if(!r.ok||options.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||options.entries?.length!==1||
+          options.targets?.length!==1||entry.entry_kind!=='SAVED_CHAT_INQUIRY'||entry.entry_id!==request.requestId||
+          target.target_receipt_sha256!==item.evidence_receipt_sha256)throw Error('NO_EXACT_SOURCE_CHOICES');
+         const approvalId=entry.approval_id||crypto.randomUUID();
+         const details={entry_kind:entry.entry_kind,entry_id:request.requestId,approval_id:approvalId,
+          source_head_sha256:options.source_head_sha256,target_event_id:target.target_event_id,
+          target_receipt_sha256:target.target_receipt_sha256};
+         status.textContent='One optional read of the exact original Calendar record. Approval does not perform the read.';
+         if(entry.state==='REVOKED'||entry.state==='CLOSED'){status.textContent='This source check is not available.';return;}
+         const approve=node('button','rx-owner-incidents-refresh','Approve this exact read');
+         const run=node('button','rx-owner-incidents-refresh','Run the approved read');
+         const revoke=node('button','rx-owner-incidents-refresh','Revoke approval');
+         for(const button of [approve,run,revoke])button.type='button';
+         approve.hidden=entry.state==='APPROVED';run.hidden=revoke.hidden=!approve.hidden;
+         approvalPanel.append(approve,run,revoke);
+         approve.addEventListener('click',async()=>{
+          if(!live()||approve.disabled)return;
+          approve.disabled=true;
+          try{
+           const proof=await requestWrite({universe_fresh_evidence_approval:{action:'approve',...details}});
+           if(!live()||proof.status!=='EXACT_SAVED_WORK_FRESH_APPROVED'||proof.approval_id!==approvalId)return;
+           approve.hidden=true;run.hidden=revoke.hidden=false;
+           status.textContent='Approved. Nothing was read yet.';
+          }catch{if(live())status.textContent='Approval was not confirmed.';}
+          finally{approve.disabled=false;}
+         });
+         revoke.addEventListener('click',async()=>{
+          if(!live()||revoke.disabled)return;
+          revoke.disabled=true;
+          try{
+           const proof=await requestWrite({universe_fresh_evidence_approval:{action:'revoke',...details}});
+           if(live()&&proof.status==='EXACT_SAVED_WORK_FRESH_REVOKED'){
+            run.hidden=revoke.hidden=true;status.textContent='Approval revoked.';
+           }
+          }catch{if(live())status.textContent='Revocation was not confirmed.';}
+          finally{revoke.disabled=false;}
+         });
+         run.addEventListener('click',async()=>{
+          if(!live()||run.disabled)return;
+          run.disabled=true;
+          try{
+           const result=await requestWrite({saved_work_advisory:true,approved_fresh_read_id:approvalId});
+           if(!live())return;
+           if(result.status==='EXACT_DISCOVERY_FOLLOW_UP_NOT_RUN'&&result.provider_read_performed===false)
+            status.textContent='No additional source read was made on this request.';
+           else if(result.status==='EXACT_DISCOVERY_FOLLOW_UP_EVIDENCE_READ_ONLY'&&result.execution_authorized===false&&
+              result.independently_verified===false&&result.selected_discovery_receipt_sha256===receipt)
+            status.textContent=result.answer;
+           else throw Error('SOURCE_CHECK_NOT_CONFIRMED');
+           run.hidden=true;
+          }catch{if(live())status.textContent='The exact follow-up was not confirmed. No action was authorized.';}
+          finally{run.disabled=false;}
+         });
+        }catch{if(live())status.textContent='No current separately approvable read for this advisory.';}
+        finally{reviewSource.disabled=false;}
+       });
+       form.addEventListener('submit',async e=>{
+        e.preventDefault();
+        const question=String(input.value??'').trim();
+        if(!question||send.disabled||!isSigned()||id!==window.realityActiveConversationId?.()||
+           discovery.hidden)return;
+        const receipt=item.decision_receipt_sha256;
+        if(!/^sha256:[a-f0-9]{64}$/.test(receipt??''))return;
+        send.disabled=true;reply.textContent='Reading the exact saved advisory…';
+        try{
+         if(!attempt||attempt.question!==question){
+          const nonce=crypto.randomUUID();
+          const raw='discovery-question-v1|'+id+'|'+nonce+'|'+receipt;
+          const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),
+           x=>x.toString(16).padStart(2,'0')).join('');
+          const requestId=h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+          attempt={question,nonce,requestId};
+         }
+         const result=await fetch('/api/reality/personal-chat',{
+          method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(75000),
+          headers:{'content-type':'application/json',accept:'application/json'},
+          body:JSON.stringify({conversation_id:id,request_id:attempt.requestId,message:question,
+           discovery_question:{nonce:attempt.nonce,receipt_sha256:receipt}})});
+         const answered=await result.json().catch(()=>null);
+         if(!isSigned()||id!==window.realityActiveConversationId?.()||discovery.hidden)return;
+         if(!result.ok||answered?.ok!==true||answered.read_only_conversation!==true||
+            answered.original_request_id!==attempt.requestId||answered.selected_discovery_receipt_sha256!==receipt||
+            answered.independently_verified!==false||answered.provider_read_performed!==false||
+            answered.execution_authorized!==false||answered.continuity?.current_answer_persisted!==true||typeof answered.answer!=='string')
+          throw Error('EXACT_DISCOVERY_ANSWER_NOT_CONFIRMED');
+         reply.textContent=answered.answer;attempt.saved=true;
+         if(/^provider:google-calendar:[a-f0-9]{64}$/.test(item.source_ref??''))reviewSource.hidden=false;
+        }catch{
+         if(isSigned()&&id===window.realityActiveConversationId?.()&&!discovery.hidden)
+          reply.textContent='The exact discovery answer could not be confirmed. No source check or action was started.';
+        }finally{send.disabled=false;}
+       });
+       }
+       const expires=Date.parse(item.valid_until);
+       if(Number.isFinite(expires)&&typeof setTimeout==='function'){
+        const expire=()=>{
+         if(!card.isConnected)return;
+         const left=expires-Date.now();
+         if(left<=0)card.replaceChildren(node('p','','This advisory needs current evidence before reuse.'));
+         else setTimeout(expire,Math.min(left,2147483647));
+        };
+        discoveryItems.append(card);
+        if(expires<=Date.now())card.replaceChildren(node('p','','This advisory needs current evidence before reuse.'));
+        else setTimeout(expire,Math.min(expires-Date.now(),2147483647));
+       }else discoveryItems.append(card);
+      }
+      if(proof.withheld_count>0)discoveryItems.append(node('p','','Some advice is withheld pending current evidence or review.'));
+      else if(!proof.items.length)discoveryItems.append(node('p','','No saved advisory in this readback. That does not mean there are no opportunities.'));
+      discoveryItems.append(node('p','rx-owner-incidents-caption','Benchmark: awaiting a verified report.'));
+    }
+    const fingerprint=available?proof.items.map(x=>x.decision_receipt_sha256).join(','):'';
+    if(fingerprint&&fingerprint!==seenDiscovery)discovery.open=true;
+    if(!fingerprint)discovery.open=false;
+    seenDiscovery=fingerprint;
+    discovery.hidden=false;
+    placeDiscovery(Boolean(fingerprint));
+   }
    const feed=data?.operational_incidents_readback;
    if(!result.ok||data.ok!==true||
     data.execution_authorized_by_chat!==false||
@@ -503,6 +1041,8 @@
     'No operational incident is currently recorded in this owner-scoped worker ledger. Other systems are not assumed healthy.';
    if(!feed.count)cards.replaceChildren();
   }catch{
+   if(!holdReadbackProcessed)clearGithubHold();
+   if(discovery.parentNode!==thread||!isSigned()){discovery.hidden=true;discoveryItems.replaceChildren();}
    status.textContent='Reality cannot independently read its current operational incident status. No recovery or repair is assumed.';
    activeStatus.textContent='Current blockers unknown · recovery evidence unavailable.';
    cards.replaceChildren();historyCards.replaceChildren();recoveryHistory.hidden=true;seen=null;
@@ -515,14 +1055,15 @@
   }finally{busy=false;refresh.disabled=false;}
  };
  refresh.addEventListener('click',()=>{void update()});
- window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress()});
+ window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
  document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();}
+  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();void showGithubReview();}
  });
- window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible')void update()});
+ window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible'){void update();void showGithubReview();}});
  void update();
+ void showGithubReview();
  // Auth may finish after the view script loads; read the same owner ledger on
  // the next visible signed-in refresh rather than pretending the user logged in.
- window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress()});
+ window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress();void showGithubReview()});
  void updateMaintenanceProgress();
 })();
