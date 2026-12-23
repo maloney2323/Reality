@@ -1,3 +1,4 @@
+import {isIsolatedWorkVerifierRuntime} from './runtime-isolation.mjs';
 import {bindExactWorkLedger,acquireExactVerifierSession} from './scoped-ledger.mjs';
 import {bindWorkVerifierExactScope} from './reality-exact-work-verifier-binding-v1.mjs';
 import {inspectInternalSignalTransfer} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
@@ -67,7 +68,7 @@ export async function configureIsolatedIndependentOutcomeVerifier({
  }catch{throw unavailable();}
  // A Work profile runs only on its own isolated verifier deployment. Keep
  // its key and source separate from the legacy release/GitHub trial.
- if(workProfile&&configured)throw unavailable();
+ if(workProfile&&(configured||!isIsolatedWorkVerifierRuntime(env,workProfile.verifier_deployment_id)))throw unavailable();
  const bindings=workProfile?[]:Array.isArray(configured)?configured:[configured];
  if((!workProfile&&bindings.length===0)||bindings.length>16)throw unavailable();
  const auth=workProfile?{url:'https://'+isolate+'.supabase.co'}:privateChatConfig(env);

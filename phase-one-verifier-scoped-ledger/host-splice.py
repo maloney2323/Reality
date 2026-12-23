@@ -32,4 +32,6 @@ exact(" const db=readDatabase({user_id:owner,config:auth},env);\n if(db?.strictS
   if(work)return workLedger({owner_id:owner,target_observation_id:target,target_receipt_sha256:receipt},
     attestation,phase,p_payload);""")
 s=s.replace("import {bindExactWorkLedger}", "import {bindExactWorkLedger,acquireExactVerifierSession}",1)
+s="import {isIsolatedWorkVerifierRuntime} from './runtime-isolation.mjs';\n"+s
+exact(" if(workProfile&&configured)throw unavailable();"," if(workProfile&&(configured||!isIsolatedWorkVerifierRuntime(env,workProfile.verifier_deployment_id)))throw unavailable();")
 p.write_text(s)
