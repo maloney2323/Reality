@@ -2819,7 +2819,14 @@ cat > 'proof/phase-one-work-transport/native-owner-work-source.pg.sql' <<'RESTOR
 \ir native-archived-member.pg.sql
 CREATE SCHEMA extensions;
 CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+CREATE TABLE reality_internal.isolate_external_outcome_verifier_v1(capability_sha256 text,source_grant_id uuid,expires_at timestamptz,revoked_at timestamptz);
+CREATE TABLE reality_internal.fixture_clean_qualifier(owner_id uuid,original_id uuid,saved_proposal jsonb,result jsonb);
+CREATE FUNCTION reality_internal.read_current_pre_shift_qualification_v1(uuid,uuid,jsonb,uuid) RETURNS jsonb
+LANGUAGE sql AS 'SELECT result FROM reality_internal.fixture_clean_qualifier WHERE owner_id=$1 AND original_id=$2 AND saved_proposal=$3 AND $4 IS NULL';
+\ir ../verifier-work-handoff/reality-isolate-work-verifier-target-scope-v1.sql
 \ir owner-approved-work-source.sql
+\ir existing-verifier-target.fixture.sql
+\ir ../phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql
 DO $work$
 DECLARE
  owner uuid:=gen_random_uuid(); vault_id uuid:=gen_random_uuid();
@@ -2872,15 +2879,95 @@ BEGIN
  IF public.reality_isolated_exact_employee_publication_v1(digest,scope_rev,'publish',notice)->>'status'
     IS DISTINCT FROM 'EXACT_EMPLOYEE_EVENT_PENDING'
  THEN RAISE EXCEPTION 'EXACT_SCOPE_COULD_NOT_PUBLISH_WITHOUT_STANDING_DELEGATION'; END IF;
- UPDATE reality_internal.isolate_work_batch_transport_proof_v1 SET revoked_at=clock_timestamp() WHERE owner_id=owner;
- IF EXISTS(SELECT FROM public.reality_read_approved_archived_work_notices_v1(owner,inv,deployment,receipt))
- OR public.reality_isolated_exact_employee_publication_v1(digest,scope_rev,'ack',notice) IS NOT NULL
- THEN RAISE EXCEPTION 'REVOKED_WORK_TRANSPORT_PROOF_ACCEPTED'; END IF;
+ BEGIN
+  UPDATE reality_internal.isolate_work_batch_transport_proof_v1 SET revoked_at=clock_timestamp() WHERE owner_id=owner;
+  IF EXISTS(SELECT FROM public.reality_read_approved_archived_work_notices_v1(owner,inv,deployment,receipt))
+  OR public.reality_isolated_exact_employee_publication_v1(digest,scope_rev,'ack',notice) IS NOT NULL
+  THEN RAISE EXCEPTION 'REVOKED_WORK_TRANSPORT_PROOF_ACCEPTED'; END IF;
+  RAISE SQLSTATE 'ZX321' USING MESSAGE='rollback fixture revocation';
+ EXCEPTION WHEN SQLSTATE 'ZX321' THEN NULL;
+ END;
+ IF public.reality_isolated_exact_employee_publication_v1(digest,scope_rev,'ack',notice)->>'status'
+    IS DISTINCT FROM 'EXACT_EMPLOYEE_EVENT_PUBLISHED'
+ THEN RAISE EXCEPTION 'NATIVE_WORK_PUBLICATION_NOT_ACKNOWLEDGED'; END IF;
  RAISE NOTICE 'passive signed readiness did not issue authority; actual owner approval staged exact source, no standing delegation or preview bypass, and transport-proof revocation fenced publication';
 END $work$;
+DO $same_work_verifier$
+DECLARE a record; target uuid:=gen_random_uuid(); allowance uuid:=gen_random_uuid();
+ basis text:='sha256:'||repeat('e',64); decision text:='sha256:'||repeat('f',64);
+ proof text:='sha256:'||repeat('9',64); claim text; target_ref text;
+BEGIN
+ SELECT e.* INTO STRICT a FROM reality_internal.archived_work_event_approval_v1 l
+ JOIN reality_internal.external_business_observation_outbox_v1 e USING(event_id)
+ WHERE l.deployment_id='dpl_ExactOwnerSource' AND e.published_at IS NOT NULL;
+ target_ref:='provider:reality-qualification:'||a.event_id::text;
+ claim:=jsonb_build_object('schema','pre-shift-qualification-claim-v1','basis_sha256',basis,
+  'inquiry_event_id',a.event_id,'decision_receipt_sha256',decision,'disposition','HOLD')::text;
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(event_id,intake_wake_sha256,source_provider,
+  owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+ VALUES(target,proof,'reality-qualification',a.owner_id,target_ref,basis,proof,clock_timestamp(),claim);
+ INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,receipt) VALUES(a.event_id,jsonb_build_object(
+  'decision',jsonb_build_object('pre_shift_proposal',jsonb_build_object('disposition','HOLD')), 'decision_receipt_sha256',decision))
+ ON CONFLICT(event_id) DO UPDATE SET receipt=excluded.receipt;
+ INSERT INTO reality_internal.fixture_clean_qualifier VALUES(a.owner_id,a.event_id,
+  jsonb_build_object('disposition','HOLD','decision_receipt_sha256',decision),
+  jsonb_build_object('status','PRE_SHIFT_PENDING_VERIFICATION','qualification_target_claim',claim,'basis_sha256',basis,
+   'execution_authorized',false,'source_ref','https://github.com/maloney2323/Reality/issues/188'));
+ IF reality_internal.read_external_outcome_verification_target_v1(a.owner_id,target,proof) IS NOT NULL
+ THEN RAISE EXCEPTION 'OWNER_WORK_CONSENT_ALONE_OPENED_VERIFIER'; END IF;
+ INSERT INTO reality_internal.external_outcome_source_allowance_v1 VALUES
+  (target,a.owner_id,proof,'sha256:'||encode(sha256(convert_to(to_json(claim)::text,'UTF8')),'hex'),
+   'github-actions','provider:github-actions:fixture',NULL,clock_timestamp()+interval '10 minutes',NULL,allowance);
+ IF reality_internal.read_external_outcome_verification_target_v1(a.owner_id,target,proof) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNATTESTED_SOURCE_OPENED_VERIFIER'; END IF;
+ INSERT INTO reality_internal.isolate_external_outcome_verifier_v1 VALUES(
+  'sha256:'||repeat('d',64),allowance,clock_timestamp()+interval '5 minutes',NULL);
+ IF reality_internal.read_external_outcome_verification_target_v1(a.owner_id,target,proof)->>'status'
+    IS DISTINCT FROM 'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT'
+ OR EXISTS(SELECT FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=a.owner_id)
+ THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_BLOCKED_BY_UNRELATED_STANDING_AUTHORITY'; END IF;
+ UPDATE reality_internal.isolate_work_batch_transport_proof_v1 SET revoked_at=clock_timestamp() WHERE owner_id=a.owner_id;
+ IF reality_internal.read_external_outcome_verification_target_v1(a.owner_id,target,proof) IS NOT NULL
+ THEN RAISE EXCEPTION 'REVOKED_WORK_PROOF_LEFT_VERIFIER_TARGET_OPEN'; END IF;
+ RAISE NOTICE 'same owner-approved Work original reaches exact independent target only with separate attested authority';
+END $same_work_verifier$;
 RESTORATION_ASSET_17
+mkdir -p "$(dirname "proof/phase-one-work-transport/existing-verifier-target.fixture.sql")"
+cat > 'proof/phase-one-work-transport/existing-verifier-target.fixture.sql' <<'RESTORATION_ASSET_18'
+CREATE FUNCTION reality_internal.read_isolate_ppf_release_verifier_source_v1(uuid,uuid,text,text)
+ RETURNS text LANGUAGE sql AS 'SELECT NULL::text';
+CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verification_target_v1(p_owner uuid, p_event uuid, p_receipt text)
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+ SELECT pg_catalog.jsonb_build_object('status','EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',
+  'owner_id',a.owner_id,'target_observation_id',a.event_id,'target_receipt_sha256',a.evidence_receipt_sha256,
+  'target_claim_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.to_json(a.observation)::text,'UTF8')),'hex'),
+  'target_source_system',a.source_provider,'target_source_ref',a.source_ref,
+  'target_known_at',a.known_at,'read_only',true,'execution_authorized',false)
+ FROM reality_internal.external_business_observation_outbox_v1 a
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   a.event_id,a.owner_id,a.evidence_receipt_sha256) w ON true
+ WHERE a.owner_id=p_owner AND a.event_id=p_event AND a.evidence_receipt_sha256=p_receipt
+  AND a.known_at<=pg_catalog.clock_timestamp()
+  AND pg_catalog.length(pg_catalog.btrim(a.observation)) BETWEEN 1 AND 500
+  AND pg_catalog.length(a.observation)<=500
+  AND w.expires_at>pg_catalog.clock_timestamp()
+  AND CASE WHEN pg_catalog.starts_with(a.source_ref,'provider:reality-release:ppf-release-01:') THEN
+   reality_internal.read_isolate_ppf_release_verifier_source_v1(
+     a.owner_id,a.event_id,a.evidence_receipt_sha256,w.scope_revision) IS NOT NULL
+  ELSE EXISTS (
+   SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=a.owner_id
+    AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp() FOR SHARE OF g NOWAIT
+  ) END
+$function$
+;
+RESTORATION_ASSET_18
 mkdir -p "$(dirname "proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js")"
-cat > 'proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js' <<'RESTORATION_ASSET_18'
+cat > 'proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js' <<'RESTORATION_ASSET_19'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bindIsolatedApprovedWorkBatchQueue,APPROVED_WORK_BATCH_WAKE_KIND} from '../src/reality-isolated-approved-work-batch-queue-v1.js';
@@ -2928,9 +3015,9 @@ test('revoked after read stops member and continuation; no successful receipt is
  await assert.rejects(()=>worker.deliverAuthenticated(calls[0].wake,{topicName:topic}),/PUBLICATION_UNCONFIRMED/);
  assert.equal(calls.length,1);
 });
-RESTORATION_ASSET_18
+RESTORATION_ASSET_19
 mkdir -p "$(dirname "proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js")"
-cat > 'proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js' <<'RESTORATION_ASSET_19'
+cat > 'proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js' <<'RESTORATION_ASSET_20'
 import {createHash} from 'node:crypto';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -2989,9 +3076,59 @@ export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNoti
  };
  return {enqueueApproved,deliverAuthenticated};
 }
-RESTORATION_ASSET_19
+RESTORATION_ASSET_20
+mkdir -p "$(dirname "proof/phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql")"
+cat > 'proof/phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql' <<'RESTORATION_ASSET_21'
+-- Keep legacy standing delegates for legacy targets. A genuine Work batch
+-- approves individual read-only scopes, never a standing source delegation.
+BEGIN;
+DO $work_verifier$
+DECLARE f regprocedure; base text; candidate text; before_work text; after_work text;
+BEGIN
+ IF current_user<>'postgres' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ OR to_regclass('reality_internal.isolate_work_batch_transport_proof_v1') IS NULL
+ THEN RAISE EXCEPTION 'EXACT_WORK_VERIFIER_PREREQUISITES_REQUIRED'; END IF;
+
+ f:='reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)'::regprocedure;
+ base:=pg_get_functiondef(f);
+ before_work:=$old$  SELECT d.expires_at INTO delegation_until FROM reality_internal.owner_routine_delegations_v1 d
+   WHERE d.owner_id=p_owner AND d.enabled AND d.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND d.activated_at=original_scope.grant_activated_at AND d.expires_at>clock_timestamp()
+   FOR SHARE NOWAIT;
+  IF NOT FOUND THEN RETURN; END IF;$old$;
+ after_work:=$new$  -- The original exact source scope already checks the actual archived batch
+  -- receipt, approved deployment, and current signed transport. The explicit
+  -- member and independent allowance are also checked below.
+  delegation_until:=original_scope.expires_at;$new$;
+ candidate:=replace(base,before_work,after_work);
+ IF candidate=base OR strpos(base,'has_current_work_batch_transport_proof_v1')=0
+  OR strpos(base,'read_isolate_backlog_member_scope_v1')=0
+  OR strpos(base,'isolate_external_outcome_verifier_v1')=0
+ THEN RAISE EXCEPTION 'EXACT_WORK_VERIFIER_SCOPE_SPLICE_NOT_CONFIRMED'; END IF;
+ EXECUTE candidate;
+
+ f:='reality_internal.read_external_outcome_verification_target_v1(uuid,uuid,text)'::regprocedure;
+ base:=pg_get_functiondef(f);
+ IF encode(sha256(convert_to(base,'UTF8')),'hex') IS DISTINCT FROM
+ '9d7705e53a2547f4b89f840f3725e1c125bfa5433701ef305ec4fb22e68db420'
+ THEN RAISE EXCEPTION 'EXACT_WORK_VERIFIER_TARGET_BASELINE_CHANGED'; END IF;
+ before_work:=$old$  ELSE EXISTS (
+   SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=a.owner_id$old$;
+ after_work:=$new$  WHEN a.source_provider='reality-qualification' AND
+   pg_catalog.starts_with(a.source_ref,'provider:reality-qualification:') THEN
+   -- The mandatory lateral read above derives the Work target only after
+   -- the exact approved batch, source, separate allowance and verifier binding.
+   true
+  ELSE EXISTS (
+   SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=a.owner_id$new$;
+ candidate:=replace(base,before_work,after_work);
+ IF candidate=base THEN RAISE EXCEPTION 'EXACT_WORK_VERIFIER_TARGET_SPLICE_NOT_CONFIRMED'; END IF;
+ EXECUTE candidate;
+END $work_verifier$;
+COMMIT;
+RESTORATION_ASSET_21
 mkdir -p "$(dirname "proof/app-source.patch")"
-cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_20'
+cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_22'
 --- a/src/reality-dynamic-employee-inquiry-worker-v1.js
 +++ b/src/reality-dynamic-employee-inquiry-worker-v1.js
 @@ -380,7 +380,7 @@
@@ -3290,7 +3427,7 @@ cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_20'
     return res.status(200).json({ok:true,batch});
    }
    const ppfTrial=readPpfOpenAiTrial();
-RESTORATION_ASSET_20
+RESTORATION_ASSET_22
 (cd pinned-preview; git apply --check ../proof/app-source.patch; git apply ../proof/app-source.patch; cp ../proof/app-extra/src/*.js src/; cp ../proof/app-tests/*.js test/; node --check api/reality/personal-chat.js; node --test test/reality-phase-one-qualified-target-v1.test.js test/reality-shared-source-admission-v1.test.js test/reality-isolated-approved-work-batch-queue-v1.test.js)
 for harness in phase-one-work-transport/native-owner-work-source.pg.sql verifier-work-handoff/native-work-verifier-target-scope.pg.sql; do
   docker run --rm --network none -v "$PWD/proof:/review:ro" --entrypoint bash postgres:17 -ceu '
