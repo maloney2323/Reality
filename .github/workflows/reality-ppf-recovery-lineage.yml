@@ -1,0 +1,25 @@
+name: Verify governed PPF recovery lineage
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-recovery-lineage/**, .github/workflows/reality-ppf-recovery-lineage.yml]
+permissions:
+  contents: read
+jobs:
+  lineage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      with:
+        persist-credentials: false
+    - name: Check PPF input without provider calls
+      run: node --test phase-one-recovery-lineage/*.test.mjs
+    - name: Check native exact predecessor association
+      run: |
+        docker run --rm --network none -v "$PWD/phase-one-recovery-lineage:/review:ro" --entrypoint bash postgres:17 -ceu '
+        install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
+        gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+        gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
+        gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /review/native-lineage.pg.sql
+        '
