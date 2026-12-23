@@ -86,8 +86,8 @@ BEGIN
  IF (length(initial)-length(replace(initial,old,'')))<>length(old) OR strpos(initial,'has_current_work_batch_transport_proof_v1')=0
  THEN RAISE EXCEPTION 'EXACT_WORK_BATCH_REVIEW_SPLICE_NOT_FOUND'; END IF;
  updated:=replace(initial,old,$new$ IF bind.owner_id IS NOT NULL AND p_action='read' AND NOT EXISTS(
-  SELECT FROM reality_internal.isolate_work_backlog_batch_consent_v1 c
-  WHERE c.owner_id=p_owner AND c.inventory_sha256=b.source_inventory_sha256 AND c.deployment_id=p_deployment
+  SELECT FROM reality_internal.isolate_work_backlog_batch_consent_v1 found_consent
+  WHERE found_consent.owner_id=p_owner AND found_consent.inventory_sha256=b.source_inventory_sha256 AND found_consent.deployment_id=p_deployment
  ) AND reality_internal.read_current_work_composite_readiness_v1(
   p_owner,b.source_inventory_sha256,p_deployment,bind.readiness_sha256) IS NULL THEN bind:=NULL; END IF;
  IF bind.owner_id IS NOT NULL AND p_action='approve' AND reality_internal.read_current_work_composite_readiness_v1(
