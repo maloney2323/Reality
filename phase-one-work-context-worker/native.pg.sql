@@ -28,6 +28,7 @@ ALTER TABLE reality_internal.external_universe_inquiry_v1
  ADD COLUMN snapshot_sha256 text, ADD COLUMN exact_evidence_checkpoint jsonb, ADD COLUMN claim_id uuid,
  ADD COLUMN claim_until timestamptz, ADD COLUMN selected_read_sha256 text, ADD COLUMN fresh_read_id uuid, ADD COLUMN fresh_read_observation jsonb;
 ALTER TABLE reality_internal.isolate_work_batch_funded_v1 RENAME COLUMN used TO reserved_microusd;
+ALTER TABLE reality_internal.external_outcome_verdict_correction_v1 ADD COLUMN prior_verifier_receipt_sha256 text;
 CREATE FUNCTION public.reality_read_current_funded_work_wake_v1(uuid,text,text,text,text,text)
 RETURNS jsonb LANGUAGE sql AS $$
  SELECT jsonb_build_object('status','CURRENT_FUNDED_WORK_WAKE','trial_id',w.trial_id,'execution_authorized',false)
