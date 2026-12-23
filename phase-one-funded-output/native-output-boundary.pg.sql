@@ -84,6 +84,40 @@ CREATE FUNCTION public.reality_read_current_funded_work_wake_v1(uuid,text,text,t
  WHERE (f.owner_id,f.inventory,f.deployment,f.approval,f.capability)=($1,$2,$3,$4,$5)
  AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()
  $wake$;
+
+-- Model the existing native consent receipt and funded meter storage only.
+-- The candidate's real funded consent function performs the fingerprint,
+-- atomic pin, and funded receipt insert in this disposable database.
+CREATE TABLE reality_internal.isolate_ppf_openai_trial_v1(trial_id uuid PRIMARY KEY,owner_id uuid,deployment_id text,
+ capability_sha256 text,approved_at timestamptz,expires_at timestamptz,revoked_at timestamptz);
+CREATE TABLE reality_internal.isolate_work_batch_funded_v1(owner_id uuid,inventory_sha256 text,deployment_id text,
+ approval_sha256 text,review_sha256 text,capability_sha256 text,trial_id uuid,cap_cents int,reserved_cost int,
+ PRIMARY KEY(owner_id,inventory_sha256,deployment_id),
+ CONSTRAINT isolate_work_batch_funded_v1_trial_id_fkey FOREIGN KEY(trial_id)
+  REFERENCES reality_internal.isolate_ppf_openai_trial_v1(trial_id) DEFERRABLE);
+CREATE FUNCTION reality_internal.read_exact_signed_work_recovery_review_v1(uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS 'SELECT ''{"status":"NO_SIGNED_RECOVERY_PROPOSED"}''::jsonb';
+CREATE FUNCTION public.reality_isolate_work_backlog_batch_consent_v1(
+ o uuid,d text,s text,action text,fingerprint text) RETURNS jsonb LANGUAGE plpgsql AS $consent$
+DECLARE f pg_temp.fixture_context%ROWTYPE; b reality_internal.isolate_work_backlog_batch_binding_v1%ROWTYPE;
+ expected text:='sha256:'||repeat('a',64);
+BEGIN
+ SELECT * INTO f FROM pg_temp.fixture_context WHERE owner_id=o AND deployment=d;
+ IF NOT FOUND OR s<>'fixture-owner-session' THEN RETURN NULL; END IF;
+ SELECT * INTO b FROM reality_internal.isolate_work_backlog_batch_binding_v1
+ WHERE (owner_id,inventory_sha256,deployment_id)=(o,f.inventory,d)
+ AND revoked_at IS NULL AND expires_at>clock_timestamp();
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT FROM reality_internal.isolate_work_backlog_batch_consent_v1
+  WHERE (owner_id,inventory_sha256,deployment_id)=(o,f.inventory,d) AND revoked_at IS NULL)
+ THEN RETURN jsonb_build_object('status','BACKLOG_READ_ONLY_CONSENT_RECORDED','receipt',f.approval); END IF;
+ IF action='read' THEN RETURN jsonb_build_object('status','BACKLOG_READ_ONLY_REVIEW_READY','scope_fingerprint',expected,
+  'inventory_sha256',f.inventory,'finding_count',128,'binding_expires_at',b.expires_at); END IF;
+ IF action<>'approve' OR fingerprint IS DISTINCT FROM expected THEN RETURN NULL; END IF;
+ INSERT INTO reality_internal.isolate_work_backlog_batch_consent_v1
+ VALUES(o,f.inventory,d,b.manifest_sha256,b.readiness_sha256,b.bound_at,b.expires_at,NULL,f.approval,clock_timestamp());
+ RETURN jsonb_build_object('status','BACKLOG_READ_ONLY_CONSENT_RECORDED','receipt',f.approval);
+END $consent$;
 \i /tmp/funded-output-disposable-migration.sql
 CREATE FUNCTION pg_temp.record_payload(decision_arg jsonb,basis text,claim uuid,snapshot text)
 RETURNS jsonb LANGUAGE sql AS $payload$
@@ -101,6 +135,8 @@ DECLARE f pg_temp.fixture_context%ROWTYPE; k uuid:=gen_random_uuid(); trial uuid
  seed text:=repeat('b',64); packet text; policy_hash text; sig text; decision_arg jsonb; proposal jsonb; p jsonb;
  stamp timestamptz:=clock_timestamp(); ends timestamptz:=stamp+interval '8 minutes'; result jsonb; pending jsonb;
  seen bigint:=floor(extract(epoch FROM stamp))-5; deadline bigint:=floor(extract(epoch FROM ends));
+ base_review jsonb; signed_review jsonb; approved jsonb; swap_src text:='provider:reality-independent-work-review:'||repeat('e',64);
+ swap_packet text; swap_hash text; swap_sig text; returned_budget int;
  origin text:='provider:reality-employee-work:'||encode(sha256(convert_to('original-fixture','UTF8')),'hex');
 BEGIN
  INSERT INTO pg_temp.fixture_context VALUES(owner0,e,'sha256:'||repeat('1',64),'dpl_FundedOutputFixture','sha256:'||repeat('2',64),
@@ -135,6 +171,15 @@ BEGIN
  UPDATE reality_internal.isolate_work_batch_funded_call_v1 SET recorded_response='{"synthetic":true}' WHERE event_id=e;
  IF public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,p) IS NOT NULL
  THEN RAISE EXCEPTION 'no independent verifier policy yet a proposal was recorded'; END IF;
+ -- Remove the pre-consent boundary fixture. The actual funded consent
+ -- function under test now prepares and captures the owner-visible review.
+ DELETE FROM reality_internal.isolate_work_backlog_batch_consent_v1 WHERE owner_id=f.owner_id;
+ base_review:=public.reality_isolate_work_batch_funded_consent_v1(f.owner_id,f.deployment,'fixture-owner-session',
+  'prepare',100,NULL,f.capability);
+ IF base_review->>'status' IS DISTINCT FROM 'WORK_BATCH_FUNDED_REVIEW_READY'
+ OR base_review->'work_output_policy_in_review' IS DISTINCT FROM 'false'::jsonb
+ OR EXISTS(SELECT FROM reality_internal.isolate_work_approved_output_policy_v1)
+ THEN RAISE EXCEPTION 'discovery-only review was weakened or pinned a policy'; END IF;
  packet:=concat_ws(chr(10),'reality-work-independent-source-policy-v1',f.owner_id::text,f.inventory,f.deployment,man,src,k::text,
   probe,seen::text,deadline::text);
  policy_hash:='sha256:'||encode(sha256(convert_to(packet,'UTF8')),'hex');
@@ -145,8 +190,53 @@ BEGIN
  IF reality_internal.read_funded_work_output_policy_v1(f.owner_id,f.inventory,f.deployment,f.approval) IS NOT NULL
  THEN RAISE EXCEPTION 'invalid policy signature admitted'; END IF;
  UPDATE reality_internal.isolate_work_independent_source_policy_v1 SET probe_signature_hex=sig WHERE owner_id=f.owner_id;
- IF policy_hash=ready OR reality_internal.read_funded_work_output_policy_v1(f.owner_id,f.inventory,f.deployment,f.approval)->>'receipt_sha256'
-  IS DISTINCT FROM policy_hash THEN RAISE EXCEPTION 'signed policy was not verified independently of review readiness'; END IF;
+ signed_review:=public.reality_isolate_work_batch_funded_consent_v1(f.owner_id,f.deployment,'fixture-owner-session',
+  'prepare',100,NULL,f.capability);
+ IF policy_hash=ready OR signed_review->'work_output_policy_in_review' IS DISTINCT FROM 'true'::jsonb
+ OR signed_review->>'approval_fingerprint' IS NOT DISTINCT FROM base_review->>'approval_fingerprint'
+ OR public.reality_isolate_work_batch_funded_consent_v1(f.owner_id,f.deployment,'fixture-owner-session',
+    'approve',100,base_review->>'approval_fingerprint',f.capability) IS NOT NULL
+ OR EXISTS(SELECT FROM reality_internal.isolate_work_approved_output_policy_v1)
+ OR EXISTS(SELECT FROM reality_internal.isolate_work_backlog_batch_consent_v1)
+ THEN RAISE EXCEPTION 'exact signed policy was not reviewed; stale discovery fingerprint or premature pin admitted'; END IF;
+ approved:=public.reality_isolate_work_batch_funded_consent_v1(f.owner_id,f.deployment,'fixture-owner-session',
+  'approve',100,signed_review->>'approval_fingerprint',f.capability);
+ IF approved->>'status' IS DISTINCT FROM 'WORK_BATCH_FUNDED_CONSENT_RECORDED'
+ OR approved->>'approval_receipt_sha256' IS DISTINCT FROM f.approval
+ OR NOT EXISTS(SELECT FROM reality_internal.isolate_work_approved_output_policy_v1 a
+  WHERE a.policy_sha256=policy_hash AND a.review_sha256=signed_review->>'approval_fingerprint'
+    AND a.approval_receipt_sha256=f.approval)
+ OR reality_internal.read_funded_work_output_policy_v1(f.owner_id,f.inventory,f.deployment,f.approval)->>'receipt_sha256'
+  IS DISTINCT FROM policy_hash THEN RAISE EXCEPTION 'owner click did not atomically pin the signed independent policy'; END IF;
+ -- Tie the synthetic paid response and wake to the trial ID actually
+ -- returned by this fixture's owner approval, not the pre-consent ID.
+ trial:=(approved->>'trial_id')::uuid;
+ UPDATE pg_temp.fixture_context SET trial=(approved->>'trial_id')::uuid WHERE event_id=e;
+ UPDATE reality_internal.isolate_work_batch_funded_call_v1 SET trial_id=(approved->>'trial_id')::uuid WHERE event_id=e;
+ BEGIN
+  UPDATE reality_internal.isolate_work_approved_output_policy_v1 SET policy_sha256=ready WHERE owner_id=f.owner_id;
+  RAISE EXCEPTION 'immutable policy pin could be rewritten';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'WORK_OUTPUT_POLICY_PIN_IS_APPEND_ONLY' THEN RAISE; END IF;
+ END;
+ -- Re-sign an otherwise eligible replacement with the same authorized
+ -- verifier key, same exact batch scope and original probe timestamp.
+ -- Ordinary policy validation must pass while owner-approved output fails.
+ swap_packet:=concat_ws(chr(10),'reality-work-independent-source-policy-v1',f.owner_id::text,
+  f.inventory,f.deployment,man,swap_src,k::text,probe,seen::text,deadline::text);
+ swap_hash:='sha256:'||encode(sha256(convert_to(swap_packet,'UTF8')),'hex');
+ swap_sig:=encode(extensions.hmac(convert_to(swap_packet,'UTF8'),decode(seed,'hex'),'sha256'),'hex');
+ UPDATE reality_internal.isolate_work_independent_source_policy_v1 SET source_ref=swap_src,
+  readiness_sha256=swap_hash,probe_signature_hex=swap_sig WHERE owner_id=f.owner_id;
+ IF reality_internal.read_funded_work_output_policy_candidate_v1(f.owner_id,f.inventory,f.deployment,man,ready,clock_timestamp())->>'receipt_sha256'
+   IS DISTINCT FROM swap_hash
+ OR reality_internal.read_funded_work_output_policy_v1(f.owner_id,f.inventory,f.deployment,f.approval) IS NOT NULL
+ OR public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,p) IS NOT NULL
+ OR EXISTS(SELECT FROM reality_internal.external_outcome_source_allowance_v1)
+ THEN RAISE EXCEPTION 'a validly signed policy swap widened owner-approved Work qualification'; END IF;
+ UPDATE reality_internal.isolate_work_independent_source_policy_v1 SET source_ref=src,
+  readiness_sha256=policy_hash,probe_signature_hex=sig WHERE owner_id=f.owner_id;
+
  IF public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,'dpl_WrongFixture',f.approval,f.capability,e,f.evidence,p) IS NOT NULL
   OR public.reality_funded_discovery_step_v1('record',f.owner_id,f.inventory,f.deployment,f.approval,f.capability,e,f.evidence,
    p#-'{advisory_signal,output_packet}') IS NOT NULL

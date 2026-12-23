@@ -4,42 +4,37 @@ DO $guard$ BEGIN
  IF current_user<>'postgres' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
   THEN RAISE EXCEPTION 'ISOLATE_REQUIRED'; END IF;
 END $guard$;
-CREATE FUNCTION reality_internal.read_funded_work_output_policy_v1(
- p_owner uuid,p_inventory text,p_deployment text,p_approval text)
+CREATE FUNCTION reality_internal.read_funded_work_output_policy_candidate_v1(
+ p_owner uuid,p_inventory text,p_deployment text,p_manifest text,p_readiness text,p_probe_by timestamptz)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $policy$
-DECLARE c reality_internal.isolate_work_backlog_batch_consent_v1%ROWTYPE;
- p reality_internal.isolate_work_independent_source_policy_v1%ROWTYPE;
+DECLARE p reality_internal.isolate_work_independent_source_policy_v1%ROWTYPE;
  t reality_internal.isolate_work_batch_transport_proof_v1%ROWTYPE;
  h reality_internal.isolate_work_historical_receipt_capability_v1%ROWTYPE;
  d jsonb; s jsonb; packet text; until_at timestamptz; current_at timestamptz:=clock_timestamp();
 BEGIN
- IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NULL; END IF;
- SELECT * INTO c FROM reality_internal.isolate_work_backlog_batch_consent_v1
- WHERE (owner_id,inventory_sha256,deployment_id,approval_receipt_sha256)=(p_owner,p_inventory,p_deployment,p_approval)
- AND revoked_at IS NULL AND approved_at<=current_at AND expires_at>current_at FOR SHARE NOWAIT;
- IF NOT FOUND THEN RETURN NULL; END IF;
- until_at:=reality_internal.read_current_work_composite_readiness_v1(p_owner,p_inventory,p_deployment,c.readiness_sha256);
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true OR p_probe_by IS NULL THEN RETURN NULL; END IF;
+ until_at:=reality_internal.read_current_work_composite_readiness_v1(p_owner,p_inventory,p_deployment,p_readiness);
  IF until_at IS NULL OR until_at<=current_at THEN RETURN NULL; END IF;
  SELECT * INTO t FROM reality_internal.isolate_work_batch_transport_proof_v1
  WHERE (owner_id,inventory_sha256,deployment_id,manifest_sha256,readiness_sha256)=
- (p_owner,p_inventory,p_deployment,c.manifest_sha256,c.readiness_sha256)
+ (p_owner,p_inventory,p_deployment,p_manifest,p_readiness)
  AND revoked_at IS NULL AND expires_at>current_at FOR SHARE NOWAIT;
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO h FROM reality_internal.isolate_work_historical_receipt_capability_v1
- WHERE (owner_id,inventory_sha256,deployment_id,manifest_sha256)=(p_owner,p_inventory,p_deployment,c.manifest_sha256)
+ WHERE (owner_id,inventory_sha256,deployment_id,manifest_sha256)=(p_owner,p_inventory,p_deployment,p_manifest)
  AND revoked_at IS NULL AND expires_at>current_at FOR SHARE NOWAIT;
  IF NOT FOUND THEN RETURN NULL; END IF;
- d:=reality_internal.read_exact_work_archive_donor_capability_v1(p_owner,p_inventory,p_deployment,c.manifest_sha256);
+ d:=reality_internal.read_exact_work_archive_donor_capability_v1(p_owner,p_inventory,p_deployment,p_manifest);
  IF d->>'status' IS DISTINCT FROM 'SIGNED_ARCHIVE_CAPABILITY_CURRENT' THEN RETURN NULL; END IF;
  SELECT * INTO p FROM reality_internal.isolate_work_independent_source_policy_v1
- WHERE (owner_id,inventory_sha256,deployment_id,manifest_sha256)=(p_owner,p_inventory,p_deployment,c.manifest_sha256)
- AND revoked_at IS NULL AND probe_verified_unix<=extract(epoch FROM c.approved_at)
+ WHERE (owner_id,inventory_sha256,deployment_id,manifest_sha256)=(p_owner,p_inventory,p_deployment,p_manifest)
+ AND revoked_at IS NULL AND probe_verified_unix<=extract(epoch FROM p_probe_by)
  AND expires_unix>extract(epoch FROM current_at) FOR SHARE NOWAIT;
  IF NOT FOUND OR p.verifier_key_id IN (t.vault_key_id,h.vault_key_id) OR p.verifier_key_id::text=d->>'source_key_id'
  OR p.probe_receipt_sha256 IN (t.receipt_sha256,h.capability_receipt_sha256,d->>'capability_receipt_sha256')
  OR coalesce(p.source_ref,'')!~'^provider:reality-independent-work-review:[a-f0-9]{64}$'
  OR coalesce(p.probe_signature_hex,'')!~'^[a-f0-9]{64}$' THEN RETURN NULL; END IF;
- packet:=concat_ws(chr(10),'reality-work-independent-source-policy-v1',p_owner::text,p_inventory,p_deployment,c.manifest_sha256,
+ packet:=concat_ws(chr(10),'reality-work-independent-source-policy-v1',p_owner::text,p_inventory,p_deployment,p_manifest,
   p.source_ref,p.verifier_key_id::text,p.probe_receipt_sha256,p.probe_verified_unix::text,p.expires_unix::text);
  IF p.readiness_sha256 IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to(packet,'UTF8')),'hex') THEN RETURN NULL; END IF;
  s:=reality_internal.ppf_employee_delivery_secret_v1(p.verifier_key_id);
@@ -47,8 +42,54 @@ BEGIN
  IF extensions.hmac(convert_to(packet,'UTF8'),decode(s->>'seed','hex'),'sha256') IS DISTINCT FROM decode(p.probe_signature_hex,'hex')
  THEN RETURN NULL; END IF;
  RETURN jsonb_build_object('status','FUNDED_WORK_OUTPUT_POLICY_CURRENT','receipt_sha256',p.readiness_sha256,
-  'source_ref',p.source_ref,'expires_at',least(until_at,c.expires_at,to_timestamp(p.expires_unix)),
+  'source_ref',p.source_ref,'expires_at',least(until_at,to_timestamp(p.expires_unix)),
   'independently_qualified',false,'execution_authorized',false);
+END $policy$;
+REVOKE ALL ON FUNCTION reality_internal.read_funded_work_output_policy_candidate_v1(uuid,text,text,text,text,timestamptz) FROM public,anon,authenticated,service_role;
+CREATE TABLE reality_internal.isolate_work_approved_output_policy_v1 (
+ owner_id uuid NOT NULL, inventory_sha256 text NOT NULL, deployment_id text NOT NULL,
+ approval_receipt_sha256 text NOT NULL CHECK(approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'),
+ manifest_sha256 text NOT NULL CHECK(manifest_sha256~'^sha256:[a-f0-9]{64}$'),
+ review_sha256 text NOT NULL CHECK(review_sha256~'^sha256:[a-f0-9]{64}$'),
+ policy_sha256 text NOT NULL CHECK(policy_sha256~'^sha256:[a-f0-9]{64}$'),
+ policy_source_ref text NOT NULL CHECK(policy_source_ref~'^provider:reality-independent-work-review:[a-f0-9]{64}$'),
+ PRIMARY KEY(owner_id,inventory_sha256,deployment_id),
+ FOREIGN KEY(owner_id,inventory_sha256,deployment_id) REFERENCES reality_internal.isolate_work_batch_funded_v1
+  (owner_id,inventory_sha256,deployment_id)
+);
+ALTER TABLE reality_internal.isolate_work_approved_output_policy_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.isolate_work_approved_output_policy_v1 FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION reality_internal.deny_funded_work_output_policy_pin_rewrite_v1() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $a$ BEGIN
+ RAISE EXCEPTION 'WORK_OUTPUT_POLICY_PIN_IS_APPEND_ONLY';
+END $a$;
+REVOKE ALL ON FUNCTION reality_internal.deny_funded_work_output_policy_pin_rewrite_v1() FROM public,anon,authenticated,service_role;
+CREATE TRIGGER funded_output_policy_pin_append_only_v1 BEFORE UPDATE OR DELETE
+ ON reality_internal.isolate_work_approved_output_policy_v1 FOR EACH ROW
+ EXECUTE FUNCTION reality_internal.deny_funded_work_output_policy_pin_rewrite_v1();
+CREATE FUNCTION reality_internal.read_funded_work_output_policy_v1(
+ p_owner uuid,p_inventory text,p_deployment text,p_approval text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $policy$
+DECLARE c reality_internal.isolate_work_backlog_batch_consent_v1%ROWTYPE;
+ binding reality_internal.isolate_work_approved_output_policy_v1%ROWTYPE; current_policy jsonb;
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NULL; END IF;
+ SELECT * INTO c FROM reality_internal.isolate_work_backlog_batch_consent_v1
+ WHERE (owner_id,inventory_sha256,deployment_id,approval_receipt_sha256)=(p_owner,p_inventory,p_deployment,p_approval)
+ AND revoked_at IS NULL AND approved_at<=clock_timestamp() AND expires_at>clock_timestamp() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT k.* INTO binding FROM reality_internal.isolate_work_approved_output_policy_v1 k
+ JOIN reality_internal.isolate_work_batch_funded_v1 f USING(owner_id,inventory_sha256,deployment_id)
+ WHERE (k.owner_id,k.inventory_sha256,k.deployment_id,k.approval_receipt_sha256,k.manifest_sha256)=
+  (p_owner,p_inventory,p_deployment,p_approval,c.manifest_sha256)
+ AND k.review_sha256=f.review_sha256 AND f.approval_sha256=p_approval FOR SHARE OF k,f NOWAIT;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ current_policy:=reality_internal.read_funded_work_output_policy_candidate_v1(
+  p_owner,p_inventory,p_deployment,c.manifest_sha256,c.readiness_sha256,c.approved_at);
+ IF current_policy->>'status' IS DISTINCT FROM 'FUNDED_WORK_OUTPUT_POLICY_CURRENT'
+  OR current_policy->>'receipt_sha256' IS DISTINCT FROM binding.policy_sha256
+  OR current_policy->>'source_ref' IS DISTINCT FROM binding.policy_source_ref THEN RETURN NULL; END IF;
+ RETURN current_policy||jsonb_build_object('expires_at',least(c.expires_at,(current_policy->>'expires_at')::timestamptz));
 END $policy$;
 REVOKE ALL ON FUNCTION reality_internal.read_funded_work_output_policy_v1(uuid,text,text,text) FROM public,anon,authenticated,service_role;
 DO $drift$ BEGIN IF pg_get_functiondef('reality_internal.read_current_pre_shift_qualification_v1(uuid,uuid,jsonb,uuid)'::regprocedure) IS DISTINCT FROM $old_source$CREATE OR REPLACE FUNCTION reality_internal.read_current_pre_shift_qualification_v1(p_owner uuid, p_event uuid, p jsonb, p_verifier_event uuid)
@@ -1065,4 +1106,164 @@ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $read$
 $read$;
 REVOKE ALL ON FUNCTION public.reality_read_current_funded_work_output_policy_v1(uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_read_current_funded_work_output_policy_v1(uuid,text,text,text) TO service_role;
+DO $drift$ BEGIN IF pg_get_functiondef('public.reality_isolate_work_batch_funded_consent_v1(uuid,text,text,text,integer,text,text)'::regprocedure) IS DISTINCT FROM $old_source$CREATE OR REPLACE FUNCTION public.reality_isolate_work_batch_funded_consent_v1(p_owner uuid, p_deployment text, p_session text, p_action text, p_cap_cents integer, p_fingerprint text, p_capability_sha256 text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE v jsonb; a jsonb; recovery jsonb; fp text; t timestamptz:=clock_timestamp(); deadline timestamptz; lease uuid;
+ c reality_internal.isolate_work_backlog_batch_consent_v1%ROWTYPE;
+ old reality_internal.isolate_work_batch_funded_v1%ROWTYPE;
+ b reality_internal.isolate_work_backlog_batch_binding_v1%ROWTYPE;
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true OR p_owner IS NULL
+ OR coalesce(p_action,'') NOT IN ('prepare','approve') OR p_cap_cents IS NULL OR p_cap_cents NOT BETWEEN 1 AND 10000
+ OR coalesce(p_capability_sha256,'')!~'^sha256:[a-f0-9]{64}$' OR (p_action='prepare' AND p_fingerprint IS NOT NULL)
+ THEN RETURN NULL; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('isolate-work-backlog-batch:'||p_owner::text,0));
+ v:=public.reality_isolate_work_backlog_batch_consent_v1(p_owner,p_deployment,p_session,'read',NULL);
+ IF v->>'status'='BACKLOG_READ_ONLY_CONSENT_RECORDED' AND p_action='approve' THEN
+  SELECT w0.* INTO old FROM reality_internal.isolate_work_batch_funded_v1 w0
+  JOIN reality_internal.isolate_ppf_openai_trial_v1 l ON l.trial_id=w0.trial_id
+  WHERE w0.owner_id=p_owner AND w0.deployment_id=p_deployment AND w0.approval_sha256=v->>'receipt'
+   AND w0.review_sha256=p_fingerprint AND w0.cap_cents=p_cap_cents AND w0.capability_sha256=p_capability_sha256
+   AND l.expires_at>t AND l.revoked_at IS NULL FOR SHARE NOWAIT;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT expires_at INTO deadline FROM reality_internal.isolate_ppf_openai_trial_v1 WHERE trial_id=old.trial_id;
+  RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_CONSENT_RECORDED','cap_cents',old.cap_cents,'trial_id',old.trial_id,
+   'approval_receipt_sha256',old.approval_sha256,'expires_at',deadline,'model_spend_authorized',true,'execution_authorized',false);
+ END IF;
+ IF v->>'status' IS DISTINCT FROM 'BACKLOG_READ_ONLY_REVIEW_READY' THEN RETURN NULL; END IF;
+ SELECT * INTO b FROM reality_internal.isolate_work_backlog_batch_binding_v1
+ WHERE owner_id=p_owner AND deployment_id=p_deployment AND inventory_sha256=v->>'inventory_sha256'
+ AND revoked_at IS NULL AND bound_at<=t AND expires_at>t FOR SHARE NOWAIT;
+ IF NOT FOUND OR v->'finding_count' IS DISTINCT FROM '128'::jsonb THEN RETURN NULL; END IF;
+ recovery:=reality_internal.read_exact_signed_work_recovery_review_v1(p_owner,b.inventory_sha256,b.manifest_sha256);
+ IF recovery IS NULL OR (recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' AND p_cap_cents<>100) THEN RETURN NULL; END IF;
+ deadline:=least((v->>'binding_expires_at')::timestamptz,b.bound_at+interval '30 minutes');
+ IF deadline IS NULL OR deadline<=t THEN RETURN NULL; END IF;
+ fp:='sha256:'||encode(sha256(convert_to(jsonb_build_array('work-batch-funded-review-v1',
+   p_owner,p_deployment,p_session,v->>'scope_fingerprint',b.inventory_sha256,b.manifest_sha256,v->'finding_count',
+   extract(epoch FROM deadline),p_cap_cents,p_capability_sha256,'gpt-5.4-2026-03-05',
+   'up-to-30-minutes','exact-work-universe-only','no-job-or-execution-authority')::text,'UTF8')),'hex');
+ IF recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' THEN
+  fp:='sha256:'||encode(sha256(convert_to(jsonb_build_array('signed-exact-work-recovery-review-v1',fp,
+    recovery->>'identity_receipt_sha256',recovery->>'original_approval_sha256')::text,'UTF8')),'hex');
+ END IF;
+ IF p_action='prepare' THEN RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_REVIEW_READY',
+  'cap_cents',p_cap_cents,'cap_usd',p_cap_cents::numeric/100,'currency','USD','approval_fingerprint',fp,'expires_at',deadline,
+  'finding_count',128,'manifest_sha256',b.manifest_sha256,'inventory_sha256',b.inventory_sha256,'recovery',CASE WHEN recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' THEN recovery-'original_approval_sha256'-'identity_receipt_sha256' ELSE NULL END,'model_spend_authorized',false,'execution_authorized',false); END IF;
+ IF p_fingerprint IS DISTINCT FROM fp THEN RETURN NULL; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('reality:existing-isolate-ppf-shared-budget-v1',0));
+ BEGIN
+  a:=public.reality_isolate_work_backlog_batch_consent_v1(p_owner,p_deployment,p_session,'approve',v->>'scope_fingerprint');
+  IF a->>'status' IS DISTINCT FROM 'BACKLOG_READ_ONLY_CONSENT_RECORDED' THEN RETURN NULL; END IF;
+  SELECT * INTO c FROM reality_internal.isolate_work_backlog_batch_consent_v1 WHERE owner_id=p_owner
+   AND deployment_id=p_deployment AND approval_receipt_sha256=a->>'receipt' AND revoked_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE SQLSTATE 'P7001'; END IF;
+  IF deadline>c.expires_at OR deadline<=t THEN RAISE SQLSTATE 'P7001'; END IF;
+  lease:=gen_random_uuid();
+  -- Write the exact owner-approved Work binding first so the trial guard can
+  -- check it. Both records and their foreign key still commit atomically.
+  SET CONSTRAINTS reality_internal.isolate_work_batch_funded_v1_trial_id_fkey DEFERRED;
+  INSERT INTO reality_internal.isolate_work_batch_funded_v1 VALUES(p_owner,c.inventory_sha256,p_deployment,
+   c.approval_receipt_sha256,fp,p_capability_sha256,lease,p_cap_cents,0);
+  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at)
+  VALUES(lease,p_owner,p_deployment,p_capability_sha256,t,deadline);
+  SET CONSTRAINTS reality_internal.isolate_work_batch_funded_v1_trial_id_fkey IMMEDIATE;
+ EXCEPTION WHEN exclusion_violation OR unique_violation OR SQLSTATE 'P7001' THEN RETURN NULL;
+ END;
+ RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_CONSENT_RECORDED','cap_cents',p_cap_cents,'trial_id',lease,
+  'approval_receipt_sha256',c.approval_receipt_sha256,'expires_at',deadline,'model_spend_authorized',true,'execution_authorized',false);
+END $function$
+$old_source$ THEN RAISE EXCEPTION 'FUNDED_WORK_OUTPUT_SOURCE_DRIFT'; END IF; END $drift$;
+CREATE OR REPLACE FUNCTION public.reality_isolate_work_batch_funded_consent_v1(p_owner uuid, p_deployment text, p_session text, p_action text, p_cap_cents integer, p_fingerprint text, p_capability_sha256 text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE v jsonb; a jsonb; recovery jsonb; output_policy jsonb; fp text; t timestamptz:=clock_timestamp(); deadline timestamptz; lease uuid;
+ c reality_internal.isolate_work_backlog_batch_consent_v1%ROWTYPE;
+ old reality_internal.isolate_work_batch_funded_v1%ROWTYPE;
+ b reality_internal.isolate_work_backlog_batch_binding_v1%ROWTYPE;
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true OR p_owner IS NULL
+ OR coalesce(p_action,'') NOT IN ('prepare','approve') OR p_cap_cents IS NULL OR p_cap_cents NOT BETWEEN 1 AND 10000
+ OR coalesce(p_capability_sha256,'')!~'^sha256:[a-f0-9]{64}$' OR (p_action='prepare' AND p_fingerprint IS NOT NULL)
+ THEN RETURN NULL; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('isolate-work-backlog-batch:'||p_owner::text,0));
+ v:=public.reality_isolate_work_backlog_batch_consent_v1(p_owner,p_deployment,p_session,'read',NULL);
+ IF v->>'status'='BACKLOG_READ_ONLY_CONSENT_RECORDED' AND p_action='approve' THEN
+  SELECT w0.* INTO old FROM reality_internal.isolate_work_batch_funded_v1 w0
+  JOIN reality_internal.isolate_ppf_openai_trial_v1 l ON l.trial_id=w0.trial_id
+  WHERE w0.owner_id=p_owner AND w0.deployment_id=p_deployment AND w0.approval_sha256=v->>'receipt'
+   AND w0.review_sha256=p_fingerprint AND w0.cap_cents=p_cap_cents AND w0.capability_sha256=p_capability_sha256
+   AND l.expires_at>t AND l.revoked_at IS NULL FOR SHARE NOWAIT;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT expires_at INTO deadline FROM reality_internal.isolate_ppf_openai_trial_v1 WHERE trial_id=old.trial_id;
+  RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_CONSENT_RECORDED','cap_cents',old.cap_cents,'trial_id',old.trial_id,
+   'approval_receipt_sha256',old.approval_sha256,'expires_at',deadline,'model_spend_authorized',true,'execution_authorized',false);
+ END IF;
+ IF v->>'status' IS DISTINCT FROM 'BACKLOG_READ_ONLY_REVIEW_READY' THEN RETURN NULL; END IF;
+ SELECT * INTO b FROM reality_internal.isolate_work_backlog_batch_binding_v1
+ WHERE owner_id=p_owner AND deployment_id=p_deployment AND inventory_sha256=v->>'inventory_sha256'
+ AND revoked_at IS NULL AND bound_at<=t AND expires_at>t FOR SHARE NOWAIT;
+ IF NOT FOUND OR v->'finding_count' IS DISTINCT FROM '128'::jsonb THEN RETURN NULL; END IF;
+ recovery:=reality_internal.read_exact_signed_work_recovery_review_v1(p_owner,b.inventory_sha256,b.manifest_sha256);
+ IF recovery IS NULL OR (recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' AND p_cap_cents<>100) THEN RETURN NULL; END IF;
+ output_policy:=reality_internal.read_funded_work_output_policy_candidate_v1(
+  p_owner,b.inventory_sha256,p_deployment,b.manifest_sha256,b.readiness_sha256,t);
+ deadline:=least((v->>'binding_expires_at')::timestamptz,b.bound_at+interval '30 minutes');
+ IF deadline IS NULL OR deadline<=t THEN RETURN NULL; END IF;
+ fp:='sha256:'||encode(sha256(convert_to(jsonb_build_array('work-batch-funded-review-v1',
+   p_owner,p_deployment,p_session,v->>'scope_fingerprint',b.inventory_sha256,b.manifest_sha256,v->'finding_count',
+   extract(epoch FROM deadline),p_cap_cents,p_capability_sha256,'gpt-5.4-2026-03-05',
+   'up-to-30-minutes','exact-work-universe-only','no-job-or-execution-authority')::text,'UTF8')),'hex');
+ IF recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' THEN
+  fp:='sha256:'||encode(sha256(convert_to(jsonb_build_array('signed-exact-work-recovery-review-v1',fp,
+    recovery->>'identity_receipt_sha256',recovery->>'original_approval_sha256')::text,'UTF8')),'hex');
+ END IF;
+ IF output_policy IS NOT NULL THEN
+  deadline:=least(deadline,(output_policy->>'expires_at')::timestamptz);
+  IF deadline<=t THEN RETURN NULL; END IF;
+  fp:='sha256:'||encode(sha256(convert_to(jsonb_build_array('funded-work-independent-output-policy-v1',
+   fp,output_policy->>'receipt_sha256',output_policy->>'source_ref',extract(epoch FROM deadline))::text,'UTF8')),'hex');
+ END IF;
+ IF p_action='prepare' THEN RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_REVIEW_READY',
+  'cap_cents',p_cap_cents,'cap_usd',p_cap_cents::numeric/100,'currency','USD','approval_fingerprint',fp,'expires_at',deadline,
+  'finding_count',128,'work_output_policy_in_review',output_policy IS NOT NULL,'manifest_sha256',b.manifest_sha256,'inventory_sha256',b.inventory_sha256,'recovery',CASE WHEN recovery->>'status'='EXACT_SIGNED_RECOVERY_REVIEW' THEN recovery-'original_approval_sha256'-'identity_receipt_sha256' ELSE NULL END,'model_spend_authorized',false,'execution_authorized',false); END IF;
+ IF p_fingerprint IS DISTINCT FROM fp THEN RETURN NULL; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('reality:existing-isolate-ppf-shared-budget-v1',0));
+ BEGIN
+  a:=public.reality_isolate_work_backlog_batch_consent_v1(p_owner,p_deployment,p_session,'approve',v->>'scope_fingerprint');
+  IF a->>'status' IS DISTINCT FROM 'BACKLOG_READ_ONLY_CONSENT_RECORDED' THEN RETURN NULL; END IF;
+  SELECT * INTO c FROM reality_internal.isolate_work_backlog_batch_consent_v1 WHERE owner_id=p_owner
+   AND deployment_id=p_deployment AND approval_receipt_sha256=a->>'receipt' AND revoked_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE SQLSTATE 'P7001'; END IF;
+  IF deadline>c.expires_at OR deadline<=t THEN RAISE SQLSTATE 'P7001'; END IF;
+  lease:=gen_random_uuid();
+  -- Write the exact owner-approved Work binding first so the trial guard can
+  -- check it. Both records and their foreign key still commit atomically.
+  SET CONSTRAINTS reality_internal.isolate_work_batch_funded_v1_trial_id_fkey DEFERRED;
+  INSERT INTO reality_internal.isolate_work_batch_funded_v1 VALUES(p_owner,c.inventory_sha256,p_deployment,
+   c.approval_receipt_sha256,fp,p_capability_sha256,lease,p_cap_cents,0);
+  INSERT INTO reality_internal.isolate_ppf_openai_trial_v1(trial_id,owner_id,deployment_id,capability_sha256,approved_at,expires_at)
+  VALUES(lease,p_owner,p_deployment,p_capability_sha256,t,deadline);
+  IF output_policy IS NOT NULL THEN
+   IF reality_internal.read_funded_work_output_policy_candidate_v1(
+    p_owner,c.inventory_sha256,p_deployment,c.manifest_sha256,c.readiness_sha256,c.approved_at)
+    IS DISTINCT FROM output_policy THEN RAISE SQLSTATE 'P7001'; END IF;
+   INSERT INTO reality_internal.isolate_work_approved_output_policy_v1
+    (owner_id,inventory_sha256,deployment_id,approval_receipt_sha256,manifest_sha256,review_sha256,policy_sha256,policy_source_ref)
+    VALUES(p_owner,c.inventory_sha256,p_deployment,c.approval_receipt_sha256,c.manifest_sha256,fp,
+     output_policy->>'receipt_sha256',output_policy->>'source_ref');
+  END IF;
+  SET CONSTRAINTS reality_internal.isolate_work_batch_funded_v1_trial_id_fkey IMMEDIATE;
+ EXCEPTION WHEN exclusion_violation OR unique_violation OR SQLSTATE 'P7001' THEN RETURN NULL;
+ END;
+ RETURN jsonb_build_object('status','WORK_BATCH_FUNDED_CONSENT_RECORDED','cap_cents',p_cap_cents,'trial_id',lease,
+  'approval_receipt_sha256',c.approval_receipt_sha256,'expires_at',deadline,'model_spend_authorized',true,'execution_authorized',false);
+END $function$;
 COMMIT;
