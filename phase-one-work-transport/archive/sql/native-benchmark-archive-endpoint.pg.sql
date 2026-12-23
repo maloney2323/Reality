@@ -43,15 +43,19 @@ SELECT set_config('test.archive',jsonb_build_object('owner',f.new_owner,'invento
  'challenge',pg_temp.fixture_mac('challenge',f.new_owner,f.inventory,f.deployment,b.manifest_sha256,f.scope_key,NULL,f.nonce,f.expires),
  'export',pg_temp.fixture_mac('export',f.new_owner,f.inventory,f.deployment,b.manifest_sha256,f.scope_key,f.approval,f.nonce,f.expires))::text,false)
  FROM fixture_locators f,reality_internal.frozen_work_archive_source_binding_v1 b;
+DO $acl$
+BEGIN
+ IF has_schema_privilege('anon','reality_internal','USAGE')
+ OR has_column_privilege('anon','reality_internal.employee_discovery_observations_v1','source_identity','SELECT')
+ OR has_function_privilege('anon','reality_internal.frozen_work_archive_dedicated_key_v1(uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'anon reached data or key directly'; END IF;
+END $acl$;
 BEGIN READ ONLY;
 SET LOCAL ROLE anon;
 DO $test$
 DECLARE s jsonb:=current_setting('test.archive')::jsonb; a jsonb; e jsonb; repeat_e jsonb;
  owner uuid:=(s->>'owner')::uuid; key_id uuid:=(s->>'key')::uuid; nonce uuid:=(s->>'nonce')::uuid; expiry bigint:=(s->>'expiry')::bigint;
 BEGIN
- IF has_column_privilege(current_user,'reality_internal.employee_discovery_observations_v1','source_identity','SELECT')
- OR has_function_privilege(current_user,'reality_internal.frozen_work_archive_dedicated_key_v1(uuid)','EXECUTE')
- THEN RAISE EXCEPTION 'anon reached data or key directly'; END IF;
  a:=public.reality_work_archive_export_v1('challenge',owner,s->>'inventory',s->>'deployment',s->>'manifest',key_id,NULL,nonce,expiry,s->>'challenge');
  IF a#>>'{payload,status}' IS DISTINCT FROM 'SIGNED_ARCHIVE_CAPABILITY_CONFIRMED'
  OR a#>'{payload,archive_data_read}' IS DISTINCT FROM 'false'::jsonb OR a#>'{payload,members}' IS NOT NULL
