@@ -21,7 +21,7 @@ function approvedOwnerContext({session,db,env=process.env}={}){
  return {p_owner:owner,p_deployment:env.VERCEL_DEPLOYMENT_ID,p_session:sessionHash};
 }
 export function exactWorkFundedCapability(env=process.env){
- const capability=env.REALITY_ISOLATE_WORK_BATCH_CAPABILITY;
+ const capability=env.REALITY_ISOLATE_FUNDED_WORK_BATCH_CAPABILITY;
  return env.REALITY_ISOLATE_FUNDED_WORK_BATCH==='1'&&/^[a-f0-9]{64}$/.test(capability??'')?
   {capability,digest:'sha256:'+createHash('sha256').update(capability).digest('hex')}:null;
 }

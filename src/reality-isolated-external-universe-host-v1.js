@@ -192,8 +192,10 @@ export async function configureIsolatedExternalUniverse({
      selectExisting:selectStandaloneUniverseEvidence,reviewExisting:reviewExactEmployeeInquiry,reviewDraftExisting:reviewStandaloneUniverseDraft,
      invokePermit:p=>fundedRpc('reality_exact_work_batch_model_permit_v1',p)
     });
-    if(fundedEnabled&&(!adaptive||!prepareApprovedArchive))throw unavailable();
-    if(adaptive)runFundedDiscovery=async delivery=>{
+    // A missing funded binding disables this lane, not the queue itself.
+    // Do not expose legacy batch dispatch while funded discovery is expected.
+    const canRunFundedDiscovery=Boolean(adaptive&&prepareApprovedArchive);
+    if(canRunFundedDiscovery)runFundedDiscovery=async delivery=>{
      const resolved=await fundedRpc('reality_read_funded_discovery_event_scope_v1',{
       p_owner:delivery.owner_id,p_event:delivery.event_id,p_evidence:delivery.evidence_receipt_sha256,
       p_deployment:env.VERCEL_DEPLOYMENT_ID,p_capability_sha256:capability.digest});
@@ -203,7 +205,7 @@ export async function configureIsolatedExternalUniverse({
      return adaptive({scope:{...resolved,capability:capability.capability},delivery});
     };
 
-    if(prepareApprovedArchive)approvedWorkBatch=bindIsolatedApprovedWorkBatchQueue({owner:config.owner,preview:env.VERCEL_DEPLOYMENT_ID,queue,
+    if(prepareApprovedArchive&&(!fundedEnabled||canRunFundedDiscovery))approvedWorkBatch=bindIsolatedApprovedWorkBatchQueue({owner:config.owner,preview:env.VERCEL_DEPLOYMENT_ID,queue,
      prepareApprovedArchive,funded,publishOriginal:employee.publish,readNotices:async wake=>{
       const response=await fetchImpl(employeeDb.url+'/rest/v1/rpc/reality_read_approved_archived_work_notices_v1',{
        method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3500),
@@ -214,7 +216,7 @@ export async function configureIsolatedExternalUniverse({
       if(!response?.ok)throw Error('EXACT_WORK_BATCH_NOTICE_PAGE_UNAVAILABLE');
       return response.json();
      }});
-    if(env.REALITY_ISOLATE_EXACT_ARCHIVE_HANDOFF==='1'&&!approvedWorkBatch)throw unavailable();
+    if(!fundedEnabled&&env.REALITY_ISOLATE_EXACT_ARCHIVE_HANDOFF==='1'&&!approvedWorkBatch)throw unavailable();
     if(env.REALITY_ISOLATE_WORK_QUEUE_PROBE==='1')
      workTransportProbe=bindIsolateWorkTransportProbe({env,config,db:employeeDb,queue,fetchImpl,now})??undefined;
    }
