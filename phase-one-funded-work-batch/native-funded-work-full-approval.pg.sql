@@ -16,10 +16,9 @@ CREATE TABLE reality_internal.isolate_work_historical_exact_exchange_v1(
 CREATE TABLE reality_internal.isolate_github_trial_owner_reviews_v1(
  trial_id uuid PRIMARY KEY,owner_id uuid,deployment_id text,approval_receipt_sha256 text,
  approved_at timestamptz,expires_at timestamptz,revoked_at timestamptz);
-CREATE TABLE reality_internal.isolate_employee_evidence_consent_v1(
- checkpoint_id uuid PRIMARY KEY,owner_id uuid,deployment_id text,withdrawn_at timestamptz,
- approved_at timestamptz,model_trial_id uuid,model_approved_at timestamptz,model_approval_receipt_sha256 text,
- approval_receipt_sha256 text,expires_at timestamptz);
+ALTER TABLE reality_internal.isolate_employee_evidence_consent_v1
+ ADD COLUMN deployment_id text, ADD COLUMN model_trial_id uuid,
+ ADD COLUMN model_approved_at timestamptz, ADD COLUMN model_approval_receipt_sha256 text;
 \ir native-funded-work-batch.draft.sql
 \ir original-trial-owner-guard.fixture.sql
 CREATE TRIGGER exact_installed_trial_guard
