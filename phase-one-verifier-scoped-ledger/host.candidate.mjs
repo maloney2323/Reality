@@ -70,7 +70,8 @@ export async function configureIsolatedIndependentOutcomeVerifier({
  if(workProfile&&configured)throw unavailable();
  const bindings=workProfile?[]:Array.isArray(configured)?configured:[configured];
  if((!workProfile&&bindings.length===0)||bindings.length>16)throw unavailable();
- const auth=privateChatConfig(env);
+ const auth=workProfile?{url:'https://'+isolate+'.supabase.co'}:privateChatConfig(env);
+ if(workProfile&&env.REALITY_WORK_VERIFIER_SUPABASE_URL!==auth.url)throw unavailable();
  let resolveWork, workLedger;
  if(workProfile){
   let proofOrigin;

@@ -8,6 +8,9 @@ def exact(old,new):
  s=s.replace(old,new)
 s="import {bindExactWorkLedger} from './scoped-ledger.mjs';\n"+s
 exact(' let resolveWork;', ' let resolveWork, workLedger;')
+exact(' const auth=privateChatConfig(env);\n let resolveWork, workLedger;', ''' const auth=workProfile?{url:'https://'+isolate+'.supabase.co'}:privateChatConfig(env);
+ if(workProfile&&env.REALITY_WORK_VERIFIER_SUPABASE_URL!==auth.url)throw unavailable();
+ let resolveWork, workLedger;''')
 i=s.index('  const db=readDatabase({user_id:workProfile.owner')
 j=s.index('\n  if(!resolveWork)',i)
 s=s[:i]+"""  workLedger=bindExactWorkLedger({url:auth.url,publishableKey:env.REALITY_WORK_VERIFIER_PUBLIC_KEY,
