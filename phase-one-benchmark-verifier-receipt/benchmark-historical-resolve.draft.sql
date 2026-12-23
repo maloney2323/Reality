@@ -57,7 +57,7 @@ BEGIN
  OR (p_phase='resolve' AND (coalesce(p_approval,'')!~'^sha256:[a-f0-9]{64}$'
  OR coalesce(p_member,'')!~'^sha256:[a-f0-9]{64}$' OR p_original IS NOT NULL OR p_receipt IS NOT NULL))
  OR (p_phase='read' AND (coalesce(p_approval,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(p_member,'')!~'^sha256:[a-f0-9]{64}$'
- OR coalesce(p_original,'')!~'^[[:alnum:]_.:/-]{1,256}$' OR p_receipt IS NULL)) THEN RETURN NULL; END IF;
+ OR coalesce(p_original,'')!~'^[[:alnum:]_.:/-]{1,255}$' OR p_receipt IS NULL)) THEN RETURN NULL; END IF;
  -- Authenticate against the private key slot before any member or receipt lookup.
  SELECT * INTO k FROM reality_internal.work_historical_receipt_profile_v1(p_key_id,p_owner,p_inventory,p_deployment,p_manifest,p_expires,NULL,NULL,NULL);
  IF NOT FOUND THEN RETURN NULL; END IF;
