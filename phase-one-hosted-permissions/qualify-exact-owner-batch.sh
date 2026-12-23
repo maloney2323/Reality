@@ -2708,14 +2708,16 @@ BEGIN
   
  f:='public.reality_isolated_exact_employee_publication_v1(text,text,text,jsonb)'::regprocedure;
  base:=pg_get_functiondef(f);
- before_text:=$old$ ) OR NOT EXISTS(
+ before_text:=$old$ ) OR (NOT EXISTS(
   SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g
    WHERE g.owner_id=e.owner_id AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
     AND g.enabled AND g.activated_at=w.grant_activated_at AND g.expires_at>clock_timestamp()
    FOR SHARE OF g
- ) OR e.observation$old$;
- after_text:=$new$ ) OR NOT (
-  EXISTS (
+ ) AND NOT reality_internal.exact_employee_evidence_event_is_current_v1(e.owner_id,e.event_id,e.evidence_receipt_sha256,
+  w.scope_id,w.scope_revision,w.grant_activated_at)) OR e.observation$old$;
+ after_text:=$new$ ) OR CASE WHEN EXISTS(
+    SELECT 1 FROM reality_internal.archived_work_event_approval_v1 link WHERE link.event_id=e.event_id
+  ) THEN NOT EXISTS (
    SELECT 1 FROM reality_internal.archived_work_event_approval_v1 link
    JOIN reality_internal.isolate_work_backlog_batch_consent_v1 c
     ON (c.owner_id,c.inventory_sha256,c.deployment_id,c.approval_receipt_sha256)=
@@ -2725,16 +2727,15 @@ BEGIN
     AND reality_internal.has_current_work_batch_transport_proof_v1(
      c.owner_id,c.inventory_sha256,c.deployment_id,c.readiness_sha256)
    FOR SHARE OF c NOWAIT
-  ) OR (
-   NOT EXISTS(SELECT FROM reality_internal.archived_work_event_approval_v1 link WHERE link.event_id=e.event_id)
-   AND EXISTS (
+  ) ELSE (
+   NOT EXISTS (
     SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g
     WHERE g.owner_id=e.owner_id AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
      AND g.enabled AND g.activated_at=w.grant_activated_at AND g.expires_at>clock_timestamp()
     FOR SHARE OF g
-   )
-  )
- ) OR e.observation$new$;
+   ) AND NOT reality_internal.exact_employee_evidence_event_is_current_v1(e.owner_id,e.event_id,e.evidence_receipt_sha256,
+    w.scope_id,w.scope_revision,w.grant_activated_at)
+  ) END OR e.observation$new$;
  revised:=replace(base,before_text,after_text);
  IF revised=base THEN RAISE EXCEPTION 'EXACT_ARCHIVED_PUBLICATION_SPLICE_NOT_FOUND'; END IF;
  EXECUTE revised;
@@ -2824,6 +2825,7 @@ CREATE TABLE reality_internal.fixture_clean_qualifier(owner_id uuid,original_id 
 CREATE FUNCTION reality_internal.read_current_pre_shift_qualification_v1(uuid,uuid,jsonb,uuid) RETURNS jsonb
 LANGUAGE sql AS 'SELECT result FROM reality_internal.fixture_clean_qualifier WHERE owner_id=$1 AND original_id=$2 AND saved_proposal=$3 AND $4 IS NULL';
 \ir ../verifier-work-handoff/reality-isolate-work-verifier-target-scope-v1.sql
+\ir live-exact-publication.fixture.sql
 \ir owner-approved-work-source.sql
 \ir existing-verifier-target.fixture.sql
 \ir ../phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql
@@ -2966,8 +2968,60 @@ AS $function$
 $function$
 ;
 RESTORATION_ASSET_18
+mkdir -p "$(dirname "proof/phase-one-work-transport/live-exact-publication.fixture.sql")"
+cat > 'proof/phase-one-work-transport/live-exact-publication.fixture.sql' <<'RESTORATION_ASSET_19'
+CREATE FUNCTION reality_internal.exact_employee_evidence_event_is_current_v1(uuid,uuid,text,uuid,text,timestamptz)
+ RETURNS boolean LANGUAGE sql AS 'SELECT false';
+CREATE OR REPLACE FUNCTION public.reality_isolated_exact_employee_publication_v1(p_capability text, p_scope_revision text, p_phase text, p_payload jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE e reality_internal.external_business_observation_outbox_v1; w record; t timestamptz;
+BEGIN
+ IF coalesce(p_capability,'') !~ '^[0-9a-f]{64}$'
+    OR coalesce(p_scope_revision,'') !~ '^sha256:[0-9a-f]{64}$'
+    OR coalesce(p_phase,'') NOT IN ('publish','ack')
+    OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
+    OR (p_payload - ARRAY['kind','owner_id','event_id','source_ref','evidence_receipt_sha256'])<>'{}'::jsonb
+    OR p_payload->>'kind' IS DISTINCT FROM 'EXTERNAL_BUSINESS_OBSERVATION'
+    OR coalesce(p_payload->>'event_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+ THEN RETURN NULL; END IF;
+ SELECT * INTO e FROM reality_internal.external_business_observation_outbox_v1 a
+ WHERE a.event_id=(p_payload->>'event_id')::uuid AND a.owner_id::text=p_payload->>'owner_id'
+   AND a.source_provider='reality-employee-work' AND a.source_ref=p_payload->>'source_ref'
+   AND a.evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256'
+ FOR UPDATE OF a;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
+     e.event_id,e.owner_id,e.evidence_receipt_sha256);
+ IF NOT FOUND OR w.scope_revision IS DISTINCT FROM p_scope_revision OR NOT EXISTS(
+  SELECT 1 FROM reality_internal.external_observation_source_scope_v1 s
+  WHERE s.event_id=e.event_id AND s.business_delivery_capability_sha256=
+   'sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
+ ) OR (NOT EXISTS(
+  SELECT 1 FROM reality_internal.owner_routine_delegations_v1 g
+   WHERE g.owner_id=e.owner_id AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND g.enabled AND g.activated_at=w.grant_activated_at AND g.expires_at>clock_timestamp()
+   FOR SHARE OF g
+ ) AND NOT reality_internal.exact_employee_evidence_event_is_current_v1(e.owner_id,e.event_id,e.evidence_receipt_sha256,
+  w.scope_id,w.scope_revision,w.grant_activated_at)) OR e.observation IS DISTINCT FROM reality_internal.read_ppf_exact_employee_evidence_v1(
+     e.event_id,e.owner_id,e.source_ref,e.provider_revision_sha256,e.known_at)
+ THEN RETURN NULL; END IF;
+ t:=clock_timestamp();
+ IF w.expires_at<=t THEN RETURN NULL; END IF;
+ IF p_phase='ack' AND e.published_at IS NULL THEN
+  UPDATE reality_internal.external_business_observation_outbox_v1 SET published_at=t WHERE event_id=e.event_id;
+ END IF;
+ RETURN jsonb_build_object('status',CASE WHEN p_phase='ack' OR e.published_at IS NOT NULL
+  THEN 'EXACT_EMPLOYEE_EVENT_PUBLISHED' ELSE 'EXACT_EMPLOYEE_EVENT_PENDING' END,
+  'delivery',p_payload,'execution_authorized',false);
+END $function$
+;
+RESTORATION_ASSET_19
 mkdir -p "$(dirname "proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js")"
-cat > 'proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js' <<'RESTORATION_ASSET_19'
+cat > 'proof/app-tests/reality-isolated-approved-work-batch-queue-v1.test.js' <<'RESTORATION_ASSET_20'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bindIsolatedApprovedWorkBatchQueue,APPROVED_WORK_BATCH_WAKE_KIND} from '../src/reality-isolated-approved-work-batch-queue-v1.js';
@@ -3015,9 +3069,9 @@ test('revoked after read stops member and continuation; no successful receipt is
  await assert.rejects(()=>worker.deliverAuthenticated(calls[0].wake,{topicName:topic}),/PUBLICATION_UNCONFIRMED/);
  assert.equal(calls.length,1);
 });
-RESTORATION_ASSET_19
+RESTORATION_ASSET_20
 mkdir -p "$(dirname "proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js")"
-cat > 'proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js' <<'RESTORATION_ASSET_20'
+cat > 'proof/app-extra/src/reality-isolated-approved-work-batch-queue-v1.js' <<'RESTORATION_ASSET_21'
 import {createHash} from 'node:crypto';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -3076,9 +3130,9 @@ export function bindIsolatedApprovedWorkBatchQueue({owner,preview,queue,readNoti
  };
  return {enqueueApproved,deliverAuthenticated};
 }
-RESTORATION_ASSET_20
+RESTORATION_ASSET_21
 mkdir -p "$(dirname "proof/phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql")"
-cat > 'proof/phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql' <<'RESTORATION_ASSET_21'
+cat > 'proof/phase-one-hosted-permissions/src/reality-isolate-work-verifier-explicit-authority-v1.sql' <<'RESTORATION_ASSET_22'
 -- Keep legacy standing delegates for legacy targets. A genuine Work batch
 -- approves individual read-only scopes, never a standing source delegation.
 BEGIN;
@@ -3126,9 +3180,9 @@ BEGIN
  EXECUTE candidate;
 END $work_verifier$;
 COMMIT;
-RESTORATION_ASSET_21
+RESTORATION_ASSET_22
 mkdir -p "$(dirname "proof/app-source.patch")"
-cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_22'
+cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_23'
 --- a/src/reality-dynamic-employee-inquiry-worker-v1.js
 +++ b/src/reality-dynamic-employee-inquiry-worker-v1.js
 @@ -380,7 +380,7 @@
@@ -3427,7 +3481,7 @@ cat > 'proof/app-source.patch' <<'RESTORATION_ASSET_22'
     return res.status(200).json({ok:true,batch});
    }
    const ppfTrial=readPpfOpenAiTrial();
-RESTORATION_ASSET_22
+RESTORATION_ASSET_23
 (cd pinned-preview; git apply --check ../proof/app-source.patch; git apply ../proof/app-source.patch; cp ../proof/app-extra/src/*.js src/; cp ../proof/app-tests/*.js test/; node --check api/reality/personal-chat.js; node --test test/reality-phase-one-qualified-target-v1.test.js test/reality-shared-source-admission-v1.test.js test/reality-isolated-approved-work-batch-queue-v1.test.js)
 for harness in phase-one-work-transport/native-owner-work-source.pg.sql verifier-work-handoff/native-work-verifier-target-scope.pg.sql; do
   docker run --rm --network none -v "$PWD/proof:/review:ro" --entrypoint bash postgres:17 -ceu '
