@@ -213,7 +213,8 @@ export default async function handler(req,res){
   if(req.query?.work_transport_probe!==undefined){
    const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
    const body=req.body;
-   const page=req.method==='GET'&&req.headers?.['sec-fetch-site']!=='cross-site';
+   /* A verified owner may open this static diagnostic page from chat. The POST remains same-origin. */
+   const page=req.method==='GET';
    const post=req.method==='POST'&&origin!==null&&req.headers?.origin===origin&&req.headers?.['sec-fetch-site']!=='cross-site'&&
     /^application\/json(?:;|$)/i.test(req.headers?.['content-type']??'')&&
     Object.keys(body??{}).sort().join(',')==='action,expires,nonce'&&['launch','read'].includes(body.action);
@@ -221,7 +222,7 @@ export default async function handler(req,res){
     fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
    const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
    const host=await configureIsolatedExternalUniverse().catch(()=>null);
-   if(typeof host?.runWorkTransportProbe!=='function')fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
+   if(typeof host?.runWorkTransportProbe!=='function')fail('WORK_TRANSPORT_PROBE_HOST_NOT_READY',503);
    if(page){
     const {renderOwnerWorkProbePage}=await import('../../src/reality-isolate-work-transport-probe-v1.mjs');
     const {html,csp}=renderOwnerWorkProbePage();
