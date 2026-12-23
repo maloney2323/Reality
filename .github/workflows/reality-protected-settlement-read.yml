@@ -1,0 +1,22 @@
+name: Qualify protected settlement read under exact verifier authority
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [phase-one-protected-evidence/**, .github/workflows/reality-protected-settlement-read.yml]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" --entrypoint bash postgres:17 -ceu '
+            install -d -m 700 -o postgres -g postgres /tmp/db /tmp/socket
+            gosu postgres initdb -D /tmp/db --auth-local=peer --auth-host=reject -U postgres >/dev/null
+            gosu postgres pg_ctl -D /tmp/db -o "-h \"\" -k /tmp/socket" -w start
+            gosu postgres psql -X -v ON_ERROR_STOP=1 -h /tmp/socket -U postgres -d postgres -f /repo/phase-one-protected-evidence/qualify.sql
+          '
