@@ -1,3 +1,4 @@
+import {PROBE_KIND} from './reality-isolate-work-transport-probe-v1.mjs';
 import {APPROVED_WORK_BATCH_WAKE_KIND} from './reality-isolated-approved-work-batch-queue-v1.js';
 import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {EMPLOYEE_SAVE_KIND} from './reality-isolated-employee-save-continuation-v1.js';
@@ -11,12 +12,17 @@ export const EXTERNAL_UNIVERSE_EVIDENCE_TOPIC='reality-universe-external-evidenc
 
 // Queue delivery is only stimulation. The private Ledger decides admission,
 // lists the exact available options, and validates the result before recording.
-export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,stagePreShiftTarget,approvedWorkBatch,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
+export function bindExternalUniverseEvidenceQueue({queue,invokeLedger,review,selectEvidence,readFreshEvidence,judgeVerifierRecheck,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,publishEmployeeEvidence,employeeSaveContinuation,stagePreShiftTarget,approvedWorkBatch,workTransportProbe,exactEmployeeCheckpointOnly=false,independentlyAdmitWork=false,now=Date.now}={}){
  if(independentlyAdmitWork&&!exactEmployeeCheckpointOnly)throw Error('SHARED_QUEUE_REQUIRES_EVIDENCE_ONLY_WORK');
  if(typeof queue?.handleNodeCallback!=='function'||typeof invokeLedger!=='function'||
     (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   throw Error('EXTERNAL_UNIVERSE_QUEUE_NOT_CONFIGURED');
  return queue.handleNodeCallback(async(delivery,metadata)=>{
+  if(delivery?.kind===PROBE_KIND){
+   if(typeof workTransportProbe?.deliverAuthenticated!=='function')
+    return {status:'WORK_TRANSPORT_PROBE_NOT_ADMITTED',execution_authorized:false};
+   return workTransportProbe.deliverAuthenticated(delivery,metadata);
+  }
   if(delivery?.kind===APPROVED_WORK_BATCH_WAKE_KIND){
    if(typeof approvedWorkBatch?.deliverAuthenticated!=='function')
     return {status:'EXACT_WORK_BATCH_WAKE_NOT_ADMITTED',execution_authorized:false};

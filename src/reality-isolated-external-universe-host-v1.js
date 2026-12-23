@@ -1,4 +1,5 @@
 import {bindIsolatedApprovedWorkBatchQueue} from './reality-isolated-approved-work-batch-queue-v1.js';
+import {bindIsolateWorkTransportProbe} from './reality-isolate-work-transport-probe-v1.mjs';
 import {bindIsolatedEmployeeSaveContinuation} from './reality-isolated-employee-save-continuation-v1.js';
 import {bindIsolatedExactEmployeeDelivery} from './reality-isolated-exact-employee-delivery-v1.js';
 import {bindIsolateGitHubDiscoveryIntake,GITHUB_COLLECTION} from './reality-isolate-github-discovery-intake-v1.js';
@@ -130,7 +131,7 @@ export async function configureIsolatedExternalUniverse({
   if((!githubConfigured&&employeeRaw==null&&bindings.length===0)||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const queue=await createQueue();
-  let employee=null,employeeSaveContinuation,approvedWorkBatch;
+  let employee=null,employeeSaveContinuation,approvedWorkBatch,workTransportProbe;
   if(employeeRaw!=null){
    let config;
    try{config=JSON.parse(employeeRaw)}catch{throw unavailable()}
@@ -152,6 +153,8 @@ export async function configureIsolatedExternalUniverse({
       return response.json();
      }});
     if(!approvedWorkBatch)throw unavailable();
+    if(env.REALITY_ISOLATE_WORK_QUEUE_PROBE==='1')
+     workTransportProbe=bindIsolateWorkTransportProbe({env,config,db:employeeDb,queue,fetchImpl,now})??undefined;
    }
    if(!exactEmployeeCheckpointOnly&&config.queue_first_save===true) employeeSaveContinuation=bindIsolatedEmployeeSaveContinuation({
     queue,invokeIntent:employee.invokeSave,publishExisting:employee.publish
@@ -300,8 +303,8 @@ export async function configureIsolatedExternalUniverse({
    const {kind,owner_id,intent_id,source_ref,intent_receipt_sha256}=prepared;
    return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
   }:undefined;
-  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(approvedWorkBatch?{enqueueApprovedWorkBatch:approvedWorkBatch.enqueueApproved}:{}),...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,
+  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(workTransportProbe?{runWorkTransportProbe:workTransportProbe.runOwner}:{}),...(approvedWorkBatch?{enqueueApprovedWorkBatch:approvedWorkBatch.enqueueApproved}:{}),...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,workTransportProbe,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:checkpointOnlyHost?undefined:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),

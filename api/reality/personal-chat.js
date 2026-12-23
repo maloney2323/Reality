@@ -210,6 +210,30 @@ export default async function handler(req,res){
    }).catch(()=>null):null;
    return res.status(200).json({ok:true,github_trial_review:review,github_first_capture:capture});
   }
+  if(req.query?.work_transport_probe!==undefined){
+   const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
+   const body=req.body;
+   const page=req.method==='GET'&&req.headers?.['sec-fetch-site']!=='cross-site';
+   const post=req.method==='POST'&&origin!==null&&req.headers?.origin===origin&&req.headers?.['sec-fetch-site']!=='cross-site'&&
+    /^application\/json(?:;|$)/i.test(req.headers?.['content-type']??'')&&
+    Object.keys(body??{}).sort().join(',')==='action,expires,nonce'&&['launch','read'].includes(body.action);
+   if(req.query.work_transport_probe!=='1'||Object.keys(req.query).length!==1||(!page&&!post))
+    fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
+   const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
+   const host=await configureIsolatedExternalUniverse().catch(()=>null);
+   if(typeof host?.runWorkTransportProbe!=='function')fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
+   if(page){
+    const {renderOwnerWorkProbePage}=await import('../../src/reality-isolate-work-transport-probe-v1.mjs');
+    const {html,csp}=renderOwnerWorkProbePage();
+    res.setHeader('Content-Security-Policy',csp);
+    res.setHeader('Content-Type','text/html; charset=utf-8');
+    return res.status(200).send(html);
+   }
+   const probe=await host.runWorkTransportProbe({
+    owner:session.user_id,action:body.action,nonce:body.nonce,expires:body.expires});
+   if(!probe||probe.status==='WORK_TRANSPORT_PROBE_NOT_ADMITTED')fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
+   return res.status(200).json({ok:true,probe});
+  }
   if(req.query?.backlog_batch_consent!==undefined){
    const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
    const same=req.headers?.['sec-fetch-site']!=='cross-site';
