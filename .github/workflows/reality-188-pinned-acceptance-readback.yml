@@ -1,0 +1,40 @@
+name: Read back exact Preview source against the existing 188 acceptance case
+on:
+  push:
+    branches: [ci/ppf-native-20261221]
+    paths: [.github/workflows/reality-188-pinned-acceptance-readback.yml]
+permissions:
+  contents: read
+jobs:
+  exact-source-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9f63f21fd8c0ca56c062e27af4ea1cfa72af5ad2
+          persist-credentials: false
+      - name: Run unchanged acceptance against exact source with network disabled
+        env:
+          EXPECTED_REVISION: 9f63f21fd8c0ca56c062e27af4ea1cfa72af5ad2
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+          casefile=test/reality-frozen-regressions/reality-general-execution-receipt-v1.test.js
+          test -f "$casefile"
+          digest=$(sha256sum "$casefile" | cut -d' ' -f1)
+          printf 'PINNED_ACCEPTANCE_SOURCE %s TEST_SHA256 %s\n' "$EXPECTED_REVISION" "$digest"
+          set +e
+          docker run --rm --network none --read-only -v "$PWD:/source:ro" -w /source node:22 node --test "$casefile" >"$RUNNER_TEMP/acceptance.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo 'PINNED_ACCEPTANCE_PASSED_NOT_LIVE_RUNTIME_OR_SETTLEMENT'
+          elif grep -F 'ERR_MODULE_NOT_FOUND' "$RUNNER_TEMP/acceptance.log" >/dev/null &&
+              grep -F 'src/reality-extensions/reality-general-execution-receipt.mjs' "$RUNNER_TEMP/acceptance.log" >/dev/null; then
+            echo 'PINNED_ACCEPTANCE_CANNOT_LOAD_MISSING_MODULE_NOT_LIVE_RUNTIME_OR_SETTLEMENT'
+          else
+            cat "$RUNNER_TEMP/acceptance.log"
+            echo 'PINNED_ACCEPTANCE_INCONCLUSIVE'
+            exit 1
+          fi
