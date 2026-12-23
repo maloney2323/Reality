@@ -5,13 +5,11 @@ const project='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
 const states=['BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION','BACKLOG_READ_ONLY_REVIEW_READY',
  'BACKLOG_READ_ONLY_CONSENT_RECORDED','BACKLOG_READ_ONLY_CONSENT_REVOKED'];
-export async function exactBacklogBatchConsent({session,db,env=process.env,action,fingerprint=null,call}={}){
+function approvedOwnerContext({session,db,env=process.env}={}){
  const owner=session?.user_id;
  if(!uuid.test(owner??'')||env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==project||!/^dpl_[A-Za-z0-9]{8,96}$/.test(env.VERCEL_DEPLOYMENT_ID??'')||
-    db?.strictSecrets!==true||db.project!==project||db.url!=='https://'+project+'.supabase.co'||!db.secretKey||
-    !['read','approve','revoke'].includes(action)||(action==='read'?fingerprint!==null:!sha.test(fingerprint??''))||
-    typeof call!=='function')return null;
+    db?.strictSecrets!==true||db.project!==project||db.url!=='https://'+project+'.supabase.co'||!db.secretKey)return null;
  let sessionHash;
  try{
   const parts=String(session.access_token??'').split('.');
@@ -20,8 +18,41 @@ export async function exactBacklogBatchConsent({session,db,env=process.env,actio
   if(x.sub!==owner||!uuid.test(x.session_id??''))return null;
   sessionHash='sha256:'+createHash('sha256').update('work-backlog-review|'+project+'|'+owner+'|'+x.session_id).digest('hex');
  }catch{return null;}
- const r=await call(db,'reality_isolate_work_backlog_batch_consent_v1',{p_owner:owner,p_deployment:env.VERCEL_DEPLOYMENT_ID,
-  p_session:sessionHash,p_action:action,p_fingerprint:fingerprint},{timeoutMs:3500});
+ return {p_owner:owner,p_deployment:env.VERCEL_DEPLOYMENT_ID,p_session:sessionHash};
+}
+export function exactWorkFundedCapability(env=process.env){
+ const capability=env.REALITY_ISOLATE_WORK_BATCH_CAPABILITY;
+ return env.REALITY_ISOLATE_FUNDED_WORK_BATCH==='1'&&/^[a-f0-9]{64}$/.test(capability??'')?
+  {capability,digest:'sha256:'+createHash('sha256').update(capability).digest('hex')}:null;
+}
+export async function exactFundedBacklogBatchConsent({session,db,env=process.env,action,fingerprint=null,capCents,call,now=Date.now}={}){
+ const context=approvedOwnerContext({session,db,env});
+ const cap=exactWorkFundedCapability(env);
+ if(!context||!cap||typeof call!=='function'||!['prepare','approve'].includes(action)||
+    (action==='prepare'?fingerprint!==null:!sha.test(fingerprint??''))||
+    !Number.isSafeInteger(capCents)||capCents<1||capCents>10000)return null;
+ const r=await call(db,'reality_isolate_work_batch_funded_consent_v1',{
+  ...context,p_action:action,p_cap_cents:capCents,p_fingerprint:fingerprint,p_capability_sha256:cap.digest
+ },{timeoutMs:3500});
+ const expires=Date.parse(r?.expires_at);
+ if(r?.cap_cents!==capCents||r.execution_authorized!==false||!Number.isFinite(expires)||expires<=now())return null;
+ const safe={status:r.status,cap_cents:capCents,currency:'USD',expires_at:r.expires_at,
+  model_spend_authorized:r.model_spend_authorized,execution_authorized:false};
+ if(action==='prepare'){
+  if(r.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||r.model_spend_authorized!==false||r.currency!=='USD'||r.finding_count!==128||
+     ![r.approval_fingerprint,r.inventory_sha256,r.manifest_sha256].every(x=>sha.test(x??'')))return null;
+  return {...safe,finding_count:128,approval_fingerprint:r.approval_fingerprint,
+   inventory_sha256:r.inventory_sha256,manifest_sha256:r.manifest_sha256};
+ }
+ if(r.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||r.model_spend_authorized!==true||
+    !uuid.test(r.trial_id??'')||!sha.test(r.approval_receipt_sha256??''))return null;
+ return {...safe,approval_receipt_sha256:r.approval_receipt_sha256};
+}
+export async function exactBacklogBatchConsent({session,db,env=process.env,action,fingerprint=null,call}={}){
+ const context=approvedOwnerContext({session,db,env});
+ if(!context||!['read','approve','revoke'].includes(action)||(action==='read'?fingerprint!==null:!sha.test(fingerprint??''))||
+    typeof call!=='function')return null;
+ const r=await call(db,'reality_isolate_work_backlog_batch_consent_v1',{...context,p_action:action,p_fingerprint:fingerprint},{timeoutMs:3500});
  const approved=r?.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED';
  if(!states.includes(r?.status)||!sha.test(r.inventory_sha256??'')||!sha.test(r.scope_fingerprint??'')||
     !Number.isSafeInteger(r.finding_count)||r.finding_count<1||r.finding_count>1000||

@@ -486,14 +486,16 @@
  const clearBatch=()=>{batchGeneration++;batchReview.remove();batchReview.replaceChildren();};
  new MutationObserver(()=>{if(!isSigned())clearBatch();}).observe(signed,{attributes:true,attributeFilter:['style']});
  async function showBacklogBatchReview(){
-  if(!isSigned()||!isChat()||batchPending||document.visibilityState==='hidden'||
-     new URL(location.href).searchParams.get('backlog_review')!=='1')return;
+  if(!isSigned()||!isChat()||batchPending||document.visibilityState==='hidden')return;
+  const explicitReview=new URL(location.href).searchParams.get('backlog_review')==='1';
   const id=window.realityActiveConversationId?.();
   const generation=++batchGeneration;
   const current=()=>generation===batchGeneration&&id===window.realityActiveConversationId?.()&&isSigned()&&isChat();
   const path='/api/reality/personal-chat?backlog_batch_consent=1';
   const decode=async response=>{
-   const b=response.ok?(await response.json())?.batch:null;
+   const envelope=response.ok?(await response.json()):null;
+   const b=envelope?.batch;
+   if(b)b.funded_connected=envelope.funded_connected===true;
    return b?.read_only===true&&b.independent_verification_in_scope===true&&
     ['model_spend_authorized','job_started','shift_authorized','installation_authorized','external_writes_authorized'].every(k=>b[k]===false)&&
     Number.isSafeInteger(b.finding_count)&&b.finding_count>0&&b.finding_count<=1000&&
@@ -503,28 +505,84 @@
   };
   const render=b=>{
    if(!current()||!b)return;
-   const ready=b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
+   const ready=b.funded_connected===true&&b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
    const approved=b.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED'&&Date.parse(b.consent_expires_at)>Date.now();
-   const info=node('p','rx-owner-incidents-caption',ready?'Ready for your read-only decision.':
-    approved?'Read-only consent saved. This receipt does not say processing has started.':
+   if(!explicitReview&&!ready&&!approved&&b.status!=='BACKLOG_READ_ONLY_CONSENT_REVOKED'){batchReview.remove();return;}
+   const info=node('p','rx-owner-incidents-caption',ready?'Choose a maximum total OpenAI spend to review before approving.':
+    approved?'Batch approval saved. This receipt does not say processing has started.':
     b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
-    'Not ready for approval: the batch evidence and verifier connection must be confirmed first.');
-   batchReview.replaceChildren(node('strong','','Reality · Backlog investigation review'),
+    'Not ready for approval: the evidence connection and discovery worker must be confirmed first.');
+   batchReview.replaceChildren(node('strong','','Reality · Read-only discovery review'),
     node('p','',b.finding_count+' pinned findings across '+b.source_count+' sources. Settled work will not be replayed.'),
-    node('p','','Read-only review of pinned repository evidence and owner records, with independent verification. Up to '+b.max_read_intents+' scoped read intents; no OpenAI spend, job, shift, installation, or repository write.'),
+    node('p','','Reality will compare the 128 original findings to identify what still matters, what overlaps, and what evidence is missing. OpenAI spending is limited to the cap you approve. Findings remain advisory unless independently verified. Jobs, shifts, installations, and repository writes are not authorized.'),
     info);
    if(batchReview.parentNode!==thread)thread.append(batchReview);
-   if(!ready&&!approved)return;
-   const button=node('button','rx-owner-incidents-refresh',ready?'Approve this read-only batch':'Withdraw batch approval');
+   if(ready){
+    const label=node('label','','Maximum OpenAI spend (USD)');
+    const cap=node('input','','');
+    cap.type='text';cap.inputMode='decimal';cap.autocomplete='off';cap.maxLength=6;
+    label.append(cap);
+    const review=node('button','rx-owner-incidents-refresh','Review batch and cap');review.type='button';
+    const result=node('p','','');batchReview.append(label,review,result);
+    let accepted=null,approve=null;
+    const invalidate=()=>{accepted=null;approve?.remove();approve=null;result.textContent='';};
+    const parse=()=>{const v=cap.value;
+     if(!/^(?:0|[1-9][0-9]{0,2})(?:[.][0-9]{1,2})?$/.test(v))return null;
+     const [d,c='']=v.split('.'),n=Number(d)*100+Number(c.padEnd(2,'0'));
+     return n>=1&&n<=10000?n:null;};
+    const postFunded=async body=>{
+     const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify(body)});
+     return r.ok?(await r.json())?.funded:null;
+    };
+    cap.addEventListener('input',invalidate);
+    review.addEventListener('click',async()=>{
+     if(!current()||batchPending||document.visibilityState==='hidden')return;
+     invalidate();const cents=parse();
+     if(cents===null){result.textContent='Enter a USD cap between 0.01 and 100.00.';return;}
+     batchPending=true;review.disabled=true;
+     try{
+      const f=await postFunded({action:'prepare',cap_cents:cents});
+      if(!current()||parse()!==cents)return;
+      if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==128||
+       f.inventory_sha256!==b.inventory_sha256||!/^sha256:[a-f0-9]{64}$/.test(f.manifest_sha256??'')||f.currency!=='USD'||
+       f.model_spend_authorized!==false||f.execution_authorized!==false||
+       !/^sha256:[a-f0-9]{64}$/.test(f.approval_fingerprint??'')||
+       !(Date.parse(f.expires_at)>Date.now()))throw Error('FUNDED_BATCH_REVIEW_NOT_CONFIRMED');
+      accepted=f;
+      const dollars='US$'+Math.floor(cents/100)+'.'+String(cents%100).padStart(2,'0');
+      result.textContent='One investigation of all 128 findings. Total OpenAI cap: '+dollars+
+       '. Approval expires '+new Date(f.expires_at).toLocaleString()+'. No execution authority.';
+      const button=node('button','rx-owner-incidents-refresh','Approve investigation up to '+dollars);
+      approve=button;button.type='button';batchReview.append(button);
+      button.addEventListener('click',async()=>{
+       if(!current()||batchPending||document.visibilityState==='hidden'||accepted!==f||
+        parse()!==cents||!(Date.parse(f.expires_at)>Date.now()))return;
+       batchPending=true;button.disabled=true;review.disabled=true;cap.disabled=true;
+       try{
+        const a=await postFunded({action:'approve',cap_cents:cents,scope_fingerprint:f.approval_fingerprint});
+        if(!a||a.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||a.cap_cents!==cents||
+         a.model_spend_authorized!==true||a.execution_authorized!==false)throw Error('FUNDED_BATCH_APPROVAL_NOT_CONFIRMED');
+        if(current())render({...b,status:'BACKLOG_READ_ONLY_CONSENT_RECORDED',consent_expires_at:a.expires_at});
+       }catch{if(current())result.textContent='Approval could not be confirmed. Refresh Reality Chat to check its status.';}
+       finally{batchPending=false;button.disabled=false;review.disabled=false;cap.disabled=false;}
+      });
+     }catch{if(current())result.textContent='The batch and cap could not be reviewed. Nothing was approved.';}
+     finally{batchPending=false;review.disabled=false;}
+    });
+    return;
+   }
+   if(!approved)return;
+   const button=node('button','rx-owner-incidents-refresh','Withdraw batch approval');
    button.type='button';
    button.addEventListener('click',async()=>{
     if(!current()||batchPending||document.visibilityState==='hidden'||
-       Date.now()>=Date.parse(ready?b.binding_expires_at:b.consent_expires_at))return;
+       Date.now()>=Date.parse(b.consent_expires_at))return;
     batchPending=true;button.disabled=true;
     try{
      const result=await decode(await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'content-type':'application/json'},signal:AbortSignal.timeout(12000),
-      body:JSON.stringify({action:ready?'approve':'revoke',scope_fingerprint:b.scope_fingerprint})}));
+      body:JSON.stringify({action:'revoke',scope_fingerprint:b.scope_fingerprint})}));
      if(!result||result.inventory_sha256!==b.inventory_sha256||result.scope_fingerprint!==b.scope_fingerprint)
       throw Error('BATCH_REVIEW_NOT_CONFIRMED');
      render(result);

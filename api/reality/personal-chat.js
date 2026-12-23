@@ -1,4 +1,4 @@
-import {exactBacklogBatchConsent} from '../../src/reality-isolate-work-backlog-batch-consent-v1.js';
+import {exactBacklogBatchConsent,exactFundedBacklogBatchConsent} from '../../src/reality-isolate-work-backlog-batch-consent-v1.js';
 import {ordinaryChatConsent,trialChatRoute} from '../../src/reality-isolate-ordinary-chat-v1.js';
 import {readOwnerDiscoveryHolds} from '../../src/reality-owner-discovery-hold-v1.js';
 import {githubOwnerTrialConsent,githubOwnerTrialFirstPublish,GITHUB_OWNER_TRIAL_SCOPE} from '../../src/reality-isolate-github-trial-owner-consent-v1.js';
@@ -239,33 +239,48 @@ export default async function handler(req,res){
    const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
    const same=req.headers?.['sec-fetch-site']!=='cross-site';
    const reading=req.method==='GET'&&same;
+   const keys=Object.keys(req.body??{}).sort().join(',');
+   const intent=req.body?.action;
    const post=req.method==='POST'&&same&&origin!==null&&req.headers?.origin===origin&&
      /^application\/json(?:;|$)/i.test(req.headers['content-type']??'')&&
-     Object.keys(req.body??{}).sort().join(',')==='action,scope_fingerprint'&&['approve','revoke'].includes(req.body.action);
+     ((intent==='prepare'&&keys==='action,cap_cents')||
+      (intent==='approve'&&keys==='action,cap_cents,scope_fingerprint')||
+      (intent==='revoke'&&keys==='action,scope_fingerprint'));
    if(req.query.backlog_batch_consent!=='1'||Object.keys(req.query).length!==1||(!reading&&!post))
     fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
-   const approve=post&&req.body.action==='approve';
-   // Ensure a same-Preview authenticated host can accept the signed wake
-   // before recording approval; revoke remains callable even during outage.
+   const db=resolvePrivateConversationDatabase(session);
+   if(intent==='revoke'&&post){
+    const batch=await exactBacklogBatchConsent({session,db,call:shiftRpc,action:'revoke',
+     fingerprint:req.body.scope_fingerprint});
+    if(!batch)fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+    return res.status(200).json({ok:true,batch});
+   }
+   const batch=await exactBacklogBatchConsent({session,db,call:shiftRpc,action:'read'});
+   if(!batch)fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
    let host=null;
-   if(approve){
+   if(batch.status!=='BACKLOG_REVIEW_WAITING_FOR_EVIDENCE_CONNECTION'&&
+      process.env.REALITY_ISOLATE_FUNDED_WORK_BATCH==='1'){
     const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
     host=await configureIsolatedExternalUniverse().catch(()=>null);
-    if(typeof host?.enqueueApprovedWorkBatch!=='function')fail('BACKLOG_BATCH_SIGNED_TRANSPORT_NOT_READY',409);
    }
-   const batch=await exactBacklogBatchConsent({session,db:resolvePrivateConversationDatabase(session),call:shiftRpc,
-    action:reading?'read':req.body.action,fingerprint:reading?null:req.body.scope_fingerprint});
-   if(!batch)fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
-   if(approve){
-    // The exact approval is idempotent; retrying the same request recovers
-    // the same receipt and deterministic wake, without a second authority.
-    let sent;
-    try{sent=await host.enqueueApprovedWorkBatch({owner_id:session.user_id,
-     inventory_sha256:batch.inventory_sha256,approval_receipt_sha256:batch.receipt});}catch{/* durable exact receipt retained */}
-    if(sent?.status!=='EXACT_WORK_BATCH_WAKE_SUBMITTED'||sent.execution_authorized!==false)
-     fail('BACKLOG_BATCH_APPROVAL_RECORDED_WAKE_UNCONFIRMED',503);
+   const fundedConnected=typeof host?.armFundedWorkBatch==='function';
+   if(reading)return res.status(200).json({ok:true,batch,funded_connected:fundedConnected});
+   if(!fundedConnected)fail('BACKLOG_BATCH_FUNDED_WORKER_NOT_READY',409);
+   if(!Number.isSafeInteger(req.body.cap_cents)||req.body.cap_cents<1||req.body.cap_cents>10000)
+    fail('BACKLOG_BATCH_CAP_INVALID',400);
+   if(intent==='approve'){
+    if(!/^sha256:[a-f0-9]{64}$/.test(req.body.scope_fingerprint??''))fail('BACKLOG_BATCH_REVIEW_UNAVAILABLE',404);
+    // Queue a durable observation before committing consent. The worker may
+    // retry the receipt observation but can never create consent itself.
+    const armed=await host.armFundedWorkBatch({owner_id:session.user_id,inventory_sha256:batch.inventory_sha256,
+     approval_fingerprint:req.body.scope_fingerprint});
+    if(armed?.status!=='EXACT_FUNDED_WORK_APPROVAL_OBSERVATION_ARMED'||armed.execution_authorized!==false)
+     fail('BACKLOG_BATCH_SIGNED_TRANSPORT_NOT_READY',409);
    }
-   return res.status(200).json({ok:true,batch});
+   const funded=await exactFundedBacklogBatchConsent({session,db,call:shiftRpc,action:intent,
+    capCents:req.body.cap_cents,fingerprint:req.body.scope_fingerprint??null});
+   if(!funded)fail('BACKLOG_BATCH_FUNDED_REVIEW_UNAVAILABLE',409);
+   return res.status(200).json({ok:true,funded});
   }
   const ppfTrial=readPpfOpenAiTrial();
   const githubTrialOnly=process.env.REALITY_ISOLATE_GITHUB_DISCOVERY==='1';

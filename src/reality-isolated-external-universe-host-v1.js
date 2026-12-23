@@ -1,3 +1,9 @@
+import {readFreshEmployeeInquirySource,validateStandaloneUniverseDecision} from './reality-dynamic-employee-inquiry-worker-v1.js';
+import {bindFundedDiscoveryPorts} from './bind-funded-discovery-ports.mjs';
+import {bindFundedWorkAdaptive} from './bind-funded-work-adaptive.mjs';
+import {bindCollectiveWorkPpf} from './run-collective-work-ppf.mjs';
+import {exactWorkFundedCapability} from './reality-isolate-work-backlog-batch-consent-v1.js';
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {bindIsolatedApprovedWorkBatchQueue} from './reality-isolated-approved-work-batch-queue-v1.js';
 import {bindVerifiedWorkArchiveQueue} from './bind-verified-work-archive-queue.mjs';
 import {bindIsolateWorkTransportProbe} from './reality-isolate-work-transport-probe-v1.mjs';
@@ -8,7 +14,7 @@ import {bindPpfOpenAiTrial,readPpfOpenAiTrial,githubTrialSourceExclusive} from '
 import {scheduleOneStandingCapability} from './reality-capability-role-schedule-worker-v1.js';
 import {advanceExactStandingCapabilityInquiry} from './reality-standing-scheduled-capability-inquiry-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {dispatchGovernedStandingCapabilityInquiry,queueGovernedStandingScheduleCommit} from './reality-governed-auto-trigger-v1.0.js';
+import {dispatchGovernedStandingCapabilityInquiry,queueGovernedStandingScheduleCommit,stimulateStandaloneUniverse} from './reality-governed-auto-trigger-v1.0.js';
 import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
@@ -132,7 +138,7 @@ export async function configureIsolatedExternalUniverse({
   if((!githubConfigured&&employeeRaw==null&&bindings.length===0)||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
   const queue=await createQueue();
-  let employee=null,employeeSaveContinuation,approvedWorkBatch,workTransportProbe;
+  let employee=null,employeeSaveContinuation,approvedWorkBatch,workTransportProbe,runFundedDiscovery;
   if(employeeRaw!=null){
    let config;
    try{config=JSON.parse(employeeRaw)}catch{throw unavailable()}
@@ -143,8 +149,62 @@ export async function configureIsolatedExternalUniverse({
    if(env.REALITY_ISOLATE_SIGNED_WORK_BATCH_QUEUE==='1'){
     if(!exactEmployeeCheckpointOnly||!uuid.test(config.owner))throw unavailable();
     const prepareApprovedArchive=bindVerifiedWorkArchiveQueue({env,owner:config.owner,db:employeeDb,fetchImpl,now});
+    const capability=exactWorkFundedCapability(env);
+    // Releasing read-only discovery does not require a Work/shift or
+    // independent verification binding. Never release a first-pass-only card.
+    const fundedEnabled=env.REALITY_ISOLATE_FUNDED_WORK_ADAPTIVE_READY==='1';
+    // Reuse the server-validated isolated trial credential binding, not its
+    // fixed GitHub budget or a generic Preview project credential.
+    const workKey=trial?.key,providerProject=trial?.providerProject??null;
+    const fundedRpc=async(rpc,body)=>{
+     const response=await fetchImpl(employeeDb.url+'/rest/v1/rpc/'+rpc,{
+      method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500),
+      headers:{apikey:employeeDb.secretKey,authorization:'Bearer '+employeeDb.secretKey,'content-type':'application/json'},
+      body:JSON.stringify(body)});
+     if(!response?.ok)throw Error('EXACT_FUNDED_WORK_NATIVE_GATE_UNAVAILABLE');
+     return response.json();
+    };
+    const workLocator=w=>({p_owner:w.owner_id,p_inventory:w.inventory_sha256,p_deployment:w.deployment_id,
+     p_approval:w.approval_receipt_sha256??null,p_capability_sha256:capability.digest});
+    const investigate=capability&&fundedEnabled&&bindCollectiveWorkPpf({
+     existingPpfReview:reviewExactEmployeeInquiry,inspect:inspectSignalIntegrity,validateDecision:validateStandaloneUniverseDecision,apiKey:workKey,providerProject,fetchImpl,
+     readNativeSnapshot:s=>fundedRpc('reality_read_funded_work_collective_snapshot_v1',workLocator(s)),
+     invokePermit:p=>fundedRpc('reality_exact_work_batch_model_permit_v1',p)
+    });
+    const funded=investigate?{
+     resolve:async w=>{
+      const scope=await fundedRpc('reality_read_current_funded_work_wake_v1',{
+       ...workLocator(w),p_fingerprint:w.approval_fingerprint??null});
+      if(scope?.status!=='CURRENT_FUNDED_WORK_WAKE'||scope.execution_authorized!==false||
+         !uuid.test(scope.trial_id??'')||
+         (w.approval_receipt_sha256!=null&&scope.approval_receipt_sha256!==w.approval_receipt_sha256))return null;
+      return scope;
+     },
+     investigate:w=>investigate({...w,capability:capability.capability}),
+     save:(w,result)=>fundedRpc('reality_record_collective_work_advisory_v1',{...workLocator(w),p_result:result})
+    }:null;
+    const discoveryPorts=funded&&bindFundedDiscoveryPorts({invokeNative:fundedRpc,now,
+     readProvider:ref=>readFreshEmployeeInquirySource(ref,{fetchImpl})});
+    const adaptive=discoveryPorts&&bindFundedWorkAdaptive({
+     discoveryOnly:true,stimulate:stimulateStandaloneUniverse,apiKey:workKey,providerProject,fetchImpl,now,
+     readFundedClaim:(scope,delivery)=>discoveryPorts.readClaim(workLocator(scope),delivery),
+     ledgerPorts:x=>discoveryPorts.ports({...x,locator:workLocator(x.scope)}),
+     selectExisting:selectStandaloneUniverseEvidence,reviewExisting:reviewExactEmployeeInquiry,reviewDraftExisting:reviewStandaloneUniverseDraft,
+     invokePermit:p=>fundedRpc('reality_exact_work_batch_model_permit_v1',p)
+    });
+    if(fundedEnabled&&(!adaptive||!prepareApprovedArchive))throw unavailable();
+    if(adaptive)runFundedDiscovery=async delivery=>{
+     const resolved=await fundedRpc('reality_read_funded_discovery_event_scope_v1',{
+      p_owner:delivery.owner_id,p_event:delivery.event_id,p_evidence:delivery.evidence_receipt_sha256,
+      p_deployment:env.VERCEL_DEPLOYMENT_ID,p_capability_sha256:capability.digest});
+     if(resolved?.status!=='CURRENT_FUNDED_WORK_WAKE'||resolved.execution_authorized!==false||
+      resolved.owner_id!==config.owner||resolved.owner_id!==delivery.owner_id||resolved.deployment_id!==env.VERCEL_DEPLOYMENT_ID)
+      return null;
+     return adaptive({scope:{...resolved,capability:capability.capability},delivery});
+    };
+
     if(prepareApprovedArchive)approvedWorkBatch=bindIsolatedApprovedWorkBatchQueue({owner:config.owner,preview:env.VERCEL_DEPLOYMENT_ID,queue,
-     prepareApprovedArchive,publishOriginal:employee.publish,readNotices:async wake=>{
+     prepareApprovedArchive,funded,publishOriginal:employee.publish,readNotices:async wake=>{
       const response=await fetchImpl(employeeDb.url+'/rest/v1/rpc/reality_read_approved_archived_work_notices_v1',{
        method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3500),
        headers:{apikey:employeeDb.secretKey,authorization:'Bearer '+employeeDb.secretKey,'content-type':'application/json'},
@@ -305,8 +365,8 @@ export async function configureIsolatedExternalUniverse({
    const {kind,owner_id,intent_id,source_ref,intent_receipt_sha256}=prepared;
    return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
   }:undefined;
-  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(workTransportProbe?{runWorkTransportProbe:workTransportProbe.runOwner}:{}),...(approvedWorkBatch?{enqueueApprovedWorkBatch:approvedWorkBatch.enqueueApproved}:{}),...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,workTransportProbe,
+  return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(workTransportProbe?{runWorkTransportProbe:workTransportProbe.runOwner}:{}),...(approvedWorkBatch?{enqueueApprovedWorkBatch:approvedWorkBatch.enqueueApproved,...(approvedWorkBatch.armFunded?{armFundedWorkBatch:approvedWorkBatch.armFunded}:{})}:{}),...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
+   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,workTransportProbe,runFundedDiscovery,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:checkpointOnlyHost?undefined:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
