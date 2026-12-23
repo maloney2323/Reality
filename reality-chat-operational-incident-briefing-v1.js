@@ -508,67 +508,48 @@
    const ready=b.funded_connected===true&&b.status==='BACKLOG_READ_ONLY_REVIEW_READY'&&Date.parse(b.binding_expires_at)>Date.now();
    const approved=b.status==='BACKLOG_READ_ONLY_CONSENT_RECORDED'&&Date.parse(b.consent_expires_at)>Date.now();
    if(!explicitReview&&!ready&&!approved&&b.status!=='BACKLOG_READ_ONLY_CONSENT_REVOKED'){batchReview.remove();return;}
-   const info=node('p','rx-owner-incidents-caption',ready?'Choose a maximum total OpenAI spend to review before approving.':
-    approved?'Batch approval saved. This receipt does not say processing has started.':
+   const info=node('p','rx-owner-incidents-caption',ready?
+    'Review 128 findings. OpenAI may receive short evidence excerpts. Maximum total cost: $1; the run may stop at that limit. No jobs or shifts will start.':
+    approved?'Discovery approved. Waiting for Reality to start.':
     b.status==='BACKLOG_READ_ONLY_CONSENT_REVOKED'?'Consent revoked.':
-    'Not ready for approval: the evidence connection and discovery worker must be confirmed first.');
-   batchReview.replaceChildren(node('strong','','Reality · Read-only discovery review'),
-    node('p','',b.finding_count+' pinned findings across '+b.source_count+' sources. Settled work will not be replayed.'),
-    node('p','','Reality will compare the 128 original findings to identify what still matters, what overlaps, and what evidence is missing. OpenAI spending is limited to the cap you approve. Findings remain advisory unless independently verified. Jobs, shifts, installations, and repository writes are not authorized.'),
-    info);
+    'Discovery approval is not available right now.');
+   batchReview.replaceChildren(node('strong','','Reality · Discovery approval'),info);
    if(batchReview.parentNode!==thread)thread.append(batchReview);
    if(ready){
-    const label=node('label','','Maximum OpenAI spend (USD)');
-    const cap=node('input','','');
-    cap.type='text';cap.inputMode='decimal';cap.autocomplete='off';cap.maxLength=6;
-    label.append(cap);
-    const review=node('button','rx-owner-incidents-refresh','Review batch and cap');review.type='button';
-    const result=node('p','','');batchReview.append(label,review,result);
-    let accepted=null,approve=null;
-    const invalidate=()=>{accepted=null;approve?.remove();approve=null;result.textContent='';};
-    const parse=()=>{const v=cap.value;
-     if(!/^(?:0|[1-9][0-9]{0,2})(?:[.][0-9]{1,2})?$/.test(v))return null;
-     const [d,c='']=v.split('.'),n=Number(d)*100+Number(c.padEnd(2,'0'));
-     return n>=1&&n<=10000?n:null;};
+    const cents=100;
+    const button=node('button','rx-owner-incidents-refresh','Approve');button.type='button';
+    button.setAttribute('aria-label','Approve discovery with a maximum total OpenAI cost of one US dollar');
+    batchReview.append(button);
     const postFunded=async body=>{
      const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify(body)});
      return r.ok?(await r.json())?.funded:null;
     };
-    cap.addEventListener('input',invalidate);
-    review.addEventListener('click',async()=>{
-     if(!current()||batchPending||document.visibilityState==='hidden')return;
-     invalidate();const cents=parse();
-     if(cents===null){result.textContent='Enter a USD cap between 0.01 and 100.00.';return;}
-     batchPending=true;review.disabled=true;
+    button.addEventListener('click',async event=>{
+     if(!event.isTrusted||!current()||batchPending||document.visibilityState==='hidden'||
+        Date.parse(b.binding_expires_at)<=Date.now())return;
+     const manifest='sha256:87e9f674fa5ece514e8f7acdd11529d7e4860fd5c5ba87d7d628eb5a5edc32c2';
+     const inventory='sha256:cf2db7d394363ac3e52ba3e7391b04f00bd7f1c3b26e869dee73e60ff81abd9e';
+     batchPending=true;button.disabled=true;
+     let submitting=false;
      try{
       const f=await postFunded({action:'prepare',cap_cents:cents});
-      if(!current()||parse()!==cents)return;
+      if(!current()||document.visibilityState==='hidden')return;
       if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==128||
-       f.inventory_sha256!==b.inventory_sha256||!/^sha256:[a-f0-9]{64}$/.test(f.manifest_sha256??'')||f.currency!=='USD'||
+       b.inventory_sha256!==inventory||f.inventory_sha256!==inventory||f.manifest_sha256!==manifest||f.currency!=='USD'||
        f.model_spend_authorized!==false||f.execution_authorized!==false||
-       !/^sha256:[a-f0-9]{64}$/.test(f.approval_fingerprint??'')||
-       !(Date.parse(f.expires_at)>Date.now()))throw Error('FUNDED_BATCH_REVIEW_NOT_CONFIRMED');
-      accepted=f;
-      const dollars='US$'+Math.floor(cents/100)+'.'+String(cents%100).padStart(2,'0');
-      result.textContent='One investigation of all 128 findings. Total OpenAI cap: '+dollars+
-       '. Approval expires '+new Date(f.expires_at).toLocaleString()+'. No execution authority.';
-      const button=node('button','rx-owner-incidents-refresh','Approve investigation up to '+dollars);
-      approve=button;button.type='button';batchReview.append(button);
-      button.addEventListener('click',async()=>{
-       if(!current()||batchPending||document.visibilityState==='hidden'||accepted!==f||
-        parse()!==cents||!(Date.parse(f.expires_at)>Date.now()))return;
-       batchPending=true;button.disabled=true;review.disabled=true;cap.disabled=true;
-       try{
-        const a=await postFunded({action:'approve',cap_cents:cents,scope_fingerprint:f.approval_fingerprint});
-        if(!a||a.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||a.cap_cents!==cents||
-         a.model_spend_authorized!==true||a.execution_authorized!==false)throw Error('FUNDED_BATCH_APPROVAL_NOT_CONFIRMED');
-        if(current())render({...b,status:'BACKLOG_READ_ONLY_CONSENT_RECORDED',consent_expires_at:a.expires_at});
-       }catch{if(current())result.textContent='Approval could not be confirmed. Refresh Reality Chat to check its status.';}
-       finally{batchPending=false;button.disabled=false;review.disabled=false;cap.disabled=false;}
-      });
-     }catch{if(current())result.textContent='The batch and cap could not be reviewed. Nothing was approved.';}
-     finally{batchPending=false;review.disabled=false;}
+       !/^sha256:[0-9a-f]{64}$/.test(f.approval_fingerprint??'')||
+       !(Date.parse(f.expires_at)>Date.now())||Date.parse(f.expires_at)>Date.parse(b.binding_expires_at))
+       throw Error('FUNDED_BATCH_REVIEW_CHANGED');
+      submitting=true;
+      const a=await postFunded({action:'approve',cap_cents:cents,scope_fingerprint:f.approval_fingerprint});
+      if(!a||a.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||a.cap_cents!==cents||
+       a.model_spend_authorized!==true||a.execution_authorized!==false)throw Error('FUNDED_BATCH_APPROVAL_NOT_CONFIRMED');
+      if(current())render({...b,status:'BACKLOG_READ_ONLY_CONSENT_RECORDED',consent_expires_at:a.expires_at});
+     }catch{
+      if(current())info.textContent=submitting?'Could not confirm approval. Refresh Reality Chat to check its status.':
+       'The review changed or expired. Nothing was approved.';
+     }finally{batchPending=false;if(!submitting)button.disabled=false;}
     });
     return;
    }
