@@ -34,11 +34,11 @@ export function bindApprovedWorkHistoricalReceipts({db,publishableKey,fetchImpl=
    list.replay_authorized!==false||list.archive_receipt_sha256!==locator.archive_receipt_sha256||
    list.owner_id!==p.p_owner||list.inventory_sha256!==p.p_inventory||
    list.deployment_id!==p.p_deployment||list.approval_receipt_sha256!==p.p_approval||
-   !Array.isArray(list.members)||list.members.length!==3||new Set(list.members).size!==3||
+   !Array.isArray(list.members)||list.members.length>128||new Set(list.members).size!==list.members.length||
    !list.members.every(m=>sha.test(m)))throw Error('HISTORICAL_MEMBER_SCOPE_UNCONFIRMED');
   // Preserve historical results before active dispatch, but never replay their
   // work. Each native exchange records a supported historical receipt or HOLD.
-  await Promise.all(list.members.map(async member=>{
+  for(let i=0;i<list.members.length;i+=8)await Promise.all(list.members.slice(i,i+8).map(async member=>{
    const base={...p,p_member:member};
    const mint=await rpc('reality_exact_work_historical_receipt_worker_v1',{
     ...base,p_action:'mint',p_response:null
