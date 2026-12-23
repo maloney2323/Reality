@@ -34,9 +34,12 @@ export function verifiedRecovery(r){
     r.finding_count!==128||r.original_approval_recorded!==true||typeof r.original_approval_current!=='boolean'||
     r.can_continue_with_updated_evidence!==false||r.can_split_batch!==false||r.updated_scope_review_ready!==false||
     r.next_action!=='RECONCILE_EXACT_CHANGED_MEMBERS_AND_PREPARE_REVIEW'||
+    !Number.isSafeInteger(r.revalidation_scope_draft_count)||r.revalidation_scope_draft_count<0||
+    r.revalidation_scope_draft_count>r.unmatched_count||
     typeof r.model_reservation_recorded!=='boolean')throw Error('UNVERIFIED_RECOVERY_READBACK');
  return {status:r.status,matched_count:r.matched_count,unmatched_count:r.unmatched_count,finding_count:r.finding_count,
     original_approval_current:r.original_approval_current,updated_scope_review_ready:false,
+    revalidation_scope_draft_count:r.revalidation_scope_draft_count,
     model_reservation_recorded:r.model_reservation_recorded,execution_authorized:false};
 }
 export default async function handler(req,res){

@@ -498,11 +498,16 @@
       v?.ok!==true||v.execution_authorized!==false||h?.execution_authorized!==false||
       h.status!=='EXACT_WORK_RECOVERY_NEEDS_RECONCILIATION'||h.updated_scope_review_ready!==false||
       !Number.isSafeInteger(h.matched_count)||h.matched_count<0||h.matched_count>=128||
-      !Number.isSafeInteger(h.unmatched_count)||h.matched_count+h.unmatched_count!==128)return;
+      !Number.isSafeInteger(h.unmatched_count)||h.matched_count+h.unmatched_count!==128||
+      !Number.isSafeInteger(h.revalidation_scope_draft_count)||h.revalidation_scope_draft_count<0||
+      h.revalidation_scope_draft_count>h.unmatched_count)return;
    recoveryNotice.replaceChildren(node('strong','','Reality · Discovery paused'),
     node('p','rx-owner-incidents-caption',h.matched_count+' findings still match the approved evidence. '+h.unmatched_count+
     ' need reconciliation. The original investigation is preserved.'),
     node('p','rx-owner-incidents-caption','The updated evidence is not covered by the original approval. No action is needed from you until Reality can present the revised scope.'));
+   if(h.revalidation_scope_draft_count>0)
+    recoveryNotice.append(node('p','rx-owner-incidents-caption','Reality identified '+h.revalidation_scope_draft_count+
+     ' unresolved findings for a revised evidence review. That review is not ready for approval yet.'));
    thread.append(recoveryNotice);
   }catch{/* A failed read never creates or replaces an approval. */}
  };
