@@ -105,3 +105,27 @@ assert.equal(next.independent_verification,'ENQUEUED_AWAITING_VERIFIER');
 assert.equal(next.independently_verified,false);assert.equal(entryCount,2);assert.equal(seen.length,3);
 assert.equal(seen[0],seen[2]);
 console.log('Funded worker reused the committed decision and retried only the exact signed handoff.');
+const {bindIndependentExternalOutcomeReadback}=await import('./reality-independent-external-outcome-readback-v1.js');
+const notice={owner_id:row.owner_id,target_observation_id:row.target_observation_id,target_receipt_sha256:row.target_receipt_sha256};
+const source={...notice,source_system:'reality-independent-work-review',source_ref:profile.source_ref,
+ source_grant_id:'66666666-6666-4666-8666-666666666666',target_claim_sha256:sha('f'),
+ read_only:true,execution_authorized:false};
+const target={...notice,status:'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',read_only:true,execution_authorized:false,
+ target_claim_sha256:sha('f'),target_source_system:'reality-qualification',
+ target_source_ref:'provider:reality-qualification:synthetic',target_known_at:new Date(at-3000).toISOString()};
+let revoked=false,sourceReads=0,changeDuringRead=false;
+const verifier=bindIndependentExternalOutcomeReadback({now,
+ ledger:{query:async (_sql,args)=>{assert.deepEqual(args,Object.values(notice));return {rows:[{value:target}]};}},
+ readCurrentAllowance:async()=>revoked?null:{...source,status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',
+ source_read_authorized:true,expires_at:new Date(at+30000).toISOString()},
+ sourceReaders:new Map([[source.source_system,async packet=>{
+  sourceReads++;assert.equal(packet.target_claim_sha256,source.target_claim_sha256);
+  if(changeDuringRead)revoked=true;
+  return {...source,schema:'reality-independent-source-assessment-v1',reason:'SOURCE_INCONCLUSIVE',assessed_at:new Date(at-1000).toISOString()};
+ }]]),recordUnderAllowance:async()=>assert.fail('an inconclusive result or revoked source cannot write a result')});
+assert.deepEqual(await verifier(notice),{status:'EXTERNAL_OUTCOME_NOT_ESTABLISHED',execution_authorized:false,reason:'SOURCE_INCONCLUSIVE'});
+changeDuringRead=true;
+assert.equal((await verifier(notice)).status,'EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
+assert.equal((await verifier(notice)).status,'EXTERNAL_OUTCOME_SOURCE_NOT_AUTHORIZED');
+assert.equal(sourceReads,2);
+console.log('Verifier receiver withheld inconclusive evidence and stopped after revocation; no verification receipt or learning was written.');
