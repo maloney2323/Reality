@@ -1,0 +1,17 @@
+name: OSC bootstrap approval gate probe (no installation)
+on:
+  push:
+    branches: ['dot/osc-bootstrap-gate-probe-20261224']
+permissions: {}
+jobs:
+  protected-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    environment:
+      name: osc-bootstrap-once
+    steps:
+      - name: Stop without installing, even if a review is released
+        shell: bash
+        run: |
+          echo 'Probe reached runner. No checkout, secret, upload, deployment, or migration was used.'
+          exit 1
