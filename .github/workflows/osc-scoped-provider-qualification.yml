@@ -1,0 +1,19 @@
+name: OSC scoped connection provider (no deployment)
+on:
+  push:
+    branches: ['dot/osc-scoped-provider-qualification-20261224']
+permissions:
+  contents: read
+jobs:
+  isolated-provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check verified scoped ports and the shared runtime entrypoints without network calls
+        run: node --import ./test/osc-no-egress.mjs --test test/osc-shared-connection-provider.test.mjs test/osc-existing-entrypoints-provider.test.mjs

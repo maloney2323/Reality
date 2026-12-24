@@ -99,9 +99,9 @@ export async function configureIsolatedExternalUniverse({
   if(binding?.status==='CURRENT_INDEPENDENT_OSC_RUNTIME_PORTS'&&binding.project===isolate&&
     binding.deployment===env.VERCEL_DEPLOYMENT_ID&&binding.execution_authorized===false&&
     binding.installation_authorized===false&&binding.distinctAuthorityIdentities===true&&uuid.test(binding.owner??'')){
-   const {model,apiKey,verifyTriggerDelivery,readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision}=binding;
-   osc=bindExistingRealityOscHost({env,model,apiKey,verifyTriggerDelivery,readScopedProjection,
-    callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,owner:binding.owner,queue:await createQueue(),fetchImpl,now});
+   const {model,workerGateway,ensureExactQuote,verifyTriggerDelivery,readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision}=binding;
+   osc=bindExistingRealityOscHost({env,model,workerGateway,ensureExactQuote,verifyTriggerDelivery,readScopedProjection,
+    callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,owner:binding.owner,queue:await createQueue(),now});
   }
   }catch{ /* A missing or bad OSC binding grants no authority and does not disable an unrelated legacy lane. */ }
  }
