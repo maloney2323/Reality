@@ -19,7 +19,7 @@ jobs:
           --health-timeout 3s
           --health-retries 15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ce4ea73d27597364a8642d1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af6831
         with:
           persist-credentials: false
       - name: Exercise the scope fence on disposable PostgreSQL
