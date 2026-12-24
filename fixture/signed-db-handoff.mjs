@@ -72,3 +72,36 @@ allow=false;
 assert.equal((await route(input)).status,'WAITING_FOR_SEPARATE_SOURCE');
 assert.equal(seen.length,2);
 process.stdout.write('Native decision readback accepted by signed verifier dispatch fixture; no verdict or learning was produced.\n');
+const {bindFundedWorkAdaptive}=await import('./funded-worker.after.mjs');
+let entryCount=0;
+const nativeRetry=bindFundedWorkAdaptive({
+ discoveryOnly:false,apiKey:'test-only',now,
+ readFundedClaim:async()=>({status:'FUNDED_DISCOVERY_RECOVERED',receipt:row.receipt}),
+ stimulate:async ({claimExact})=>{
+  const r=await claimExact();
+  assert.equal(r.event_id,row.original_event_id);
+  assert.match(r.decision_basis_archive_sha256,/^sha256:[a-f0-9]{64}$/);
+  return {status:r.status,decision_receipt_sha256:r.decision_receipt_sha256,recovered:true,execution_authorized:false};
+ },
+ ledgerPorts:async()=>assert.fail('retry must not reopen reads'),
+ selectExisting:async()=>assert.fail('retry must not restart model'),
+ reviewExisting:async()=>assert.fail('retry must not restart model'),
+ reviewDraftExisting:async()=>assert.fail('retry must not restart model'),
+ invokePermit:async()=>assert.fail('retry must not reserve spending'),
+ stagePreShiftTarget:async r=>{
+  assert.deepEqual(r,{owner_id:row.owner_id,event_id:row.original_event_id});
+  return {status:'EXACT_PRE_SHIFT_VERIFIER_TARGET_STAGED',event_id:row.original_event_id,target_event_id:row.target_observation_id,
+   target_evidence_receipt_sha256:row.target_receipt_sha256,verification_pending:true,independently_qualified:false,execution_authorized:false};
+ },
+ requestExistingIndependentReview:async x=>{entryCount++;assert.deepEqual(x,input);return route(x);}
+});
+const delivery={owner_id:row.owner_id,event_id:row.original_event_id,evidence_receipt_sha256:row.receipt.evidence_receipt_sha256};
+const scope={owner_id:row.owner_id,trial_id:'33333333-3333-4333-8333-333333333333',
+ approval_receipt_sha256:row.receipt.funded_discovery_approval_sha256};
+assert.equal((await nativeRetry({scope,delivery})).independent_verification,'WAITING_FOR_SEPARATE_SOURCE');
+allow=true;
+const next=await nativeRetry({scope,delivery});
+assert.equal(next.independent_verification,'ENQUEUED_AWAITING_VERIFIER');
+assert.equal(next.independently_verified,false);assert.equal(entryCount,2);assert.equal(seen.length,3);
+assert.equal(seen[0],seen[2]);
+console.log('Funded worker reused the committed decision and retried only the exact signed handoff.');
