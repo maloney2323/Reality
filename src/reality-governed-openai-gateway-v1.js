@@ -4,6 +4,7 @@
 // Read-only shift context is checked against service-role provider readback
 // before AND after inference. Original-job tool execution needs a separate
 // capability/Continuity adapter and cannot use this advisory-only route.
+import {createHash} from 'node:crypto';
 import {planZeroTouchSameJobContinuation}
  from './reality-universal-governed-recovery-handoff-v1.js';
 import {runGovernedToolSession}
@@ -61,12 +62,13 @@ function safeReason(status) {
   'OPENAI_RESPONSE_UNAVAILABLE';
 }
 export function createRealityGovernedOpenAIGateway({
- apiKey,model,readCurrentShift=null,readCurrentOriginal=null,fetchImpl=fetch
+ apiKey,model,readCurrentShift=null,readCurrentOriginal=null,readCurrentOscInvocation=null,fetchImpl=fetch
 }={}) {
  if(typeof apiKey!=='string'||apiKey.length<12||
     typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,70}$/.test(model)||
     (readCurrentShift!==null&&typeof readCurrentShift!=='function')||
     (readCurrentOriginal!==null&&typeof readCurrentOriginal!=='function')||
+    (readCurrentOscInvocation!==null&&typeof readCurrentOscInvocation!=='function')||
     typeof fetchImpl!=='function')
   fail('TRUSTED_SERVER_MODEL_AND_SCOPE_ADAPTERS_REQUIRED');
  // One provider transport for every already qualified advisory. This
@@ -449,6 +451,42 @@ export function createRealityGovernedOpenAIGateway({
     model_provider_requests_verified:providerRequests,
     model_granted_authority:false,installation_authorized:false,
     original_job_completed:false,production_changed:false});
+  },
+  // OSC uses the shared advisory-only transport, not the shift authority
+  // or tool session. Verify an exact current native reservation on both sides.
+  async readOnlyOperationalAdvisory({admission,request}={}) {
+   const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?
+    Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+   const fields=['model','store','tool_choice','max_output_tokens','input','text'];
+   if(typeof readCurrentOscInvocation!=='function'||!request||
+      Object.keys(request).length!==fields.length||!fields.every(k=>Object.hasOwn(request,k))||
+      request.model!==model||request.store!==false||request.tool_choice!=='none'||
+      !Number.isSafeInteger(request.max_output_tokens)||request.max_output_tokens<1||request.max_output_tokens>1200||
+      !Array.isArray(request.input)||request.input.length!==2||
+      request.input[0]?.role!=='system'||request.input[1]?.role!=='user'||
+      request.input.some(m=>Object.keys(m).length!==2||typeof m.content!=='string')||
+      request.text?.format?.name!=='osc_advisory'||request.text.format.strict!==true||
+      request.text.format.type!=='json_schema'||Buffer.byteLength(JSON.stringify(request),'utf8')>14000||
+      !UUID.test(admission?.invocationId??'')||!SHA.test(admission?.key??'')||!SHA.test(admission?.permitReceipt??'')||
+      admission?.requestDigest!==('sha256:'+createHash('sha256').update(JSON.stringify(stable(request))).digest('hex')))
+     fail('OSC_CURRENT_EXACT_NATIVE_RESERVATION_REQUIRED');
+   const check=async()=>{
+    const cur=await readCurrentOscInvocation(admission);
+    if(cur?.status!=='OSC_NATIVE_INVOCATION_CURRENT'||
+       !['key','permitReceipt','requestDigest','invocationId'].every(k=>cur[k]===admission[k])||
+       cur.model!==model||cur.provider!=='OPENAI'||cur.approval_surface!=='REALITY_CHAT'||
+       cur.read_only!==true||cur.execution_authorized!==false||cur.installation_authorized!==false)
+     fail('OSC_NATIVE_RESERVATION_NO_LONGER_CURRENT');
+   };
+   await check();
+   const {data,failure}=await requestAdvisory(request,18000,'OSC_PROVIDER_DELIVERY_UNCONFIRMED','OSC_PROVIDER_RESPONSE_UNCONFIRMED');
+   if(failure)return failure;
+   await check();
+   if(data?.model!==model||data.status!=='completed'||!Array.isArray(data.output)||data.output.length>12||
+      data.output.some(x=>!['message','reasoning'].includes(x?.type))||!/^resp_[a-zA-Z0-9_-]{4,160}$/.test(data.id??''))
+    return Object.freeze({status:'UNAVAILABLE',reason:'OSC_PROVIDER_RESULT_INVALID'});
+   return Object.freeze({status:'UNTRUSTED_ADVISORY_ONLY',data,
+    model_granted_authority:false,production_changed:false});
   },
   async readOnlyShiftAdvisory({scope,request}={}) {
    if(typeof readCurrentShift!=='function')

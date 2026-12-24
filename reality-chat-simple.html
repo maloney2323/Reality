@@ -2806,6 +2806,10 @@ async function refreshHistory(id=active){
         attachUniverseReadback(node,id,m.request_id);
     }
     status('Ready.');
+    // Supplemental read of the same owner conversation, not a trigger or dashboard.
+    void import('/bind-osc-inline-chat-ui.mjs').then(({syncOscInlineChatCards})=>
+      syncOscInlineChatCards({conversation:id,stillCurrent:()=>seq===sequence&&id===active&&!pending&&!$('chat').hidden,
+        requestJson:json,bubble,api:API})).catch(()=>{});
   }catch(e){if(seq===sequence&&id===active)status('History unavailable. You can still type a message. '+e.message)}
 }
 async function listConversations(){

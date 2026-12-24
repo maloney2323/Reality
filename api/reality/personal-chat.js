@@ -177,6 +177,11 @@ export default async function handler(req,res){
   if(req.method==='POST')assertSameOrigin(req);
   const session=await authenticatedChatSession(req,res);
   if(!session)fail('CHAT_SIGN_IN_REQUIRED',401);
+  if(req.query?.osc_install!==undefined){
+   const {handleOscOwnerInstallChat}=await import('../../src/reality-osc-owner-install-chat.mjs');
+   const result=await handleOscOwnerInstallChat({req,session});
+   return res.status(result.http).json(result.body);
+  }
   // Exact private trial consent cannot start a worker, grant model calls, or fall through.
   // Handle it before the selected-Chat-only gate so a bound trial can still be revoked.
   // Explicit owner launch of the exact private durable first capture. This path
@@ -234,6 +239,17 @@ export default async function handler(req,res){
     owner:session.user_id,action:body.action,nonce:body.nonce,expires:body.expires});
    if(!probe||probe.status==='WORK_TRANSPORT_PROBE_NOT_ADMITTED')fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
    return res.status(200).json({ok:true,probe});
+  }
+  if(req.query?.osc_reasoning!==undefined){
+   // Already inside the authenticated Preview Chat handler. The OSC binding
+   // never accepts the owner from request parameters.
+   if(process.env.REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY!=='true')
+    fail('OSC_CHAT_UNAVAILABLE',404);
+   const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
+   const host=await configureIsolatedExternalUniverse().catch(()=>null);
+   if(typeof host?.routeOwnerChat!=='function')fail('OSC_CHAT_UNAVAILABLE',404);
+   const r=await host.routeOwnerChat({request:req,authenticatedOwner:session.user_id});
+   return res.status(r.http).json(r.body);
   }
   if(req.query?.backlog_batch_consent!==undefined){
    const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
