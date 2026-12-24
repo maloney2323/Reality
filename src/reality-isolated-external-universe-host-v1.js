@@ -94,6 +94,7 @@ export async function configureIsolatedExternalUniverse({
  if(!calendarIngress&&env.VERCEL_ENV==='preview'&&env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF===isolate&&
    env.REALITY_UNIVERSE_OSC_ADVISORY_READY==='true'&&typeof readOscRuntimeBinding==='function'&&
    !env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL){
+  try{
   const binding=await readOscRuntimeBinding(Object.freeze({project:isolate,deployment:env.VERCEL_DEPLOYMENT_ID}));
   if(binding?.status==='CURRENT_INDEPENDENT_OSC_RUNTIME_PORTS'&&binding.project===isolate&&
     binding.deployment===env.VERCEL_DEPLOYMENT_ID&&binding.execution_authorized===false&&
@@ -102,14 +103,17 @@ export async function configureIsolatedExternalUniverse({
    osc=bindExistingRealityOscHost({env,model,apiKey,verifyTriggerDelivery,readScopedProjection,
     callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,owner:binding.owner,queue:await createQueue(),fetchImpl,now});
   }
+  }catch{ /* A missing or bad OSC binding grants no authority and does not disable an unrelated legacy lane. */ }
  }
  if(mode==='osc-chat'){
   if(!osc)throw unavailable();
   return Object.freeze({routeOwnerChat:osc.routeOwnerChat});
  }
  // Use the same original queue callback without manufacturing a legacy job.
- if(mode==='universe'&&osc&&env.REALITY_UNIVERSE_OSC_PREVIEW_ONLY==='true')
+ if(mode==='universe'&&env.REALITY_UNIVERSE_OSC_PREVIEW_ONLY==='true'){
+  if(!osc)throw unavailable();
   return Object.freeze({callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),osc,onlyOsc:true,now})});
+ }
  const githubConfigured=githubTrialSourceExclusive(env);
  if(githubConfigured&&calendarIngress)throw unavailable();
  const trial=calendarIngress?null:readPpfOpenAiTrial(env);

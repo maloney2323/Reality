@@ -64,3 +64,12 @@ test('missing binding, wrong isolate, and shared authority never mount OSC',asyn
   assert.deepEqual(f.calls,[]);
  }
 });
+
+test('OSC-only Preview with unavailable scoped bindings never falls back to legacy sources',async()=>{
+ const f=fixture();f.args.readOscRuntimeBinding=async()=>{throw Error('fixture unavailable');};
+ f.args.env.VERCEL_GIT_COMMIT_REF='reality/isolated-openai-governance-gateway-20261108';
+ f.args.env.REALITY_STANDALONE_OPENAI_API_KEY='fixture-legacy-never-use';
+ f.args.readDatabase=()=>assert.fail('fallback must not read legacy credentials');
+ await assert.rejects(configureIsolatedExternalUniverse({...f.args,mode:'universe'}),/NOT_CONFIGURED/);
+ assert.deepEqual(f.calls,[]);
+});
