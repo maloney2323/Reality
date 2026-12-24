@@ -1,3 +1,4 @@
+import {bindExistingRealityOscHost} from './bind-existing-reality-osc-host.mjs';
 import {readFreshEmployeeInquirySource,validateStandaloneUniverseDecision} from './reality-dynamic-employee-inquiry-worker-v1.js';
 import {bindFundedDiscoveryPorts} from './bind-funded-discovery-ports.mjs';
 import {bindFundedWorkAdaptive} from './bind-funded-work-adaptive.mjs';
@@ -81,10 +82,34 @@ const calendarSource=source=>typeof source==='string'&&/^provider:google-calenda
 // Isolate-only, pre-authorized transport. Ingress and readers have separate
 // bindings; neither configures a watch, creates consent, or approves work.
 export async function configureIsolatedExternalUniverse({
- mode='universe',env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,draftReviewer,readDatabase=resolvePrivateConversationDatabase
+ mode='universe',env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,draftReviewer,readDatabase=resolvePrivateConversationDatabase,readOscRuntimeBinding
 }={}){
  const unavailable=()=>Error('ISOLATED_EXTERNAL_UNIVERSE_NOT_CONFIGURED');
  const calendarIngress=mode==='calendar';
+ let queuePromise;
+ const createQueue=async()=>queuePromise??=(async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient())();
+ let osc=null;
+ // Only trusted app composition supplies this callback; a request or
+ // legacy service credential is not an OSC authority binding.
+ if(!calendarIngress&&env.VERCEL_ENV==='preview'&&env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF===isolate&&
+   env.REALITY_UNIVERSE_OSC_ADVISORY_READY==='true'&&typeof readOscRuntimeBinding==='function'&&
+   !env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL){
+  const binding=await readOscRuntimeBinding(Object.freeze({project:isolate,deployment:env.VERCEL_DEPLOYMENT_ID}));
+  if(binding?.status==='CURRENT_INDEPENDENT_OSC_RUNTIME_PORTS'&&binding.project===isolate&&
+    binding.deployment===env.VERCEL_DEPLOYMENT_ID&&binding.execution_authorized===false&&
+    binding.installation_authorized===false&&binding.distinctAuthorityIdentities===true&&uuid.test(binding.owner??'')){
+   const {model,apiKey,verifyTriggerDelivery,readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision}=binding;
+   osc=bindExistingRealityOscHost({env,model,apiKey,verifyTriggerDelivery,readScopedProjection,
+    callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,owner:binding.owner,queue:await createQueue(),fetchImpl,now});
+  }
+ }
+ if(mode==='osc-chat'){
+  if(!osc)throw unavailable();
+  return Object.freeze({routeOwnerChat:osc.routeOwnerChat});
+ }
+ // Use the same original queue callback without manufacturing a legacy job.
+ if(mode==='universe'&&osc&&env.REALITY_UNIVERSE_OSC_PREVIEW_ONLY==='true')
+  return Object.freeze({callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),osc,onlyOsc:true,now})});
  const githubConfigured=githubTrialSourceExclusive(env);
  if(githubConfigured&&calendarIngress)throw unavailable();
  const trial=calendarIngress?null:readPpfOpenAiTrial(env);
@@ -107,7 +132,7 @@ export async function configureIsolatedExternalUniverse({
   db:readDatabase({user_id:trial.owner,config:privateChatConfig(env)},env)}):null;
  const checkpointOnlyHost=exactEmployeeCheckpointOnly&&!independentlyAdmitWork;
  const modelCalls=checkpointOnlyHost?null:(trialCalls??{apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl});
- const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
+
  if(!calendarIngress&&(githubConfigured||employeeRaw!=null||env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null||
      env.REALITY_ISOLATE_EXACT_BUSINESS_OBSERVATION!=null)){
   // The single queue may serve two separately authorized source families.
@@ -368,7 +393,7 @@ export async function configureIsolatedExternalUniverse({
    return employeeSaveContinuation.enqueuePrepared({kind,owner_id,intent_id,source_ref,intent_receipt_sha256});
   }:undefined;
   return {publishStandingInquiry,queueStandingSchedule,enqueueEmployeeSave,...(workTransportProbe?{runWorkTransportProbe:workTransportProbe.runOwner}:{}),...(approvedWorkBatch?{enqueueApprovedWorkBatch:approvedWorkBatch.enqueueApproved,...(approvedWorkBatch.armFunded?{armFundedWorkBatch:approvedWorkBatch.armFunded}:{})}:{}),...(employee?{publishEmployeeEvidence:employee.publish,enqueueEmployeeEvidence:employee.enqueue}:{}),...(githubEvidenceIntake?{enqueueGitHubCapture:githubEvidenceIntake.enqueueCapture}:{}),
-   callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,workTransportProbe,runFundedDiscovery,
+   callback:bindExternalUniverseEvidenceQueue({queue,osc,invokeLedger,readFreshEvidence:calendar?.readFreshEvidence,now,standingInquiry,githubEvidenceIntake,draftReview,admitReasoning,employeeSaveContinuation,exactEmployeeCheckpointOnly,independentlyAdmitWork,publishEmployeeEvidence:employee?.publish??undefined,stagePreShiftTarget:employee?.stagePreShiftTarget??undefined,approvedWorkBatch,workTransportProbe,runFundedDiscovery,
    judgeVerifierRecheck:bindings.some(x=>x.publish_verifier_rechecks===true)?
     (packet,guidance)=>reviewVerifierRecheck({packet,guidance,...modelCalls}):undefined,
    selectEvidence:checkpointOnlyHost?undefined:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
@@ -406,7 +431,7 @@ export async function configureIsolatedExternalUniverse({
 
  const calendar=boundCalendarUniverse({env,fetchImpl,now,readDatabase,unavailable,connection:{owner,channel,callLedger}});
  const queue=await createQueue();
- return {callback:bindExternalUniverseEvidenceQueue({queue,...calendar,now,
+ return {callback:bindExternalUniverseEvidenceQueue({queue,osc,...calendar,now,
   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,...modelCalls}),
   review:context=>reviewExactEmployeeInquiry({...context,...modelCalls})})};
 }

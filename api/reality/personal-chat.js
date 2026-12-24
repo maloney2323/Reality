@@ -125,7 +125,8 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId,ad
 }
 export const maxDuration=90;
 function fail(code,status){const e=new Error(code);e.status=status;throw e}
-export default async function handler(req,res){
+export function createPersonalChatHandler({readOscRuntimeBinding}={}){
+return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const chatStartedAt=Date.now();
  let stage='AUTHENTICATION';
@@ -246,7 +247,7 @@ export default async function handler(req,res){
    if(process.env.REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY!=='true')
     fail('OSC_CHAT_UNAVAILABLE',404);
    const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
-   const host=await configureIsolatedExternalUniverse().catch(()=>null);
+   const host=await configureIsolatedExternalUniverse({mode:'osc-chat',readOscRuntimeBinding}).catch(()=>null);
    if(typeof host?.routeOwnerChat!=='function')fail('OSC_CHAT_UNAVAILABLE',404);
    const r=await host.routeOwnerChat({request:req,authenticatedOwner:session.user_id});
    return res.status(r.http).json(r.body);
@@ -1400,4 +1401,7 @@ export default async function handler(req,res){
    console.info('REALITY_CHAT_EVIDENCE_RETURN',observed?.status??'READ_RETURN_UNCONFIRMED');
   }
  }
+};
 }
+
+export default createPersonalChatHandler();
