@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,readdir,writeFile,copyFile} from 'node:fs/promises';
 const qualified='397abc821acdd37259f3f4e7a4a30f97120979e9';
 const input=await Promise.all(['src','sql','patches'].map(async dir=>(await readdir(dir)).sort().map(file=>dir+'/'+file)));
 const artifact={};
@@ -15,4 +15,5 @@ const proof={kind:'OSC_PROTECTED_PASSIVE_PREVIEW',qualified_candidate:qualified,
  fixture_run:'51520925258',execution_authorized:false,model_spend_authorized:false,
  hosted_reasoning_enabled:false,installation_approval_ready:false};
 await writeFile(out+'/osc-preview-readiness.json',JSON.stringify(proof,null,2)+'\n');
-await writeFile(out+'/index.html','<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reality | Protected OSC staging</title><main><h1>Reality · OSC staging</h1><p>This is a protected installation preflight. OSC is not installed; no provider calls or approvals are enabled here.</p><p><a href="/osc-preview-readiness.json">Read the exact candidate and readiness record</a></p></main></html>');
+await copyFile('stage-auth-index.html',out+'/index.html');
+await copyFile('stage-auth.mjs',out+'/osc-preview-auth.mjs');

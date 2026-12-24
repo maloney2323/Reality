@@ -1,0 +1,11 @@
+{
+  "kind": "OSC_PROTECTED_AUTH_PREFLIGHT",
+  "qualified_candidate": "397abc821acdd37259f3f4e7a4a30f97120979e9",
+  "passive_revision": "487f9484188c78053b4718b5dcb108edf18ef229",
+  "fixture_run": "51520925258",
+  "installation_approval_ready": false,
+  "osc_ledger_installed": false,
+  "hosted_reasoning_enabled": false,
+  "model_spend_authorized": false,
+  "execution_authorized": false
+}

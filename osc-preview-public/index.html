@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reality · Protected activation check</title></head>
+<body><main><h1>Reality</h1><p>Protected sign-in preflight. OSC is not installed. No conversation, job, deployment or model approval can be started on this page.</p>
+<form id="auth" hidden autocomplete="on">
+<label>Email <input name="email" type="email" autocomplete="username" required></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in to Reality</button></form>
+<p role="status" id="status">Checking the existing Reality session…</p>
+<button id="logout" hidden>Sign out</button>
+<p><a href="/osc-preview-readiness.json">Read the passive candidate record</a></p>
+</main><script type="module" src="/osc-preview-auth.mjs"></script></body></html>
