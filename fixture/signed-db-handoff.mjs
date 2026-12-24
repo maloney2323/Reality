@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+import {verifyIndependentWorkReviewTransport} from './reality-independent-work-review-transport-proof-v1.mjs';
+import {bindExactWorkVerifierDispatch} from './reality-exact-work-verifier-dispatch-v1.mjs';
+
+const row=JSON.parse(readFileSync(process.argv[2],'utf8').trim());
+assert.equal(row.receipt.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+assert.equal(row.receipt.independently_verified,false);
+assert.equal(row.receipt.execution_authorized,false);
+assert.equal(row.receipt.event_id,row.original_event_id);
+assert.match(row.receipt.decision_basis_archive_sha256,/^sha256:[0-9a-f]{64}$/);
+assert.match(row.receipt.funded_question_basis_sha256,/^sha256:[0-9a-f]{64}$/);
+assert.notEqual(row.target_observation_id,row.original_event_id);
+const input=Object.fromEntries(['owner_id','original_event_id','target_observation_id','target_receipt_sha256'].map(k=>[k,row[k]]));
+const hash=x=>'sha256:'+createHash('sha256').update(x).digest('hex');
+const sha=c=>'sha256:'+c.repeat(64);
+const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+const at=Date.now(), now=()=>at;
+const profile={owner_id:row.owner_id,environment:'preview',region:'iad1',source_ref:'provider:reality-independent-work-review:'+'a'.repeat(64),
+ work_deployment_id:'dpl_Rehearsal123',verifier_deployment_id:'dpl_SeparateVerifier123',
+ inventory_sha256:sha('b'),manifest_sha256:sha('c'),readiness_sha256:sha('d'),
+ proof_url:'https://verifier.example.invalid/identity',transport_probe_token:'fixture-only',
+ probe_public_key:publicKey.export({type:'spki',format:'pem'}),expires_at:new Date(at+180000).toISOString()};
+const expected={...profile,donor_origin:'https://archive.example.invalid',work_origin:'https://work.example.invalid',
+ ledger_origin:'https://ledger.example.invalid',probe_key_sha256:hash(publicKey.export({type:'spki',format:'der'}))};
+const noData=(url,r,{damage=false}={})=>{
+ assert.equal(r.method,'HEAD');assert.ok(!r.body);
+ const nonce=r.headers['x-reality-work-review-challenge'],ts=String(Math.floor(at/1000));
+ const mode='independent-work-review-exact-read-v1';
+ const packet=['reality-independent-work-review-transport-proof-v1',nonce,url,profile.source_ref,mode,ts,'no-record-read'].join('\n');
+ const signature=sign(null,Buffer.from(packet),privateKey).toString('hex');
+ const response=new Response(null,{status:204,headers:{
+  'x-reality-work-review-capability':mode,'x-reality-work-review-challenge':nonce,'x-reality-work-review-source':profile.source_ref,
+  'x-reality-work-review-no-record-read':'true','x-reality-work-review-issued-at':ts,
+  'x-reality-work-review-signature':damage?'0'.repeat(128):signature}});
+ Object.defineProperty(response,'url',{value:url});return response;
+};
+assert.equal(await verifyIndependentWorkReviewTransport({profile,expected,now,fetchImpl:(u,r)=>noData(u,r,{damage:true})}),null);
+const signatureProof=await verifyIndependentWorkReviewTransport({profile,expected,now,fetchImpl:noData});
+assert.equal(signatureProof.status,'EXACT_WORK_INDEPENDENT_REVIEW_TRANSPORT_VERIFIED');
+assert.equal(signatureProof.verification_authorized,false);
+let allow=true, seen=[];
+const route=bindExactWorkVerifierDispatch({profile,verifiedTransport:signatureProof,now,
+ invokeIssuer:async r=>{
+  assert.deepEqual(r,{p_owner:row.owner_id,p_original:row.original_event_id,p_target:row.target_observation_id,
+   p_target_receipt:row.target_receipt_sha256});
+  if(!allow)return null;
+  return {status:'EXACT_WORK_VERIFIER_SCOPE_RECORDED',owner_id:row.owner_id,target_observation_id:row.target_observation_id,
+   target_receipt_sha256:row.target_receipt_sha256,source_ref:profile.source_ref,readiness_sha256:profile.readiness_sha256,
+   probe_receipt_sha256:signatureProof.probe_receipt_sha256,source_grant_id:'66666666-6666-4666-8666-666666666666',
+   read_only:true,execution_authorized:false,independently_qualified:false,expires_at:profile.expires_at};
+ },
+ getVercelOidcToken:async()=> 'fixture.header.signature',
+ fetchImpl:async(url,r)=>{
+  assert.equal(r.headers['Vqs-Deployment-Id'],profile.verifier_deployment_id);
+  assert.deepEqual(JSON.parse(r.body),{owner_id:row.owner_id,target_observation_id:row.target_observation_id,target_receipt_sha256:row.target_receipt_sha256});
+  seen.push(r.headers['Vqs-Idempotency-Key']);
+  const out=new Response('{"messageId":"msg_fixtureaccepted"}',{status:201,headers:{'content-type':'application/json'}});
+  Object.defineProperty(out,'url',{value:url});return out;
+ }});
+assert.equal((await route({...input,endpoint:'https://wrong.example.invalid'})).status,'WAITING_FOR_SEPARATE_SOURCE');
+const first=await route(input);const replay=await route(input);
+assert.equal(first.status,'EXACT_INDEPENDENT_WORK_REVIEW_ENQUEUED');
+assert.equal(first.verification_received,false);
+assert.equal(first.independently_verified,false);
+assert.equal(first.execution_authorized,false);
+assert.deepEqual(first,replay);
+assert.equal(seen.length,2);
+assert.equal(seen[0],seen[1]);
+allow=false;
+assert.equal((await route(input)).status,'WAITING_FOR_SEPARATE_SOURCE');
+assert.equal(seen.length,2);
+process.stdout.write('Native decision readback accepted by signed verifier dispatch fixture; no verdict or learning was produced.\n');
