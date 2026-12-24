@@ -61,3 +61,57 @@ export function bindExactWorkVerifierLocalWake({
   enqueueLocal:(notice,options)=>queue.send(topic,notice,options)
  });
 }
+
+// Loaded only from this verifier deployment's own private configuration.
+// The reviewed verifier profile and wake transport key remain separate.
+export function bindConfiguredExactWorkVerifierLocalWake({env=process.env,verifierProfile,...ports}={}){
+ let routing;
+ try{routing=JSON.parse(env.REALITY_ISOLATE_WORK_VERIFIER_WAKE_ROUTE??'null');}catch{return null;}
+ const noticeKey=env.REALITY_ISOLATE_WORK_VERIFIER_WAKE_NOTICE_KEY;
+ if(!routing||Object.keys(routing).length!==4||!['owner','sender','recipient','policy'].every(k=>Object.hasOwn(routing,k))||
+  typeof noticeKey!=='string'||!/^[a-f0-9]{64}$/.test(noticeKey)||noticeKey===verifierProfile?.seed||
+  noticeKey===verifierProfile?.access_token)return null;
+ return bindExactWorkVerifierLocalWake({routing:{...routing,noticeKey},env,verifierProfile,...ports});
+}
+
+// Same API route as the native verifier queue. A malformed signed ingress
+// request never falls through to that queue callback.
+export async function routeExactWorkVerifierWakeRequest(req,res,configure){
+ if(req.method!=='POST')return res.status(405).end();
+ const mode=req.query?.mode;
+ if(mode===undefined){
+  let host;
+  try{host=await configure();}catch{return res.status(404).end();}
+  return host.callback(req,res);
+ }
+ if(mode!=='work-wake')return res.status(404).end();
+ const type=req.headers?.['content-type'];
+ const size=req.headers?.['content-length'];
+ if(typeof type!=='string'||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(type))return res.status(415).end();
+ if(size!==undefined&&(typeof size!=='string'||!/^\d{1,5}$/.test(size)||Number(size)>4096))return res.status(413).end();
+ let body=req.body;
+ try{
+  if(Buffer.isBuffer(body)){
+   if(body.length>4096)return res.status(413).end();
+   body=new TextDecoder('utf-8',{fatal:true}).decode(body);
+  }
+  if(typeof body==='string'){
+   if(Buffer.byteLength(body)>4096)return res.status(413).end();
+   body=JSON.parse(body);
+  }
+ }catch{return res.status(400).end();}
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||!noticeShape(body.notice)||
+ !Number.isSafeInteger(body.issued)||typeof body.mac!=='string'||!/^[a-f0-9]{64}$/.test(body.mac))return res.status(400).end();
+ let host;
+ try{host=await configure();}catch{return res.status(404).end();}
+ if(typeof host.workWake!=='function')return res.status(404).end();
+ let ack;
+ try{ack=await host.workWake(body);}catch{return res.status(503).end();}
+ if(ack?.status!=='VERIFIER_WAKE_ENQUEUED'||ack.verification_received!==false||
+ ack.execution_authorized!==false||!sha.test(ack.wake_fingerprint??'')||
+ typeof ack.message_id!=='string'||!ack.message_id||ack.message_id.length>150||
+ typeof ack.ack_mac!=='string'||!/^[a-f0-9]{64}$/.test(ack.ack_mac))return res.status(404).end();
+ res.setHeader('Cache-Control','no-store');
+ return res.status(200).json({status:ack.status,wake_fingerprint:ack.wake_fingerprint,
+  message_id:ack.message_id,ack_mac:ack.ack_mac,verification_received:false,execution_authorized:false});
+}

@@ -30,6 +30,7 @@ jobs:
             test/reality-exact-work-verifier-wake-v1.test.mjs \
             test/bind-exact-independent-work-review.test.mjs \
             test/exact-work-verifier-native-wake-ports.test.mjs \
+            test/exact-work-verifier-wake-route.test.mjs \
             test/funded-work-recovered-review-handoff.test.mjs
       - name: PostgreSQL 17 fixture migrations, no network
         shell: bash
