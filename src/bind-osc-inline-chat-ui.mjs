@@ -3,6 +3,19 @@ export async function syncOscInlineChatCards({conversation,stillCurrent,requestJ
  const route=api+'?'+new URLSearchParams({osc_reasoning:'1',conversation_id:conversation});
  const data=await requestJson(route,{signal:AbortSignal.timeout(8000)}).catch(()=>null);
  if(!stillCurrent()||data?.ok!==true||!Array.isArray(data.cards)||data.cards.length>8)return;
+ // These are the owner's actual OSC messages, not placeholder findings.
+ for(const m of Array.isArray(data.conversations)?data.conversations:[]){
+  if(m?.kind!=='OSC_GOVERNED_ADVISORY'||m.channel_id!==conversation||
+     m.independently_verified!==false||m.execution_authorized!==false||m.installation_authorized!==false||
+     typeof m.message!=='string'||!/^sha256:[a-f0-9]{64}$/.test(m.receipt??''))continue;
+  const node=bubble('assistant',m.message);
+  const detail=document.createElement('details'),title=document.createElement('summary');
+  title.textContent='Why Reality brought this up · advisory, not independently verified';
+  const timing=document.createElement('p');timing.textContent=m.why_contact_now;
+  detail.append(title,timing);
+  const refs=document.createElement('p');refs.textContent='Evidence: '+m.evidence.join(', ');detail.append(refs);
+  node.append(detail);
+ }
  for(const c of data.cards){
   if(c.maximum_calls!==1||!Number.isInteger(c.maximum_spend_cents)||c.maximum_spend_cents<1||c.maximum_spend_cents>100||
      c.execution_authorized!==false||c.installation_authorized!==false||c.new_source_access_authorized!==false||

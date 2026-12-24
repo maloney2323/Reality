@@ -21,6 +21,7 @@ export function bindExistingUniverseOscIsolate({existing,env=process.env,model}=
   readScopedContinuity:x=>continuitySpine.readAuthorizedOperationalProjection(x),
   readExistingDecision:x=>continuitySpine.readExactOperationalAdvisory(x),
   saveAdvisoryOnce:x=>continuitySpine.appendExactOperationalAdvisoryOnce(x),
-  inspectSignalIntegrity,projectStandaloneInquiryHorizons,runMeteredOpenAI,model
+  inspectSignalIntegrity,projectStandaloneInquiryHorizons,runMeteredOpenAI,model,
+  ownerConversation:env.REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY==='true'
  });
 }

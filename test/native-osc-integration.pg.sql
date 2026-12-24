@@ -15,6 +15,7 @@ CREATE TABLE public.universe_events (event_id uuid PRIMARY KEY,
 \ir ../sql/reality-osc-exact-advisory-ledger-v1.sql
 \ir ../sql/reality-osc-exact-approval-observation-v1.sql
 \ir ../sql/reality-osc-exact-chat-publication-v1.sql
+\ir ../sql/reality-osc-current-conversation-v1.sql
 CREATE FUNCTION public.fixture_hash(c text) RETURNS text LANGUAGE sql AS 'SELECT ''sha256:''||repeat(c,64)';
 DO $native$
 DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_random_uuid(); e uuid:=gen_random_uuid();
@@ -23,11 +24,13 @@ DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_rando
  at timestamptz:=clock_timestamp()-interval '5 seconds'; end_at timestamptz:=clock_timestamp()+interval '15 minutes';
  deployment text:='dpl_onlyDisposable1234'; model text:='gpt-5.4-2026-03-05'; loc jsonb; s jsonb; p jsonb;
  scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; staged_result jsonb; pointer jsonb; post jsonb; obs jsonb; observed jsonb;
- resp jsonb; advice jsonb:='{"next_judgment":{"disposition":"WAIT"}}'; first_receipt jsonb; final_receipt jsonb;
+ resp jsonb; advice jsonb:='{"next_judgment":{"disposition":"WAIT"},"owner_conversation":{"message":"Fixture text from saved advisory","why_contact_now":"Fixture rationale","evidence":["fixture-observation"]}}'; first_receipt jsonb; final_receipt jsonb;
 BEGIN
  IF has_function_privilege('service_role','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
    OR has_function_privilege('service_role','public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb)','EXECUTE')
    OR has_function_privilege('authenticated','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
+   OR has_function_privilege('reality_osc_worker','public.reality_osc_list_current_conversation_v1(uuid,uuid)','EXECUTE')
+   OR NOT has_function_privilege('reality_osc_chat_issuer','public.reality_osc_list_current_conversation_v1(uuid,uuid)','EXECUTE')
    OR has_function_privilege('service_role','public.reality_osc_read_exact_approval_observation_v1(jsonb)','EXECUTE')
    OR has_function_privilege('service_role','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
    OR has_function_privilege('reality_osc_worker','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
@@ -47,7 +50,8 @@ BEGIN
   'deliveryReceipt',public.fixture_hash('f'),'projectionDigest',public.fixture_hash('1'),
   'status','CURRENT_SIGNED_OPERATIONAL_ADVISORY_SCOPE');
  scope:=reality_internal.osc_scope_identity_v1(s);
- p:=scope||jsonb_build_object('canonical',true,'evidence','[]'::jsonb);
+ p:=scope||jsonb_build_object('canonical',true,'evidence',jsonb_build_array(
+  jsonb_build_object('id','fixture-observation','readAuthorized',true,'scopedTo',s->'ledgerScope')));
  IF public.reality_osc_ingest_verified_wake_v1(g,s,p) THEN RAISE EXCEPTION 'admitted without issuer grant'; END IF;
  IF NOT public.reality_osc_issuer_register_read_grant_v1(s||jsonb_build_object('grantId',g,
   'notAfter',end_at,'standingMandate',true,'ownerPolicyMaxCents',50)) THEN RAISE EXCEPTION 'read grant rejected'; END IF;
@@ -140,8 +144,16 @@ BEGIN
   OR public.reality_osc_exact_advisory_ledger_v1('read_advisory',req) IS DISTINCT FROM receipt
   OR public.reality_osc_exact_advisory_ledger_v1('append_advisory',req) IS DISTINCT FROM receipt
  THEN RAISE EXCEPTION 'append verification and exact retry failed'; END IF;
+ IF jsonb_array_length(public.reality_osc_list_current_conversation_v1(o,ch)) IS DISTINCT FROM 1
+ OR public.reality_osc_list_current_conversation_v1(o,ch)->0->'message' IS DISTINCT FROM advice->'owner_conversation'->'message'
+ OR public.reality_osc_list_current_conversation_v1(o,ch)->0->'independently_verified' IS DISTINCT FROM 'false'::jsonb
+ OR public.reality_osc_list_current_conversation_v1(o,ch)->0->'receipt' IS DISTINCT FROM receipt->'receipt'
+ OR public.reality_osc_list_current_conversation_v1(gen_random_uuid(),ch) IS DISTINCT FROM '[]'::jsonb
+ OR public.reality_osc_list_current_conversation_v1(o,gen_random_uuid()) IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'conversation projection was not exact, owner-scoped and once'; END IF;
  INSERT INTO public.universe_events VALUES(gen_random_uuid(),z,wl,repeat('6',64),tip);
- IF public.reality_osc_read_exact_approval_observation_v1(obs) IS NOT NULL
+ IF public.reality_osc_list_current_conversation_v1(o,ch) IS DISTINCT FROM '[]'::jsonb
+  OR public.reality_osc_read_exact_approval_observation_v1(obs) IS NOT NULL
   OR public.reality_osc_exact_advisory_ledger_v1('scope',loc) IS NOT NULL
   OR public.reality_osc_chat_exact_card_v1(o,ch,(card->>'requestId')::uuid) IS NOT NULL
  THEN RAISE EXCEPTION 'old head was still current'; END IF;

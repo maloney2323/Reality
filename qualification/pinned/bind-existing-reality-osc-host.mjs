@@ -31,6 +31,9 @@ export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyT
  const onOwnerChatAction=bindOscRealityChatApproval({...bindOscChatIssuerPorts({callChatIssuer,readConfirmedOwnerDecision}),
   armApprovalObservation:approvalObservation.arm,now});
  const routeOwnerChat=bindOscRealityChatRoute({onOwnerChatAction,origin:'https://'+env.VERCEL_URL,
+  ...(env.REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY==='true'?{
+   listExactConversations:({owner,channelId})=>callChatIssuer('reality_osc_list_current_conversation_v1',{p_owner:owner,p_channel:channelId})
+  }:{}),
   listExactPending:({owner,channelId})=>callChatIssuer('reality_osc_list_exact_chat_pointers_v1',{p_owner:owner,p_channel:channelId})});
  return Object.freeze({onGovernedObservation,onOwnerChatAction,routeOwnerChat,runWorker,
   onApprovedObservation:approvalObservation.deliverAuthenticated});

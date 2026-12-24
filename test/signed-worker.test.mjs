@@ -21,7 +21,7 @@ const effects='READ_ONLY_OPERATIONAL_ADVISORY';
 const env={VERCEL_ENV:'preview',VERCEL_DEPLOYMENT_ID:'dpl_Rehearsal12345',REALITY_UNIVERSE_OSC_ADVISORY_READY:'true'};
 const parse=c=>c?JSON.parse(c):null;
 const equal=(a,b)=>oscDigest(a)===oscDigest(b);
-function harness(t,{system=false,connected=false}={}){
+function harness(t,{system=false,connected=false,conversation=false}={}){
  const dir=mkdtempSync(join(tmpdir(),'osc-signed-qual-')); const file=join(dir,'fixture.db');
  let queued=null,quote=null;const posted=new Map();
  let db=new DatabaseSync(file); let lose=false,loseProvider=false,calls=0,raw=null,drift=null;
@@ -138,7 +138,7 @@ function harness(t,{system=false,connected=false}={}){
    status:'OSC_EXACT_CHAT_APPROVAL_POSTED_OR_RECOVERED',receipt:oscDigest(p)});
   return posted.get(p.requestId);
  }:undefined;
- const run=(l=loc)=>bindOscSignedWorker({native,openAIGateway:gateway,env,model,publishPendingApproval})(l);
+ const run=(l=loc)=>bindOscSignedWorker({native,openAIGateway:gateway,env:{...env,...(conversation?{REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY:'true'}:{})},model,publishPendingApproval})(l);
  const observation=connected?bindOscApprovalObservation({queue:{send:async (topic,p)=>{
   queued={topic,p};return {messageId:'fixture-existing-trigger'};}},
   owner:scope.owner,deployment:env.VERCEL_DEPLOYMENT_ID,runWorker:run,readExactOutcome:async p=>{
@@ -264,4 +264,23 @@ test('standing observation reaches the inline-card publisher and the same Trigge
  assert.equal((await h.deliver()).status,'OSC_ADVISORY_RECOVERED_NO_REPLAY');
  assert.equal(h.count,1);
  assert.equal(h.calls,1);
+});
+
+test('Reality can initiate a sourced conversation or keep quiet; no scripted fallback',async t=>{
+ const h=harness(t,{system:true,conversation:true});
+ const m={message:'The transfer seems to hinge on how routes are assigned. I would check whether the same pattern persists.',
+  why_contact_now:'The observed relationship could affect the next transfer.',evidence:['unfamiliar-1']};
+ h.response.owner_conversation=m;
+ assert.equal((await h.run()).status,'OSC_OPENAI_REASONING_APPROVAL_REQUIRED');
+ await h.approve();
+ const a=await h.run();assert.equal(a.status,'OSC_ADVISORY_RECORDED');
+ assert.deepEqual(a.advisory.owner_conversation,m);
+ assert.match(h.raw.input[0].content,/if and only if/i);
+ assert.equal(h.calls,1);
+ h.reopen();assert.deepEqual((await h.run()).advisory.owner_conversation,m);assert.equal(h.calls,1);
+ const quiet=harness(t,{system:true,conversation:true});quiet.response.owner_conversation=null;
+ await quiet.run();await quiet.approve();assert.equal((await quiet.run()).advisory.owner_conversation,null);
+ const outOfScope=harness(t,{system:true,conversation:true});outOfScope.response.owner_conversation={...m,evidence:['not-present']};
+ await outOfScope.run();await outOfScope.approve();
+ assert.equal((await outOfScope.run()).status,'OSC_SEMANTIC_ADVISORY_UNAVAILABLE_OR_UNSUPPORTED');assert.equal(outOfScope.count,0);
 });

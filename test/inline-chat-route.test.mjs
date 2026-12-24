@@ -23,3 +23,18 @@ test('only the published exact inline card can use one same-origin owner click',
  assert.equal((await route({request:req,authenticatedOwner:randomUUID()})).http,409);assert.equal(approved,0);
  assert.equal((await route({request:req,authenticatedOwner:o})).body.ok,true);assert.equal(approved,1);
 });
+
+test('owner conversation survives unavailable card lookup and withholds cross-scope or self-certified findings',async()=>{
+ const owner=randomUUID(),channel=randomUUID(),origin='https://reality.example';
+ const message={kind:'OSC_GOVERNED_ADVISORY',owner_id:owner,channel_id:channel,receipt:H,message:'Fixture message',
+  why_contact_now:'Fixture rationale',evidence:['fixture-observation'],independently_verified:false,execution_authorized:false,installation_authorized:false};
+ let acted=0;
+ const route=bindOscRealityChatRoute({origin,listExactPending:async()=>{throw Error('fixture approval outage');},
+  onOwnerChatAction:async()=>{acted++;throw Error('GET may not approve');},
+  listExactConversations:async r=>{assert.deepEqual(r,{owner,channelId:channel});
+   return [message,{...message,owner_id:randomUUID()},{...message,independently_verified:true}];}});
+ const x=await route({request:{method:'GET',query:{osc_reasoning:'1',conversation_id:channel}},authenticatedOwner:owner});
+ assert.equal(x.http,200);assert.deepEqual(x.body.cards,[]);assert.equal(x.body.conversations.length,1);
+ assert.equal(x.body.conversations[0].message,message.message);assert.equal(acted,0);
+ assert.equal(Object.hasOwn(x.body.conversations[0],'owner_id'),false);
+});
