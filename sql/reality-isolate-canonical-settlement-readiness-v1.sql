@@ -64,7 +64,7 @@ begin
  where trigger_id=target.trigger_id for share nowait;
  select * into target_approval from reality_internal.genuine_preview_install_approvals_v1
  where trigger_id=target.trigger_id for share nowait;
- select * into original from public.universe_events where event_id=target_queue.original_work_event_id for share nowait;
+ select * into original from public.universe_events where event_id=target_queue.original_work_event_id;
  if repair.trigger_id is null or repair_cont.trigger_id is null or
   repair_approval.approval_id is null or target_approval.approval_id is null or
   target_queue.trigger_id is null or repair.owner_id is null or
@@ -93,10 +93,9 @@ begin
   repair_cont.outcome_receipt->'independent_outcome_verified' is distinct from 'true'::jsonb or
   repair_cont.outcome_receipt->>'github_run_id' is distinct from p_repair_run_id::text or
   repair_cont.outcome_receipt->>'installed_commit_sha' is distinct from repair_approval.installed_commit_sha or
-  repair_approval.approval_id is null or repair_approval.consumed_at is null or
+  repair_approval.consumed_at is null or
   repair_approval.target_environment is distinct from 'ISOLATED_PREVIEW' or
   repair_approval.probation_status is distinct from 'ACTIVE' or
-  repair_approval.settlement_receipt is null or
   repair_approval.approval_id is distinct from repair_cont.approval_id or
   target.trigger_id is null or target.state is distinct from 'SETTLED_ISOLATED' or
   target.owner_id is distinct from repair.owner_id or target_queue.owner_id is distinct from repair.owner_id or

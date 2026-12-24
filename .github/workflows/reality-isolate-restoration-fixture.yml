@@ -43,7 +43,7 @@ jobs:
             test/fixtures/reality-collective-native/qualification.sql \
             test/fixtures/reality-work-verifier-wake-ledger.pg.sql \
             test/fixtures/reality-protected-settlement-read/qualify.sql \
-            test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql \
+            test/fixtures/reality-canonical-settlement/compose.sh \
             test/fixtures/reality-canonical-settlement/qualify.sql
           do
             docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" \
@@ -53,6 +53,12 @@ jobs:
                 gosu postgres initdb -D "$data" -U postgres -A trust >/dev/null
                 gosu postgres pg_ctl -D "$data" -l /tmp/reality-postgres.log \
                   -o "-c listen_addresses= -c unix_socket_directories=$sock" -w start >/dev/null
-                gosu postgres psql -X -h "$sock" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "/repo/$1"
+                if [ "$1" = test/fixtures/reality-canonical-settlement/compose.sh ]; then
+                  bash "/repo/$1" /repo /tmp/combined
+                  suite=/tmp/combined/test/combined.sql
+                else
+                  suite="/repo/$1"
+                fi
+                gosu postgres psql -X -h "$sock" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$suite"
               ' bash "$suite"
           done

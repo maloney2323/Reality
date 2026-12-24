@@ -137,13 +137,13 @@ COMMIT;
 
 BEGIN;
 DO $readback$
-DECLARE r jsonb; duplicate jsonb; event_id uuid;
+DECLARE r jsonb; duplicate jsonb; chosen_event uuid;
 BEGIN
  r:=public.reality_read_verified_genuine_universe_settlement_v1(current_setting('fixture.work'));
- event_id:=(r->>'verified_event_id')::uuid;
+ chosen_event:=(r->>'verified_event_id')::uuid;
  IF r->>'status' IS DISTINCT FROM 'VERIFIED_UNIVERSE_SETTLED'
  OR r->'independent_database_readback' IS DISTINCT FROM 'true'::jsonb
- OR event_id IS NULL OR r->>'root' IS DISTINCT FROM current_setting('fixture.root')
+ OR chosen_event IS NULL OR r->>'root' IS DISTINCT FROM current_setting('fixture.root')
  OR r->>'worldline_id' IS DISTINCT FROM current_setting('fixture.worldline')
  THEN RAISE EXCEPTION 'independent readback failed'; END IF;
  duplicate:=public.reality_append_verified_genuine_universe_settlement_v1(
@@ -153,7 +153,7 @@ BEGIN
  OR (SELECT count(*) FROM public.universe_events)<>2
  THEN RAISE EXCEPTION 'replay appended another event'; END IF;
  BEGIN
-  UPDATE public.universe_events e SET payload=e.payload||'{"fixture_changed":true}'::jsonb WHERE e.event_id=event_id;
+  UPDATE public.universe_events e SET payload=e.payload||'{"fixture_changed":true}'::jsonb WHERE e.event_id=chosen_event;
   PERFORM public.reality_read_verified_genuine_universe_settlement_v1(current_setting('fixture.work'));
   RAISE EXCEPTION 'readback accepted a mismatched payload';
  EXCEPTION WHEN raise_exception THEN
