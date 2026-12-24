@@ -1,5 +1,7 @@
 -- Injected only into the disposable existing Final Loop regression after its
 -- actual return writer ran and before that fixture intentionally corrupts it.
+CREATE FUNCTION reality_internal.isolated_checkpoint_database_identity_v1()
+ RETURNS boolean LANGUAGE sql AS 'select true';
 ALTER TABLE public.universe_events ADD COLUMN created_at timestamptz DEFAULT clock_timestamp();
 DO $canonical_scope$
 DECLARE w jsonb; l jsonb; c jsonb; result jsonb;
