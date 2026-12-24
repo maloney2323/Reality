@@ -1,0 +1,51 @@
+name: Reality isolate restoration — offline fixture qualification
+on:
+  push:
+    branches: [dot/phase-one-restoration-20261223]
+    paths:
+      - '.github/workflows/reality-isolate-restoration-fixture.yml'
+      - 'test/fixtures/reality-collective-native/**'
+      - 'sql/reality-isolate-collective-ppf-context-v1.sql'
+      - 'sql/reality-isolate-work-verifier-wake-ledger-v1.sql'
+permissions:
+  contents: read
+jobs:
+  offline-restoration-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Local JS fixture contracts
+        shell: bash
+        run: |
+          printf '%s\n' 'globalThis.fetch=()=>{throw Error("NO_LIVE_FETCH_IN_RESTORATION_FIXTURE");};' > "$RUNNER_TEMP/reality-no-live-fetch.mjs"
+          node --import "$RUNNER_TEMP/reality-no-live-fetch.mjs" --test \
+            test/reality-collective-funded-ppf-context.test.mjs \
+            test/reality-isolate-restoration-continuity.test.mjs \
+            test/reality-exact-work-verifier-wake-v1.test.mjs \
+            test/bind-exact-independent-work-review.test.mjs \
+            test/exact-work-verifier-native-wake-ports.test.mjs \
+            test/funded-work-recovered-review-handoff.test.mjs
+      - name: PostgreSQL 17 fixture migrations, no network
+        shell: bash
+        run: |
+          for suite in \
+            test/fixtures/reality-collective-native/qualification.sql \
+            test/fixtures/reality-work-verifier-wake-ledger.pg.sql \
+            test/fixtures/reality-protected-settlement-read/qualify.sql
+          do
+            docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" \
+              --entrypoint bash postgres:17 -ceu '
+                data=/tmp/pg; sock=/tmp/reality-socket
+                mkdir "$data" "$sock"; chown postgres:postgres "$data" "$sock"; chmod 700 "$sock"
+                gosu postgres initdb -D "$data" -U postgres -A trust >/dev/null
+                gosu postgres pg_ctl -D "$data" -l /tmp/reality-postgres.log \
+                  -o "-c listen_addresses= -c unix_socket_directories=$sock" -w start >/dev/null
+                gosu postgres psql -X -h "$sock" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "/repo/$1"
+              ' bash "$suite"
+          done

@@ -1,6 +1,7 @@
 import {readFreshEmployeeInquirySource,validateStandaloneUniverseDecision} from './reality-dynamic-employee-inquiry-worker-v1.js';
 import {bindFundedDiscoveryPorts} from './bind-funded-discovery-ports.mjs';
 import {bindFundedWorkAdaptive} from './bind-funded-work-adaptive.mjs';
+import {bindExactWorkVerifierSender} from './bind-exact-work-verifier-sender.mjs';
 import {bindCollectiveWorkPpf} from './run-collective-work-ppf.mjs';
 import {exactWorkFundedCapability} from './reality-isolate-work-backlog-batch-consent-v1.js';
 import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
@@ -166,10 +167,20 @@ export async function configureIsolatedExternalUniverse({
     };
     const workLocator=w=>({p_owner:w.owner_id,p_inventory:w.inventory_sha256,p_deployment:w.deployment_id,
      p_approval:w.approval_receipt_sha256??null,p_capability_sha256:capability.digest});
+    // Passive rollout only: an explicitly qualified context route never falls
+    // back to a context-free paid call. Member permits remain separate.
+    const collectiveContext=env.REALITY_ISOLATE_FUNDED_COLLECTIVE_PPF_CONTEXT_READY==='1';
+    const collectiveReadRpc=collectiveContext?'reality_read_funded_work_collective_context_snapshot_v1':
+     'reality_read_funded_work_collective_snapshot_v1';
+    const collectivePermitRpc=collectiveContext?'reality_exact_work_collective_context_permit_v1':
+     'reality_exact_work_batch_model_permit_v1';
+    const collectiveSaveRpc=collectiveContext?'reality_record_collective_work_context_advisory_v1':
+     'reality_record_collective_work_advisory_v1';
     const investigate=capability&&fundedEnabled&&bindCollectiveWorkPpf({
+     requireContext:collectiveContext,
      existingPpfReview:reviewExactEmployeeInquiry,inspect:inspectSignalIntegrity,validateDecision:validateStandaloneUniverseDecision,apiKey:workKey,providerProject,fetchImpl,
-     readNativeSnapshot:s=>fundedRpc('reality_read_funded_work_collective_snapshot_v1',workLocator(s)),
-     invokePermit:p=>fundedRpc('reality_exact_work_batch_model_permit_v1',p)
+     readNativeSnapshot:s=>fundedRpc(collectiveReadRpc,workLocator(s)),
+     invokePermit:p=>fundedRpc(collectivePermitRpc,p)
     });
     const funded=investigate?{
      resolve:async w=>{
@@ -181,12 +192,17 @@ export async function configureIsolatedExternalUniverse({
       return scope;
      },
      investigate:w=>investigate({...w,capability:capability.capability}),
-     save:(w,result)=>fundedRpc('reality_record_collective_work_advisory_v1',{...workLocator(w),p_result:result})
+     save:(w,result)=>fundedRpc(collectiveSaveRpc,{...workLocator(w),p_result:result})
     }:null;
     const discoveryPorts=funded&&bindFundedDiscoveryPorts({invokeNative:fundedRpc,now,
      readProvider:ref=>readFreshEmployeeInquirySource(ref,{fetchImpl})});
+    // Exact verifier transport is opt-in and remains governed by Vercel and
+    // the separate receiver. Discovery remains available without its binding.
+    const bindIndependent=typeof employee.stagePreShiftTarget==='function'?
+     bindExactWorkVerifierSender({owner:config.owner,env,invokeNative:fundedRpc,fetchImpl,now}):null;
     const adaptive=discoveryPorts&&bindFundedWorkAdaptive({
-     discoveryOnly:true,stimulate:stimulateStandaloneUniverse,apiKey:workKey,providerProject,fetchImpl,now,
+     discoveryOnly:!bindIndependent,stagePreShiftTarget:employee.stagePreShiftTarget,
+     requestExistingIndependentReview:bindIndependent,stimulate:stimulateStandaloneUniverse,apiKey:workKey,providerProject,fetchImpl,now,
      readFundedClaim:(scope,delivery)=>discoveryPorts.readClaim(workLocator(scope),delivery),
      ledgerPorts:x=>discoveryPorts.ports({...x,locator:workLocator(x.scope)}),
      selectExisting:selectStandaloneUniverseEvidence,reviewExisting:reviewExactEmployeeInquiry,reviewDraftExisting:reviewStandaloneUniverseDraft,
