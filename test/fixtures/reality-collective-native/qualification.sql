@@ -77,8 +77,8 @@ BEGIN
  PERFORM public.reality_exact_work_batch_model_permit_v1('reserve',sig,t,o,d,NULL,ev,snap,t,old_attempt,legacy,20,40,NULL);
  IF public.reality_exact_work_collective_context_permit_v1('record',sig,t,o,d,NULL,ev,snap,t,old_attempt,legacy,20,40,ctx,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'Legacy attempt accepted as context-aware'; END IF;
- IF (public.reality_exact_work_collective_context_permit_v1('reserve',sig,t,o,d,NULL,ev,snap,t,attempt,req,20,40,ctx)->>'status')
-      IS DISTINCT FROM 'WORK_BATCH_MODEL_CALL_RESERVED'
+ out:=public.reality_exact_work_collective_context_permit_v1('reserve',sig,t,o,d,NULL,ev,snap,t,attempt,req,20,40,ctx);
+ IF out->>'status' IS DISTINCT FROM 'WORK_BATCH_MODEL_CALL_RESERVED'
  OR (SELECT collective_ppf_context_sha256 FROM reality_internal.isolate_work_batch_funded_call_v1 WHERE attempt_id=attempt)
      IS DISTINCT FROM ctx THEN RAISE EXCEPTION 'No durable context fence'; END IF;
  result:=jsonb_build_object('snapshot_sha256',snap,'ppf_context_sha256',ctx);
