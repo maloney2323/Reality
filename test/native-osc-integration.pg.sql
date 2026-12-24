@@ -21,7 +21,7 @@ DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_rando
  k text:=public.fixture_hash('a'); d text:=public.fixture_hash('b'); h text:=public.fixture_hash('c');
  at timestamptz:=clock_timestamp()-interval '5 seconds'; end_at timestamptz:=clock_timestamp()+interval '15 minutes';
  deployment text:='dpl_onlyDisposable1234'; model text:='gpt-5.4-2026-03-05'; loc jsonb; s jsonb; p jsonb;
- scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; obs jsonb; observed jsonb;
+ scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; staged_result jsonb; obs jsonb; observed jsonb;
  resp jsonb; advice jsonb:='{"next_judgment":{"disposition":"WAIT"}}'; first_receipt jsonb; final_receipt jsonb;
 BEGIN
  IF has_function_privilege('service_role','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
@@ -59,8 +59,12 @@ BEGIN
  OR (public.reality_osc_exact_advisory_ledger_v1('prepare_reasoning',req)->>'status') IS DISTINCT FROM 'OSC_EXACT_REQUEST_STAGED_NOT_APPROVED'
  OR public.reality_osc_exact_advisory_ledger_v1('read_permit',req) IS NOT NULL
  THEN RAISE EXCEPTION 'projection/pre-approval separation failed'; END IF;
+ staged_result:=public.reality_osc_exact_advisory_ledger_v1('prepare_reasoning',req);
  SELECT public.reality_osc_chat_exact_card_v1(o,ch,request_id) INTO card FROM reality_internal.osc_exact_reasoning_requests_v1;
- IF card->>'status' IS DISTINCT FROM 'OSC_EXACT_REASONING_REQUEST_CURRENT' THEN RAISE EXCEPTION 'card missing'; END IF;
+ IF card->>'status' IS DISTINCT FROM 'OSC_EXACT_REASONING_REQUEST_CURRENT'
+ OR card->'requestId' IS DISTINCT FROM staged_result->'requestId'
+ OR card->'fingerprint' IS DISTINCT FROM staged_result->'fingerprint'
+ OR staged_result->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'card missing'; END IF;
  cp:=jsonb_build_object('owner',o,'channelId',ch,'requestId',card->>'requestId','fingerprint',card->>'fingerprint',
   'requestDigest',d,'capCents',4,'issuerDecisionReceipt',public.fixture_hash('2'),'approvalSurface','REALITY_CHAT','explicitOwnerAction',true);
  obs:=cp||jsonb_build_object('deployment',deployment);

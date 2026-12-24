@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {createRealityGovernedOpenAIGateway} from '../qualification/pinned/reality-governed-openai-gateway-with-osc.js';
 import {bindOscSignedWorker,oscDigest,oscIdentity} from '../qualification/pinned/bind-osc-signed-worker.mjs';
 import {bindOscRealityChatApproval} from '../src/bind-osc-reality-chat-approval.mjs';
+import {bindOscApprovalObservation} from '../qualification/pinned/bind-osc-approval-observation.mjs';
 import {bindOscNativeLedger} from '../src/bind-osc-native-ledger.mjs';
 
 const hash=x=>'sha256:'+x.repeat(64);
@@ -20,8 +21,9 @@ const effects='READ_ONLY_OPERATIONAL_ADVISORY';
 const env={VERCEL_ENV:'preview',VERCEL_DEPLOYMENT_ID:'dpl_Rehearsal12345',REALITY_UNIVERSE_OSC_ADVISORY_READY:'true'};
 const parse=c=>c?JSON.parse(c):null;
 const equal=(a,b)=>oscDigest(a)===oscDigest(b);
-function harness(t,{system=false}={}){
+function harness(t,{system=false,connected=false}={}){
  const dir=mkdtempSync(join(tmpdir(),'osc-signed-qual-')); const file=join(dir,'fixture.db');
+ let queued=null,quote=null;const posted=new Map();
  let db=new DatabaseSync(file); let lose=false,loseProvider=false,calls=0,raw=null,drift=null;
  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})});
  db.exec(`PRAGMA journal_mode=WAL;
@@ -86,8 +88,10 @@ function harness(t,{system=false}={}){
     if(!valid(x))return null;
     const card={...x,...noAuthority,owner:x.scope.owner,head:x.scope.head,authorityDoc:x.scope.authorityDoc,
      requestId:randomUUID(),maximumCalls:1,ownerPolicyMaxCents:100,status:staged,
-     expiresAt:new Date(Date.now()+90000).toISOString(),fingerprint:oscDigest(x)};
+     expiresAt:scope.expiresAt,fingerprint:oscDigest(x)};
     db.prepare('INSERT OR IGNORE INTO draft VALUES(?,?,?,NULL)').run(x.key,JSON.stringify(card),oscDigest(binding(x)));
+    return {...parse(db.prepare('SELECT card FROM draft WHERE key=?').get(x.key).card),
+      status:'OSC_EXACT_REQUEST_STAGED_NOT_APPROVED'};
   })},
   readPermit,
   reserveIfCurrent(x){return tx(()=>{
@@ -129,7 +133,25 @@ function harness(t,{system=false}={}){
    return {ok:true,json:async()=>({id:'resp_osc_rehearsal',model,status:'completed',
     output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(response)}]}]})};
   }});
- const chat=bindOscRealityChatApproval({readExactPending:async ({owner,channelId,requestId})=>{
+ const publishPendingApproval=connected?async p=>{
+  if(!posted.has(p.requestId))posted.set(p.requestId,{...p,...noAuthority,
+   status:'OSC_EXACT_CHAT_APPROVAL_POSTED_OR_RECOVERED',receipt:oscDigest(p)});
+  return posted.get(p.requestId);
+ }:undefined;
+ const run=(l=loc)=>bindOscSignedWorker({native,openAIGateway:gateway,env,model,publishPendingApproval})(l);
+ const observation=connected?bindOscApprovalObservation({queue:{send:async (topic,p)=>{
+  queued={topic,p};return {messageId:'fixture-existing-trigger'};}},
+  owner:scope.owner,deployment:env.VERCEL_DEPLOYMENT_ID,runWorker:run,readExactOutcome:async p=>{
+   const entry=db.prepare('SELECT * FROM draft').all().find(r=>parse(r.card).requestId===p.requestId);
+   const card=parse(entry?.card);const permit=parse(entry?.permit);
+   if(!card||!valid(card)||card.fingerprint!==p.fingerprint||card.requestDigest!==p.requestDigest)return null;
+   if(!permit||!quote)return {status:'OSC_APPROVAL_OR_QUOTE_PENDING'};
+   if(permit.capCents!==p.capCents||quote!==permit.permitReceipt)return null;
+   return {...p,...loc,...noAuthority,effect:effects,approvalSurface:'REALITY_CHAT',expiresAt:card.expiresAt,
+    permitReceipt:permit.permitReceipt,quoteReceipt:hash('9'),status:'OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT'};
+  }
+ }):null;
+ const chat=bindOscRealityChatApproval({armApprovalObservation:observation?.arm,readExactPending:async ({owner,channelId,requestId})=>{
   const r=db.prepare('SELECT * FROM draft').all().map(x=>parse(x.card)).find(c=>c.requestId===requestId&&c.owner===owner&&c.channelId===channelId);
   return r&&valid(r)?r:null;
  },approveWithExistingIssuer:async x=>tx(()=>{
@@ -146,7 +168,9 @@ function harness(t,{system=false}={}){
  const currentCard=()=>parse(db.prepare('SELECT card FROM draft').get()?.card);
  const session={authenticated:true,sameOrigin:true,explicitOwnerAction:true,userId:scope.owner,channelId:scope.channelId};
  return {loc,projection,scope,response,session,chat,currentCard,
-  run:(l=loc)=>bindOscSignedWorker({native,openAIGateway:gateway,env,model})(l),ingest,
+  run,ingest,get posted(){return posted.size},
+  commitQuote(){quote=parse(db.prepare('SELECT permit FROM draft').get()?.permit)?.permitReceipt},
+  deliver(){return observation.deliverAuthenticated(queued.p,{topicName:queued.topic})},
   approve:()=>{const r=currentCard();return chat({ownerSession:session,requestId:r.requestId,action:'approve',fingerprint:r.fingerprint,capCents:10})},
   reopen(){db.close();db=new DatabaseSync(file)},interrupt(){lose=true},interruptProvider(){loseProvider=true},
   revoke(){db.exec('UPDATE state SET revoked=1')},duringProvider(f){drift=f},
@@ -224,4 +248,20 @@ test('standing system awareness has no job or shift and can surface an opportuni
  assert.equal(payload.intent.unfinished,'No outstanding work or assigned objective.');
  assert.equal(Object.hasOwn(payload,'shift_id'),false);
  assert.equal(x.original_job_completed,false);assert.equal(x.execution_authorized,false);
+});
+
+test('standing observation reaches the inline-card publisher and the same Trigger resumes the original worker',async t=>{
+ const h=harness(t,{system:true,connected:true});
+ assert.equal((await h.run()).status,'OSC_OPENAI_REASONING_APPROVAL_REQUIRED');
+ assert.equal((await h.run()).status,'OSC_OPENAI_REASONING_APPROVAL_REQUIRED');
+ assert.equal(h.posted,1);
+ assert.equal(h.calls,0);
+ assert.equal((await h.approve()).approved,true);
+ await assert.rejects(h.deliver(),/OSC_APPROVAL_OR_QUOTE_NOT_COMMITTED/);
+ h.commitQuote();
+ assert.equal((await h.deliver()).status,'OSC_ADVISORY_RECORDED');
+ h.reopen();
+ assert.equal((await h.deliver()).status,'OSC_ADVISORY_RECOVERED_NO_REPLAY');
+ assert.equal(h.count,1);
+ assert.equal(h.calls,1);
 });

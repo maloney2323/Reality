@@ -143,7 +143,14 @@ BEGIN
     'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
      pg_catalog.jsonb_build_array(bind,k,d,p->>'model','OPENAI','READ_ONLY_OPERATIONAL_ADVISORY')::text,'UTF8')),'hex'),p->>'model')
    ON CONFLICT DO NOTHING;
-  RETURN pg_catalog.jsonb_build_object('status','OSC_EXACT_REQUEST_STAGED_NOT_APPROVED');
+  SELECT * INTO r FROM reality_internal.osc_exact_reasoning_requests_v1
+   WHERE request_key=k AND request_digest=d AND binding=bind AND channel_id=(s->>'channelId')::uuid
+     AND model=p->>'model' FOR SHARE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  RETURN pg_catalog.jsonb_build_object('status','OSC_EXACT_REQUEST_STAGED_NOT_APPROVED',
+    'owner',s->'owner','channelId',r.channel_id,'requestId',r.request_id,'requestDigest',r.request_digest,
+    'fingerprint',r.fingerprint,'expiresAt',s->'expiresAt','effect','READ_ONLY_OPERATIONAL_ADVISORY',
+    'execution_authorized',false,'installation_authorized',false,'new_source_access_authorized',false);
  END IF;
  SELECT * INTO r FROM reality_internal.osc_exact_reasoning_requests_v1
   WHERE request_key=k AND request_digest=d AND binding=bind AND model=p->>'model' FOR SHARE;

@@ -18,7 +18,7 @@ const traceOK=(a,b)=>a?.schema==='reality-signal-integrity-receipt-v1'&&
  a.parent_packet_id===null&&b.parent_packet_id===a.packet_id&&
  a.semantic_accuracy_verified===false&&b.semantic_accuracy_verified===false&&
  a.execution_authorized===false&&b.execution_authorized===false;
-export function bindOscSignedWorker({native,openAIGateway,env=process.env,model,now=Date.now}={}){
+export function bindOscSignedWorker({native,openAIGateway,publishPendingApproval,env=process.env,model,now=Date.now}={}){
  if(env.VERCEL_ENV!=='preview'||env.REALITY_UNIVERSE_OSC_ADVISORY_READY!=='true')return null;
  const dep=env.VERCEL_DEPLOYMENT_ID;
  if(typeof openAIGateway?.readOnlyOperationalAdvisory!=='function'||!deployment.test(dep??'')||!['readSignedWake','readProjection','readAdvisory','appendAdvisoryIfCurrent',
@@ -28,7 +28,7 @@ export function bindOscSignedWorker({native,openAIGateway,env=process.env,model,
   if(!locator||Object.keys(locator).length!==2||!uuid.test(locator.eventId??'')||!uuid.test(locator.deliveryNonce??''))
    return safe('OSC_EXACT_DELIVERY_LOCATOR_REQUIRED');
   const loc=Object.freeze({eventId:locator.eventId,deliveryNonce:locator.deliveryNonce,deployment:dep});
-  let pinned=null;
+  let pinned=null, pending=null;
   const current=async()=>{
    const r=await native.readSignedWake(loc);
    if(r?.status!=='CURRENT_SIGNED_OPERATIONAL_ADVISORY_SCOPE'||r.eventId!==loc.eventId||
@@ -75,8 +75,14 @@ export function bindOscSignedWorker({native,openAIGateway,env=process.env,model,
         return p;
       // Store the exact pending decision basis. This neither issues a permit
       // nor sends a chat message, and the cap is selected by the owner.
-      await native.stageReasoningRequestIfCurrent({...permitFor(x),channelId:x.scope.channelId,
+      const staged=await native.stageReasoningRequestIfCurrent({...permitFor(x),channelId:x.scope.channelId,
        effect:'READ_ONLY_OPERATIONAL_ADVISORY',provider:'OPENAI'});
+      if(staged?.status==='OSC_EXACT_REQUEST_STAGED_NOT_APPROVED'&&staged.owner===x.scope.owner&&
+        staged.channelId===x.scope.channelId&&staged.requestDigest===x.requestDigest&&
+        staged.effect==='READ_ONLY_OPERATIONAL_ADVISORY'&&staged.execution_authorized===false&&
+        staged.installation_authorized===false&&staged.new_source_access_authorized===false&&
+        uuid.test(staged.requestId??'')&&hash.test(staged.fingerprint??'')&&
+        Date.parse(staged.expiresAt??'')===Date.parse(x.scope.expiresAt))pending=staged;
       return null;
     }},
     openAIGateway,nativeMeter:{runNativeMeteredResponseOnce:async (x,call)=>{
@@ -93,7 +99,20 @@ export function bindOscSignedWorker({native,openAIGateway,env=process.env,model,
         result:{status:'OSC_METER_HOLD'};
     }}
   }});
-  return run(loc);
+  const result=await run(loc);
+  if(typeof publishPendingApproval==='function'&&result?.status==='OSC_OPENAI_REASONING_APPROVAL_REQUIRED'){
+   if(!pending||!await current())return safe('OSC_PENDING_CHAT_APPROVAL_NOT_CURRENT');
+   // Server-only publication through existing Reality Chat. Only the exact
+   // request locator is sent, never its evidence, budget permit or model input.
+   const pointer={owner:pending.owner,channelId:pending.channelId,requestId:pending.requestId,
+    fingerprint:pending.fingerprint,kind:'OSC_EXACT_REASONING_APPROVAL'};
+   const posted=await publishPendingApproval(Object.freeze({...pointer}));
+   if(posted?.status!=='OSC_EXACT_CHAT_APPROVAL_POSTED_OR_RECOVERED'||
+      !['owner','channelId','requestId','fingerprint','kind'].every(k=>pointer[k]===posted[k])||
+      !hash.test(posted.receipt??'')||posted.execution_authorized!==false||posted.installation_authorized!==false||
+      posted.new_source_access_authorized!==false)throw Error('OSC_CHAT_APPROVAL_PUBLICATION_UNCONFIRMED');
+  }
+  return result;
  }
  return handler;
 }

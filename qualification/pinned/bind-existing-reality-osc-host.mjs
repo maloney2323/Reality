@@ -8,15 +8,16 @@ import {bindOscRealityChatApproval} from './bind-osc-reality-chat-approval.mjs';
 import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-v1.js';
 import {bindOscApprovalObservation} from './bind-osc-approval-observation.mjs';
 export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyTriggerDelivery,
- readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,
+ readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,publishPendingApproval,
  queue,owner,fetchImpl,now=Date.now}={}){
  if(env.VERCEL_ENV!=='preview'||env.REALITY_UNIVERSE_OSC_ADVISORY_READY!=='true')return null;
  if(typeof callWakeIntake!=='function'||callWakeIntake===callPrivateLedger||
   callWakeIntake===callChatIssuer||callChatIssuer===callPrivateLedger)
    throw Error('OSC_DISTINCT_EXISTING_AUTHORITY_PORTS_REQUIRED');
+ if(typeof publishPendingApproval!=='function')throw Error('OSC_EXISTING_CHAT_PUBLICATION_REQUIRED');
  const native=bindOscNativeLedger({callPrivateLedger});
  const openAIGateway=createRealityGovernedOpenAIGateway({model,apiKey,fetchImpl,readCurrentOscInvocation:native.readCurrentInvocation});
- const runWorker=bindOscSignedWorker({env,model,native,openAIGateway,now});
+ const runWorker=bindOscSignedWorker({env,model,native,openAIGateway,publishPendingApproval,now});
  const onGovernedObservation=bindOscTriggerIngress({verifyTriggerDelivery,readScopedProjection,deployment:env.VERCEL_DEPLOYMENT_ID,
   runWorker,now,writeVerifiedWake:({grantId,signedScope,projection})=>
     callWakeIntake('reality_osc_ingest_verified_wake_v1',{grant_id:grantId,s:signedScope,projection_argument:projection})});
