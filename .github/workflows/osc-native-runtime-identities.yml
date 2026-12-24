@@ -1,0 +1,21 @@
+name: OSC native runtime identities (disposable only)
+on:
+  create:
+  push:
+    branches: ['dot/osc-native/runtime-identities-20261224']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/osc-native/runtime-identities-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: PostgreSQL native role and socket-auth fixture
+        run: |
+          docker pull postgres:17
+          docker image inspect postgres:17 --format='{{index .RepoDigests 0}}'
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" --entrypoint bash postgres:17 /repo/test/run-native-runtime-principals.sh
