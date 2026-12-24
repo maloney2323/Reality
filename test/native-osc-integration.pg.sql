@@ -13,6 +13,7 @@ CREATE TABLE public.universe_events (event_id uuid PRIMARY KEY,
  continuity_root_id uuid NOT NULL, worldline_id uuid NOT NULL, lineage_hash text NOT NULL,parent_event_id uuid);
 \ir ../sql/reality-osc-exact-authority-bindings-v1.sql
 \ir ../sql/reality-osc-exact-advisory-ledger-v1.sql
+\ir ../sql/reality-osc-exact-approval-observation-v1.sql
 CREATE FUNCTION public.fixture_hash(c text) RETURNS text LANGUAGE sql AS 'SELECT ''sha256:''||repeat(c,64)';
 DO $native$
 DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_random_uuid(); e uuid:=gen_random_uuid();
@@ -20,12 +21,14 @@ DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_rando
  k text:=public.fixture_hash('a'); d text:=public.fixture_hash('b'); h text:=public.fixture_hash('c');
  at timestamptz:=clock_timestamp()-interval '5 seconds'; end_at timestamptz:=clock_timestamp()+interval '15 minutes';
  deployment text:='dpl_onlyDisposable1234'; model text:='gpt-5.4-2026-03-05'; loc jsonb; s jsonb; p jsonb;
- scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb;
+ scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; obs jsonb; observed jsonb;
  resp jsonb; advice jsonb:='{"next_judgment":{"disposition":"WAIT"}}'; first_receipt jsonb; final_receipt jsonb;
 BEGIN
  IF has_function_privilege('service_role','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
    OR has_function_privilege('service_role','public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb)','EXECUTE')
    OR has_function_privilege('authenticated','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
+   OR has_function_privilege('service_role','public.reality_osc_read_exact_approval_observation_v1(jsonb)','EXECUTE')
+   OR NOT has_function_privilege('reality_osc_wake_intake','public.reality_osc_read_exact_approval_observation_v1(jsonb)','EXECUTE')
    OR has_table_privilege('service_role','reality_internal.osc_confirmed_owner_caps_v1','INSERT')
    OR NOT has_function_privilege('reality_osc_wake_intake','public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'privilege separation failed'; END IF;
@@ -60,6 +63,10 @@ BEGIN
  IF card->>'status' IS DISTINCT FROM 'OSC_EXACT_REASONING_REQUEST_CURRENT' THEN RAISE EXCEPTION 'card missing'; END IF;
  cp:=jsonb_build_object('owner',o,'channelId',ch,'requestId',card->>'requestId','fingerprint',card->>'fingerprint',
   'requestDigest',d,'capCents',4,'issuerDecisionReceipt',public.fixture_hash('2'),'approvalSurface','REALITY_CHAT','explicitOwnerAction',true);
+ obs:=cp||jsonb_build_object('deployment',deployment);
+ IF (public.reality_osc_read_exact_approval_observation_v1(obs)->>'status') IS DISTINCT FROM 'OSC_APPROVAL_OR_QUOTE_PENDING'
+ OR public.reality_osc_read_exact_approval_observation_v1(obs||jsonb_build_object('owner',gen_random_uuid())) IS NOT NULL
+ THEN RAISE EXCEPTION 'early approval observation or owner isolation failed'; END IF;
  IF public.reality_osc_chat_confirm_exact_cap_v1(cp||jsonb_build_object('requestDigest',h)) IS NOT NULL
  THEN RAISE EXCEPTION 'wrong digest was approved'; END IF;
  a:=public.reality_osc_chat_confirm_exact_cap_v1(cp);
@@ -68,10 +75,18 @@ BEGIN
  THEN RAISE EXCEPTION 'exact approval or recovery failed'; END IF;
  req:=req||jsonb_build_object('permitReceipt',a->>'receipt','maxOutputTokens',1200,'requestBytes',8000);
  IF public.reality_osc_exact_advisory_ledger_v1('reserve',req) IS NOT NULL THEN RAISE EXCEPTION 'reserved without quote'; END IF;
+ IF (public.reality_osc_read_exact_approval_observation_v1(obs)->>'status') IS DISTINCT FROM 'OSC_APPROVAL_OR_QUOTE_PENDING'
+ OR public.reality_osc_read_exact_approval_observation_v1(obs||jsonb_build_object('capCents',8)) IS NOT NULL
+ THEN RAISE EXCEPTION 'observation advanced without quote or accepted different cap'; END IF;
  q:=jsonb_build_object('requestId',card->>'requestId','requestDigest',d,'model',model,
    'permitReceipt',a->>'receipt','quoteReceipt',public.fixture_hash('3'),'authority_current',true,'reserved_microusd',39999);
  IF public.reality_osc_issuer_bind_exact_quote_v1(q||jsonb_build_object('reserved_microusd',40001))
  OR NOT public.reality_osc_issuer_bind_exact_quote_v1(q) THEN RAISE EXCEPTION 'cap not enforced'; END IF;
+ observed:=public.reality_osc_read_exact_approval_observation_v1(obs);
+ IF observed->>'status' IS DISTINCT FROM 'OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT'
+ OR observed->>'eventId' IS DISTINCT FROM e::text OR observed->>'deliveryNonce' IS DISTINCT FROM n::text
+ OR observed->>'quoteReceipt' IS DISTINCT FROM q->>'quoteReceipt'
+ THEN RAISE EXCEPTION 'observation did not resolve exact approved event'; END IF;
  r:=public.reality_osc_exact_advisory_ledger_v1('reserve',req);
  IF r->>'status' IS DISTINCT FROM 'EXACT_NATIVE_METER_INVOKE_ONCE'
  OR public.reality_osc_exact_advisory_ledger_v1('reserve',req) IS NOT NULL THEN RAISE EXCEPTION 'native reservation failed'; END IF;
@@ -100,7 +115,8 @@ BEGIN
   OR public.reality_osc_exact_advisory_ledger_v1('append_advisory',req) IS DISTINCT FROM receipt
  THEN RAISE EXCEPTION 'append verification and exact retry failed'; END IF;
  INSERT INTO public.universe_events VALUES(gen_random_uuid(),z,wl,repeat('6',64),tip);
- IF public.reality_osc_exact_advisory_ledger_v1('scope',loc) IS NOT NULL
+ IF public.reality_osc_read_exact_approval_observation_v1(obs) IS NOT NULL
+  OR public.reality_osc_exact_advisory_ledger_v1('scope',loc) IS NOT NULL
   OR public.reality_osc_chat_exact_card_v1(o,ch,(card->>'requestId')::uuid) IS NOT NULL
  THEN RAISE EXCEPTION 'old head was still current'; END IF;
  IF NOT public.reality_osc_issuer_revoke_exact_v1('READ_GRANT',g::text)

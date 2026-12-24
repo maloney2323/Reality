@@ -5,10 +5,11 @@ import {bindOscSignedWorker} from './bind-osc-signed-worker.mjs';
 import {bindOscNativeLedger} from './bind-osc-native-ledger.mjs';
 import {bindOscTriggerIngress,bindOscChatIssuerPorts} from './bind-osc-trigger-and-chat.mjs';
 import {bindOscRealityChatApproval} from './bind-osc-reality-chat-approval.mjs';
-import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-with-osc.js';
+import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-v1.js';
+import {bindOscApprovalObservation} from './bind-osc-approval-observation.mjs';
 export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyTriggerDelivery,
  readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,
- fetchImpl,now=Date.now}={}){
+ queue,owner,fetchImpl,now=Date.now}={}){
  if(env.VERCEL_ENV!=='preview'||env.REALITY_UNIVERSE_OSC_ADVISORY_READY!=='true')return null;
  if(typeof callWakeIntake!=='function'||callWakeIntake===callPrivateLedger||
   callWakeIntake===callChatIssuer||callChatIssuer===callPrivateLedger)
@@ -19,6 +20,11 @@ export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyT
  const onGovernedObservation=bindOscTriggerIngress({verifyTriggerDelivery,readScopedProjection,deployment:env.VERCEL_DEPLOYMENT_ID,
   runWorker,now,writeVerifiedWake:({grantId,signedScope,projection})=>
     callWakeIntake('reality_osc_ingest_verified_wake_v1',{grant_id:grantId,s:signedScope,projection_argument:projection})});
- const onOwnerChatAction=bindOscRealityChatApproval({...bindOscChatIssuerPorts({callChatIssuer,readConfirmedOwnerDecision}),now});
- return Object.freeze({onGovernedObservation,onOwnerChatAction,runWorker});
+ const approvalObservation=bindOscApprovalObservation({queue,owner,deployment:env.VERCEL_DEPLOYMENT_ID,
+  readExactOutcome:p=>callWakeIntake('reality_osc_read_exact_approval_observation_v1',{p}),runWorker,now});
+ if(!approvalObservation)throw Error('OSC_EXISTING_TRIGGER_APPROVAL_READBACK_REQUIRED');
+ const onOwnerChatAction=bindOscRealityChatApproval({...bindOscChatIssuerPorts({callChatIssuer,readConfirmedOwnerDecision}),
+  armApprovalObservation:approvalObservation.arm,now});
+ return Object.freeze({onGovernedObservation,onOwnerChatAction,runWorker,
+  onApprovedObservation:approvalObservation.deliverAuthenticated});
 }

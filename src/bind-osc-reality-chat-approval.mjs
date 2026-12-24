@@ -6,7 +6,7 @@ const sha=/^sha256:[a-f0-9]{64}$/;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const forbidden=(r)=>r?.execution_authorized!==false||r?.installation_authorized!==false||
  r?.new_source_access_authorized!==false;
-export function bindOscRealityChatApproval({readExactPending,approveWithExistingIssuer,now=Date.now}={}){
+export function bindOscRealityChatApproval({readExactPending,approveWithExistingIssuer,armApprovalObservation,now=Date.now}={}){
  if(typeof readExactPending!=='function'||typeof approveWithExistingIssuer!=='function')
   throw Error('OSC_REALITY_CHAT_OWNER_ISSUER_REQUIRED');
  const validBasis=(r,s,requestId)=>r?.status==='OSC_EXACT_REASONING_REQUEST_CURRENT'&&!forbidden(r)&&
@@ -29,7 +29,12 @@ export function bindOscRealityChatApproval({readExactPending,approveWithExisting
     selectedCapCents:null,approval_surface:'REALITY_CHAT',approved:false};
   if(s.explicitOwnerAction!==true||fingerprint!==r.fingerprint||
      !Number.isSafeInteger(capCents)||capCents<1||capCents>r.ownerPolicyMaxCents)return null;
-  const a=await approveWithExistingIssuer({...scope,fingerprint,capCents,requestDigest:r.requestDigest});
+  const basis={...scope,fingerprint,capCents,requestDigest:r.requestDigest};
+  if(typeof armApprovalObservation==='function'){
+   const armed=await armApprovalObservation(basis,r.expiresAt);
+   if(armed?.status!=='OSC_APPROVAL_OBSERVATION_ARMED'||forbidden(armed))return null;
+  }
+  const a=await approveWithExistingIssuer(basis);
   // Issuer must check and record the exact action atomically. Do not return
   // internal permit locators/credentials in the Chat view.
   if(a?.status!=='OSC_OWNER_REASONING_APPROVED'||forbidden(a)||a.owner!==s.userId||
