@@ -27,3 +27,26 @@ If installation is later considered, rehearse restoration of the prior worker
 revision and the exact database function definitions; disable candidate flags
 first, keep receipt tables and all evidence immutable, and never replay or
 recreate the checkpoint or owner approval.
+
+## Distinguish experience delivery from an intelligence gain
+
+A native fixture can establish that one persisted, independently supported
+settlement has one canonical return, is available only under a later exact
+context consent, and is delivered to the first Cleaner as historical
+experience. It cannot establish that a live Universe decision improved.
+
+For subsequent independent qualification, lock an unfamiliar case and its
+scoring rules before the run. Give both arms the same model, baseline evidence,
+event, authority and budget; only access to the derived, verified lesson
+differs. Do not supply a target finding, expected conclusion, diagnostic hint
+or recovery method. An independent review grades the decision against the
+evidence, uncertainty, worthwhile questions, and hold/act judgment. Include a
+lookalike case in which reuse is inappropriate. Record whether the admitted
+lesson changed the decision and whether the change was better. No change, an
+unsupported change, or improved wording alone is not a demonstrated gain.
+This supplementary check does not edit or replace the frozen benchmark.
+
+Hosted validation remains outside this maintenance authorization. The
+held checkpoint and its 40 exact evidence identities remain untouched; no
+retained historical permission, old route, queue receipt or new proof can
+authorize execution without the existing current owner decision.

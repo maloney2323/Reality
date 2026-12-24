@@ -74,9 +74,17 @@ BEGIN
     WHERE r.x->>'kind'='VERIFIED_LESSON' AND item#>>'{observation,observation_id}'=e.event_id::text
       AND item#>>'{verification,receipt_sha256}'=r.x->>'receipt'
   ) v ON true
+  UNION ALL
+  SELECT r.ord,r.x->>'receipt',r.x->>'kind', (checked.value->>'recorded_at')::timestamptz,
+   checked.value->>'statement',(checked.value->>'recorded_at')::timestamptz
+  FROM refs r
+  CROSS JOIN LATERAL (SELECT reality_internal.project_work_canonical_settlement_candidate_v1(
+   p_owner,r.x,cutoff) value WHERE r.x->>'kind'='VERIFIED_SETTLEMENT_LESSON') checked
+  WHERE checked.value IS NOT NULL
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object(
-  'member_sha256',NULL,'kind',CASE WHEN kind='VERIFIED_LESSON' THEN 'VERIFIED_EXPERIENCE' ELSE kind END,
+  'member_sha256',NULL,'kind',CASE WHEN kind IN ('VERIFIED_LESSON','VERIFIED_SETTLEMENT_LESSON')
+   THEN 'VERIFIED_EXPERIENCE' ELSE kind END,
   'record_receipt_sha256',receipt,'known_at',to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'statement',statement) ORDER BY ord),'[]'::jsonb)
  INTO projected FROM exact_rows

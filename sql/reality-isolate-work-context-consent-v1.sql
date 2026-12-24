@@ -17,10 +17,82 @@ ALTER TABLE reality_internal.isolate_work_backlog_batch_consent_v1
  ADD COLUMN approved_context_candidates jsonb NOT NULL DEFAULT '[]'::jsonb
  CHECK (jsonb_typeof(approved_context_candidates)='array' AND jsonb_array_length(approved_context_candidates)<=4);
 
+-- Read-only exact projection of an already persisted, independently verified
+-- canonical settlement. The Work consent pins the entire locator. A canonical
+-- settlement does not obtain an external outcome allowance or new authority.
+CREATE FUNCTION reality_internal.project_work_canonical_settlement_candidate_v1(
+ p_owner uuid,p_candidate jsonb,p_before timestamptz
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path='' AS $canonical$
+DECLARE witness jsonb; match_count integer; selected jsonb; known timestamptz; source text;
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ OR p_owner IS NULL OR p_before IS NULL OR p_before>clock_timestamp()
+ OR jsonb_typeof(p_candidate) IS DISTINCT FROM 'object'
+ OR (p_candidate - ARRAY['kind','shift','root','head','revision','return_event','settlement_receipt',
+     'original_work','source_ref','receipt']) <> '{}'::jsonb
+ OR p_candidate->>'kind' IS DISTINCT FROM 'VERIFIED_SETTLEMENT_LESSON'
+ OR EXISTS (SELECT FROM unnest(ARRAY['shift','root','return_event','settlement_receipt']) k(key)
+  WHERE coalesce(p_candidate->>k.key,'')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+ OR coalesce(p_candidate->>'head','')!~'^sha256:[a-f0-9]{64}$'
+ OR coalesce(p_candidate->>'revision','')!~'^[1-9][0-9]{0,14}$'
+ OR coalesce(p_candidate->>'receipt','')!~'^sha256:[a-f0-9]{64}$'
+ OR coalesce(p_candidate->>'original_work','')!~'^work:[a-f0-9]{32}$'
+ OR coalesce(p_candidate->>'source_ref','')!~'^(https://github[.]com/maloney2323/Reality/pull/[1-9][0-9]{0,8}|connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})$'
+ OR to_regprocedure('reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint)') IS NULL
+ THEN RETURN NULL; END IF;
+ source:=p_candidate->>'source_ref';
+ -- This existing native reader checks independently settled originals,
+ -- persisted delta reconstruction, and exact return membership in the
+ -- current canonical owner/shift Continuity lineage.
+ witness:=reality_internal.read_current_qualification_learning_v1(
+  p_owner,(p_candidate->>'shift')::uuid,(p_candidate->>'root')::uuid,
+  p_candidate->>'head',(p_candidate->>'revision')::bigint);
+ IF witness->>'status' IS DISTINCT FROM 'VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY'
+ OR witness->>'owner_id' IS DISTINCT FROM p_owner::text
+ OR witness->>'shift_id' IS DISTINCT FROM p_candidate->>'shift'
+ OR witness->>'continuity_root_id' IS DISTINCT FROM p_candidate->>'root'
+ OR witness->>'continuity_head_sha256' IS DISTINCT FROM p_candidate->>'head'
+ OR witness->>'continuity_revision' IS DISTINCT FROM p_candidate->>'revision'
+ OR witness->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+ OR witness->'policy_mutation_authorized' IS DISTINCT FROM 'false'::jsonb
+ OR witness->'capability_improvement_measured' IS DISTINCT FROM 'false'::jsonb
+ OR jsonb_typeof(witness->'verified_learning') IS DISTINCT FROM 'array'
+ THEN RETURN NULL; END IF;
+ SELECT count(*)::integer, jsonb_agg(v.item)->0 INTO match_count,selected
+ FROM jsonb_array_elements(witness->'verified_learning') v(item)
+ WHERE v.item->>'original_work_id'=p_candidate->>'original_work'
+ AND v.item->>'source_ref'=source
+ AND v.item->>'return_event_id'=p_candidate->>'return_event'
+ AND v.item->>'independent_settlement_receipt_id'=p_candidate->>'settlement_receipt'
+ AND 'sha256:'||(v.item->>'learning_delta_hash')=p_candidate->>'receipt'
+ AND v.item->>'disposition'='DO_NOT_REPLAY_SETTLED_ORIGINAL';
+ IF match_count<>1 THEN RETURN NULL; END IF;
+ -- Use actual ledger record/knowledge time as well as asserted time. No
+ -- historical perspective benefits from a late-recorded effective event.
+ SELECT greatest(e.created_at,e.assertion_time) INTO STRICT known
+ FROM public.universe_events e
+ WHERE e.event_id=(selected->>'return_event_id')::uuid
+ AND e.continuity_root_id=(p_candidate->>'root')::uuid
+ AND e.payload->>'owner_id'=p_owner::text
+ AND e.payload->>'shift_id'=p_candidate->>'shift'
+ AND e.payload->>'original_work_id'=p_candidate->>'original_work'
+ AND e.payload->>'source_ref'=source
+ AND e.event_kind='OUTCOME' AND e.epistemic_status='VERIFIED'
+ AND e.created_at IS NOT NULL AND e.assertion_time IS NOT NULL;
+ IF known>p_before THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('recorded_at',known,'statement',
+  'An earlier outcome for '||source||' was independently settled. Applicability to the present case is unverified.');
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $canonical$;
+REVOKE ALL ON FUNCTION reality_internal.project_work_canonical_settlement_candidate_v1(uuid,jsonb,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION reality_internal.validate_work_context_candidate_v1(
  p_owner uuid,p_candidate jsonb,p_before timestamptz
 ) RETURNS boolean LANGUAGE sql VOLATILE SET search_path='' AS $validate$
- SELECT coalesce((
+ SELECT CASE WHEN p_candidate->>'kind'='VERIFIED_SETTLEMENT_LESSON'
+ THEN reality_internal.project_work_canonical_settlement_candidate_v1(p_owner,p_candidate,p_before) IS NOT NULL
+ ELSE coalesce((
  SELECT (
    jsonb_typeof(p_candidate)='object' AND
    (p_candidate - ARRAY['kind','event','anchor','receipt','source_ref','scope_id','scope_revision','grant_activated_at'])='{}'::jsonb
@@ -73,7 +145,7 @@ CREATE FUNCTION reality_internal.validate_work_context_candidate_v1(
    AND e.owner_id=p_owner AND e.evidence_receipt_sha256=p_candidate->>'anchor'
    AND e.source_ref=p_candidate->>'source_ref'
    AND reality_internal.isolated_checkpoint_database_identity_v1() IS TRUE
- ),false);
+ ),false) END;
 $validate$;
 REVOKE ALL ON FUNCTION reality_internal.validate_work_context_candidate_v1(uuid,jsonb,timestamptz)
  FROM PUBLIC,anon,authenticated,service_role;

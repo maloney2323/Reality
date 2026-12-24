@@ -48,3 +48,13 @@ BEGIN
  RETURN jsonb_build_object('status','BACKLOG_READ_ONLY_REVIEW_READY','inventory_sha256',b.inventory_sha256,
   'binding_expires_at',b.expires_at,'scope_fingerprint','exact','finding_count',128);
 END $$;
+
+-- Synthetic witness at the interface of the installed native canonical reader.
+-- This fixture does not create an external outcome allowance or real settlement.
+CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,continuity_root_id uuid,payload jsonb,
+ event_kind text,epistemic_status text,created_at timestamptz,assertion_time timestamptz);
+CREATE TABLE reality_internal.fixture_canonical_learning(owner_id uuid,shift_id uuid,root_id uuid,head text,revision bigint,witness jsonb,active boolean);
+CREATE FUNCTION reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint) RETURNS jsonb LANGUAGE sql AS $$
+ SELECT witness FROM reality_internal.fixture_canonical_learning
+ WHERE (owner_id,shift_id,root_id,head,revision)=($1,$2,$3,$4,$5) AND active
+$$;

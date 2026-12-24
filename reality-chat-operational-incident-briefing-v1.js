@@ -560,28 +560,54 @@
     const cents=100;
     const button=node('button','rx-owner-incidents-refresh','Approve');button.type='button';
     button.setAttribute('aria-label','Approve discovery with a maximum total OpenAI cost of one US dollar');
-    batchReview.append(button);
+    button.disabled=true;
+    const contextNote=node('p','rx-owner-incidents-caption','Checking the exact evidence scope…');
+    batchReview.append(contextNote,button);
+    const manifest=b.manifest_sha256,inventory=b.inventory_sha256;
+    let displayedReview=null;
+    const validFundedReview=f=>f?.status==='WORK_BATCH_FUNDED_REVIEW_READY'&&f.cap_cents===cents&&
+      f.finding_count===b.finding_count&&b.inventory_sha256===inventory&&f.inventory_sha256===inventory&&
+      f.manifest_sha256===manifest&&f.currency==='USD'&&f.model_spend_authorized===false&&f.execution_authorized===false&&
+      /^sha256:[0-9a-f]{64}$/.test(f.approval_fingerprint??'')&&Date.parse(f.expires_at)>Date.now()&&
+      Date.parse(f.expires_at)<=Date.parse(b.binding_expires_at)&&Array.isArray(f.optional_context??[])&&
+      (f.optional_context??[]).length<=4&&(f.optional_context??[]).every(x=>
+       ['HISTORICAL_JUDGMENT','VERIFIED_LESSON','VERIFIED_SETTLEMENT_LESSON'].includes(x?.kind)&&
+       typeof x.source_ref==='string'&&x.source_ref.length>0&&x.source_ref.length<=240&&
+       /^sha256:[0-9a-f]{64}$/.test(x.receipt??''));
     const postFunded=async body=>{
      const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'content-type':'application/json'},signal:AbortSignal.timeout(15000),body:JSON.stringify(body)});
      return r.ok?(await r.json())?.funded:null;
     };
+    // Read-only review is shown before a single owner click. A changed
+    // historical scope cannot be silently approved after the button is tapped.
+    void postFunded({action:'prepare',cap_cents:cents}).then(f=>{
+     if(!current()||!validFundedReview(f)){
+      if(current())contextNote.textContent='The exact evidence scope is unavailable. Nothing has been approved.';
+      return;
+     }
+     const options=f.optional_context??[];
+     displayedReview={fingerprint:f.approval_fingerprint,context:JSON.stringify(options)};
+     const labels={HISTORICAL_JUDGMENT:'Historical judgment',VERIFIED_LESSON:'Verified outcome',
+      VERIFIED_SETTLEMENT_LESSON:'Independently settled outcome'};
+     contextNote.textContent=options.length?
+      'Also review '+options.map(x=>labels[x.kind]+': '+x.source_ref).join('; ')+'. No historical permission carries forward.':
+      'No additional historical context is included.';
+     button.disabled=false;
+    }).catch(()=>{if(current())contextNote.textContent='The exact evidence scope is unavailable. Nothing has been approved.';});
     button.addEventListener('click',async event=>{
-     if(!event.isTrusted||!current()||batchPending||document.visibilityState==='hidden'||
+     if(!event.isTrusted||!current()||batchPending||!displayedReview||document.visibilityState==='hidden'||
         Date.parse(b.binding_expires_at)<=Date.now())return;
-     const manifest=b.manifest_sha256;
-     const inventory=b.inventory_sha256;
      batchPending=true;button.disabled=true;
      let submitting=false;
      try{
       const f=await postFunded({action:'prepare',cap_cents:cents});
       if(!current()||document.visibilityState==='hidden')return;
-      if(f?.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||f.cap_cents!==cents||f.finding_count!==b.finding_count||
-       b.inventory_sha256!==inventory||f.inventory_sha256!==inventory||f.manifest_sha256!==manifest||f.currency!=='USD'||
-       f.model_spend_authorized!==false||f.execution_authorized!==false||
-       !/^sha256:[0-9a-f]{64}$/.test(f.approval_fingerprint??'')||
-       !(Date.parse(f.expires_at)>Date.now())||Date.parse(f.expires_at)>Date.parse(b.binding_expires_at))
+      if(!validFundedReview(f)||f.approval_fingerprint!==displayedReview.fingerprint||
+       JSON.stringify(f.optional_context??[])!==displayedReview.context){
+       displayedReview=null;
        throw Error('FUNDED_BATCH_REVIEW_CHANGED');
+      }
       submitting=true;
       const a=await postFunded({action:'approve',cap_cents:cents,scope_fingerprint:f.approval_fingerprint});
       if(!a||a.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||a.cap_cents!==cents||
@@ -590,7 +616,7 @@
      }catch{
       if(current())info.textContent=submitting?'Could not confirm approval. Refresh Reality Chat to check its status.':
        'The review changed or expired. Nothing was approved.';
-     }finally{batchPending=false;if(!submitting)button.disabled=false;}
+     }finally{batchPending=false;if(!submitting&&displayedReview)button.disabled=false;}
     });
     return;
    }

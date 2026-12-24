@@ -92,3 +92,68 @@ BEGIN
  OR public.reality_record_collective_work_context_advisory_v1(o,inv,d,appr,cap,result) IS NOT NULL
  THEN RAISE EXCEPTION 'Withdrawn history continued'; END IF;
 END $test$;
+
+DO $canonical_test$
+DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
+ retid uuid:=gen_random_uuid(); settled uuid:=gen_random_uuid(); t uuid:=gen_random_uuid();
+ d text:='dpl_CanonicalContext'; cap text:='sha256:'||repeat('1',64);
+ inv text:='sha256:'||repeat('2',64); man text:='sha256:'||repeat('3',64);
+ appr text:='sha256:'||repeat('4',64); ev text:='sha256:'||repeat('5',64);
+ snap text:='sha256:'||repeat('6',64); head text:='sha256:'||repeat('7',64);
+ delta text:=repeat('a',64); work text:='work:'||repeat('b',32);
+ source text:='https://github.com/maloney2323/Reality/pull/1';
+ now0 timestamptz:=clock_timestamp(); old timestamptz:=now0-interval '10 minutes';
+ candidate jsonb; scoped jsonb; result jsonb; first text;
+BEGIN
+ candidate:=jsonb_build_object('kind','VERIFIED_SETTLEMENT_LESSON','shift',sh,'root',root,
+  'head',head,'revision',2,'return_event',retid,'settlement_receipt',settled,'original_work',work,'source_ref',source,
+  'receipt','sha256:'||delta);
+ IF reality_internal.validate_work_context_candidate_v1(o,candidate,now0)
+ OR has_function_privilege('service_role','reality_internal.project_work_canonical_settlement_candidate_v1(uuid,jsonb,timestamptz)','EXECUTE')
+ OR has_function_privilege('authenticated','reality_internal.project_work_canonical_settlement_candidate_v1(uuid,jsonb,timestamptz)','EXECUTE')
+ THEN RAISE EXCEPTION 'Missing native evidence or wrong caller admitted'; END IF;
+ INSERT INTO reality_internal.fixture_canonical_learning VALUES(o,sh,root,head,2,jsonb_build_object(
+  'status','VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY','owner_id',o,'shift_id',sh,'continuity_root_id',root,
+  'continuity_head_sha256',head,'continuity_revision',2,'execution_authorized',false,'policy_mutation_authorized',false,
+  'capability_improvement_measured',false,'verified_learning',jsonb_build_array(jsonb_build_object(
+   'original_work_id',work,'source_ref',source,'return_event_id',retid,'independent_settlement_receipt_id',settled,
+   'learning_delta_hash',delta,'disposition','DO_NOT_REPLAY_SETTLED_ORIGINAL'))),true);
+ INSERT INTO public.universe_events VALUES(retid,root,jsonb_build_object('owner_id',o,'shift_id',sh,'original_work_id',work,
+  'source_ref',source),'OUTCOME','VERIFIED',old,old);
+ IF NOT reality_internal.validate_work_context_candidate_v1(o,candidate,now0)
+ OR reality_internal.validate_work_context_candidate_v1(gen_random_uuid(),candidate,now0)
+ OR reality_internal.validate_work_context_candidate_v1(o,candidate||jsonb_build_object('settlement_receipt',gen_random_uuid()),now0)
+ OR reality_internal.validate_work_context_candidate_v1(o,candidate||jsonb_build_object('head','sha256:'||repeat('8',64)),now0)
+ OR reality_internal.validate_work_context_candidate_v1(o,candidate||jsonb_build_object('execution_authorized',true),now0)
+ THEN RAISE EXCEPTION 'Exact canonical reference was not enforced'; END IF;
+ INSERT INTO reality_internal.isolate_ppf_openai_trial_v1 VALUES(t,o,d,cap,old,now0+interval '1 hour',NULL);
+ INSERT INTO reality_internal.isolate_work_batch_funded_v1 VALUES(o,inv,d,appr,'review',cap,t,100,0);
+ INSERT INTO reality_internal.fixture_snapshot VALUES(o,inv,d,appr,cap,jsonb_build_object(
+  'status','EXACT_AUTHORIZED_WORK_BATCH_SNAPSHOT','manifest_sha256',man,'archive_receipt_sha256',ev,
+  'approval_receipt_sha256',appr,'snapshot_sha256',snap,'observed_at',now0,'execution_authorized',false));
+ scoped:=jsonb_build_array(candidate);
+ INSERT INTO reality_internal.isolate_work_backlog_batch_binding_v1 VALUES(o,inv,man,d,'ready',old,now0+interval '1 hour',NULL,scoped);
+ IF public.reality_read_funded_work_collective_context_snapshot_v1(o,inv,d,appr,cap) IS NOT NULL
+ THEN RAISE EXCEPTION 'Canonical receipt transferred without Work consent'; END IF;
+ INSERT INTO reality_internal.isolate_work_backlog_batch_consent_v1
+  VALUES(o,inv,d,'review','session',man,'ready',appr,now0,now0+interval '1 hour',NULL,scoped);
+ result:=public.reality_read_funded_work_collective_context_snapshot_v1(o,inv,d,appr,cap);
+ first:=result#>>'{ppf_context,context_sha256}';
+ IF first IS NULL OR result#>>'{ppf_context,entries,0,kind}' IS DISTINCT FROM 'VERIFIED_EXPERIENCE'
+ OR result#>>'{ppf_context,entries,0,record_receipt_sha256}' IS DISTINCT FROM 'sha256:'||delta
+ OR result#>'{ppf_context,new_source_access_authorized}' IS DISTINCT FROM 'false'::jsonb
+ OR result#>'{ppf_context,execution_authorized}' IS DISTINCT FROM 'false'::jsonb
+ THEN RAISE EXCEPTION 'Exact canonical factual learning could not reach funded context'; END IF;
+ UPDATE public.universe_events SET created_at=now0+interval '1 second' WHERE event_id=retid;
+ IF public.reality_read_funded_work_collective_context_snapshot_v1(o,inv,d,appr,cap) IS NOT NULL
+ THEN RAISE EXCEPTION 'Late-recorded outcome contaminated historical snapshot'; END IF;
+ UPDATE public.universe_events SET created_at=old WHERE event_id=retid;
+ UPDATE reality_internal.fixture_canonical_learning SET active=false WHERE owner_id=o;
+ IF public.reality_read_funded_work_collective_context_snapshot_v1(o,inv,d,appr,cap) IS NOT NULL
+ THEN RAISE EXCEPTION 'Withdrawn canonical eligibility survived'; END IF;
+ UPDATE reality_internal.fixture_canonical_learning SET active=true WHERE owner_id=o;
+ UPDATE reality_internal.isolate_work_backlog_batch_consent_v1 SET revoked_at=now0 WHERE owner_id=o;
+ IF public.reality_read_funded_work_collective_context_snapshot_v1(o,inv,d,appr,cap) IS NOT NULL
+ THEN RAISE EXCEPTION 'Revoked Work consent survived'; END IF;
+END $canonical_test$;
+

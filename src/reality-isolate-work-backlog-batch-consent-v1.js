@@ -41,8 +41,15 @@ export async function exactFundedBacklogBatchConsent({session,db,env=process.env
  if(action==='prepare'){
   if(r.status!=='WORK_BATCH_FUNDED_REVIEW_READY'||r.model_spend_authorized!==false||r.currency!=='USD'||r.finding_count!==128||
      ![r.approval_fingerprint,r.inventory_sha256,r.manifest_sha256].every(x=>sha.test(x??'')))return null;
+  const optional=r.optional_context??[];
+  if(!Array.isArray(optional)||optional.length>4||
+     optional.some(x=>!x||!['HISTORICAL_JUDGMENT','VERIFIED_LESSON','VERIFIED_SETTLEMENT_LESSON'].includes(x.kind)||
+      typeof x.source_ref!=='string'||!x.source_ref.trim()||x.source_ref.length>240||
+      /[\u0000-\u001f\u007f]/u.test(x.source_ref)||!sha.test(x.receipt??''))||
+     new Set(optional.map(x=>x.receipt)).size!==optional.length)return null;
   return {...safe,finding_count:128,approval_fingerprint:r.approval_fingerprint,
-   inventory_sha256:r.inventory_sha256,manifest_sha256:r.manifest_sha256};
+   inventory_sha256:r.inventory_sha256,manifest_sha256:r.manifest_sha256,
+   optional_context:optional.map(({kind,source_ref,receipt})=>({kind,source_ref,receipt}))};
  }
  if(r.status!=='WORK_BATCH_FUNDED_CONSENT_RECORDED'||r.model_spend_authorized!==true||
     !uuid.test(r.trial_id??'')||!sha.test(r.approval_receipt_sha256??''))return null;

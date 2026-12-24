@@ -7,6 +7,9 @@ on:
       - 'test/fixtures/reality-collective-native/**'
       - 'sql/reality-isolate-collective-ppf-context-v1.sql'
       - 'sql/reality-isolate-work-verifier-wake-ledger-v1.sql'
+      - 'sql/reality-isolate-work-context-consent-v1.sql'
+      - 'sql/reality-isolate-canonical-settlement-readiness-v1.sql'
+      - 'test/fixtures/reality-canonical-settlement/**'
 permissions:
   contents: read
 jobs:
@@ -31,14 +34,17 @@ jobs:
             test/bind-exact-independent-work-review.test.mjs \
             test/exact-work-verifier-native-wake-ports.test.mjs \
             test/exact-work-verifier-wake-route.test.mjs \
-            test/funded-work-recovered-review-handoff.test.mjs
+            test/funded-work-recovered-review-handoff.test.mjs \
+            test/reality-isolate-settlement-context-consent.test.mjs
       - name: PostgreSQL 17 fixture migrations, no network
         shell: bash
         run: |
           for suite in \
             test/fixtures/reality-collective-native/qualification.sql \
             test/fixtures/reality-work-verifier-wake-ledger.pg.sql \
-            test/fixtures/reality-protected-settlement-read/qualify.sql
+            test/fixtures/reality-protected-settlement-read/qualify.sql \
+            test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql \
+            test/fixtures/reality-canonical-settlement/qualify.sql
           do
             docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" \
               --entrypoint bash postgres:17 -ceu '
