@@ -1,0 +1,41 @@
+name: OSC protected Preview build rehearsal (no deployment)
+on:
+  push:
+    branches: ['dot/osc-preview-build-only-20261224']
+permissions:
+  contents: read
+jobs:
+  build-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_TELEMETRY_DISABLED: '1'
+      DO_NOT_TRACK: '1'
+      NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify exact source and reproduce the compiled Preview locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '816fc1c32a4f73906deb38446b58e834209868cb'
+          git diff --quiet HEAD^ HEAD -- api src sql vercel.json reality-chat-simple.html bind-osc-inline-chat-ui.mjs package.json
+          node -e 'if(require("./vercel.json").git.deploymentEnabled!==false)process.exit(1)'
+          mkdir -p .vercel
+          printf '%s\n' '{"projectId":"prj_5A3b0WG9IuvzyEUBw9tD9v8jcha8","orgId":"team_PorNAPmuRfcBHlWnYFf1a3T7","projectName":"reality","settings":{"framework":null,"nodeVersion":"24.x","rootDirectory":null,"buildCommand":null,"outputDirectory":null,"installCommand":null,"devCommand":null,"directoryListing":false}}' > .vercel/project.json
+          test ! -e .vercel/.env.preview.local
+          npx --yes vercel@48.12.0 build --standalone --target preview
+          test -f .vercel/output/config.json
+          test -f .vercel/output/static/reality-chat-simple.html
+          test -f .vercel/output/static/bind-osc-inline-chat-ui.mjs
+          test -d .vercel/output/functions/api/reality/personal-chat.func
+          node -e 'const c=require("./.vercel/output/config.json"); if(c.version!==3)process.exit(1); console.log("PASS Build Output API v3 contracts: Chat HTML, browser adapter, private Chat function")'
+          (cd .vercel/output && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/osc-preview-build-files.sha256"
+          printf 'OSC_PREVIEW_BUILD_FILES '; sha256sum "$RUNNER_TEMP/osc-preview-build-files.sha256" | cut -d" " -f1
+          printf 'OSC_PREVIEW_BUILD_FILE_COUNT '; wc -l < "$RUNNER_TEMP/osc-preview-build-files.sha256"
+          git log -1 --format='OSC_PREINSTALL_PINNED_APPLICATION_SOURCE %P'
