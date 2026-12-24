@@ -8,14 +8,15 @@ import {bindOscRealityChatApproval} from './bind-osc-reality-chat-approval.mjs';
 import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-v1.js';
 import {bindOscApprovalObservation} from './bind-osc-approval-observation.mjs';
 import {bindOscExactOpenAIQuote} from './bind-osc-exact-openai-quote.mjs';
+import {bindOscRealityChatRoute} from './bind-osc-reality-chat-route.mjs';
 export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyTriggerDelivery,
- readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,publishPendingApproval,
+ readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,
  queue,owner,fetchImpl,now=Date.now}={}){
  if(env.VERCEL_ENV!=='preview'||env.REALITY_UNIVERSE_OSC_ADVISORY_READY!=='true')return null;
  if(typeof callWakeIntake!=='function'||callWakeIntake===callPrivateLedger||
   callWakeIntake===callChatIssuer||callChatIssuer===callPrivateLedger)
    throw Error('OSC_DISTINCT_EXISTING_AUTHORITY_PORTS_REQUIRED');
- if(typeof publishPendingApproval!=='function')throw Error('OSC_EXISTING_CHAT_PUBLICATION_REQUIRED');
+ const publishPendingApproval=p=>callPrivateLedger('reality_osc_publish_exact_chat_pointer_v1',{p});
  const native=bindOscNativeLedger({callPrivateLedger});
  const openAIGateway=createRealityGovernedOpenAIGateway({model,apiKey,fetchImpl,readCurrentOscInvocation:native.readCurrentInvocation});
  const ensureExactQuote=bindOscExactOpenAIQuote({apiKey,fetchImpl,readCurrentPermit:native.readPermit,
@@ -29,6 +30,8 @@ export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyT
  if(!approvalObservation)throw Error('OSC_EXISTING_TRIGGER_APPROVAL_READBACK_REQUIRED');
  const onOwnerChatAction=bindOscRealityChatApproval({...bindOscChatIssuerPorts({callChatIssuer,readConfirmedOwnerDecision}),
   armApprovalObservation:approvalObservation.arm,now});
- return Object.freeze({onGovernedObservation,onOwnerChatAction,runWorker,
+ const routeOwnerChat=bindOscRealityChatRoute({onOwnerChatAction,origin:'https://'+env.VERCEL_URL,
+  listExactPending:({owner,channelId})=>callChatIssuer('reality_osc_list_exact_chat_pointers_v1',{p_owner:owner,p_channel:channelId})});
+ return Object.freeze({onGovernedObservation,onOwnerChatAction,routeOwnerChat,runWorker,
   onApprovedObservation:approvalObservation.deliverAuthenticated});
 }

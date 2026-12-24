@@ -14,6 +14,7 @@ CREATE TABLE public.universe_events (event_id uuid PRIMARY KEY,
 \ir ../sql/reality-osc-exact-authority-bindings-v1.sql
 \ir ../sql/reality-osc-exact-advisory-ledger-v1.sql
 \ir ../sql/reality-osc-exact-approval-observation-v1.sql
+\ir ../sql/reality-osc-exact-chat-publication-v1.sql
 CREATE FUNCTION public.fixture_hash(c text) RETURNS text LANGUAGE sql AS 'SELECT ''sha256:''||repeat(c,64)';
 DO $native$
 DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_random_uuid(); e uuid:=gen_random_uuid();
@@ -21,7 +22,7 @@ DECLARE o uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); wl uuid:=gen_rando
  k text:=public.fixture_hash('a'); d text:=public.fixture_hash('b'); h text:=public.fixture_hash('c');
  at timestamptz:=clock_timestamp()-interval '5 seconds'; end_at timestamptz:=clock_timestamp()+interval '15 minutes';
  deployment text:='dpl_onlyDisposable1234'; model text:='gpt-5.4-2026-03-05'; loc jsonb; s jsonb; p jsonb;
- scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; staged_result jsonb; obs jsonb; observed jsonb;
+ scope jsonb; basis jsonb; req jsonb; card jsonb; a jsonb; cp jsonb; q jsonb; r jsonb; receipt jsonb; staged_result jsonb; pointer jsonb; post jsonb; obs jsonb; observed jsonb;
  resp jsonb; advice jsonb:='{"next_judgment":{"disposition":"WAIT"}}'; first_receipt jsonb; final_receipt jsonb;
 BEGIN
  IF has_function_privilege('service_role','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
@@ -69,6 +70,17 @@ BEGIN
  OR card->'requestId' IS DISTINCT FROM staged_result->'requestId'
  OR card->'fingerprint' IS DISTINCT FROM staged_result->'fingerprint'
  OR staged_result->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'card missing'; END IF;
+ pointer:=jsonb_build_object('requestId',card->'requestId','fingerprint',card->'fingerprint',
+  'owner',o,'channelId',ch,'kind','OSC_EXACT_REASONING_APPROVAL');
+ IF public.reality_osc_list_exact_chat_pointers_v1(o,ch) IS DISTINCT FROM '[]'::jsonb
+ OR public.reality_osc_publish_exact_chat_pointer_v1(pointer||jsonb_build_object('channelId',gen_random_uuid())) IS NOT NULL
+ THEN RAISE EXCEPTION 'unpublished or wrong-owner card exposed'; END IF;
+ post:=public.reality_osc_publish_exact_chat_pointer_v1(pointer);
+ IF post->>'status' IS DISTINCT FROM 'OSC_EXACT_CHAT_APPROVAL_POSTED_OR_RECOVERED'
+ OR public.reality_osc_publish_exact_chat_pointer_v1(pointer) IS DISTINCT FROM post
+ OR public.reality_osc_list_exact_chat_pointers_v1(o,ch) IS DISTINCT FROM jsonb_build_array(card->'requestId')
+ OR public.reality_osc_list_exact_chat_pointers_v1(gen_random_uuid(),ch) IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'card publication lost, duplicated or crossed owner scope'; END IF;
  cp:=jsonb_build_object('owner',o,'channelId',ch,'requestId',card->>'requestId','fingerprint',card->>'fingerprint',
   'requestDigest',d,'capCents',4,'issuerDecisionReceipt',public.fixture_hash('2'),'approvalSurface','REALITY_CHAT','explicitOwnerAction',true);
  obs:=cp||jsonb_build_object('deployment',deployment);
@@ -80,6 +92,7 @@ BEGIN
  a:=public.reality_osc_chat_confirm_exact_cap_v1(cp);
  IF a->>'status' IS DISTINCT FROM 'OSC_OWNER_REASONING_APPROVED'
  OR public.reality_osc_chat_confirm_exact_cap_v1(cp) IS DISTINCT FROM a
+ OR public.reality_osc_list_exact_chat_pointers_v1(o,ch) IS DISTINCT FROM '[]'::jsonb
  THEN RAISE EXCEPTION 'exact approval or recovery failed'; END IF;
  req:=req||jsonb_build_object('permitReceipt',a->>'receipt','maxOutputTokens',1200,'requestBytes',8000);
  IF public.reality_osc_exact_advisory_ledger_v1('reserve',req) IS NOT NULL THEN RAISE EXCEPTION 'reserved without quote'; END IF;

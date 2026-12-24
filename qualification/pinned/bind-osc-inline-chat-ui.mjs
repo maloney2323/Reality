@@ -1,0 +1,29 @@
+// Mount inside Reality Chat's existing authenticated thread refresh.
+export async function syncOscInlineChatCards({conversation,stillCurrent,requestJson,bubble,api}={}){
+ const route=api+'?'+new URLSearchParams({osc_reasoning:'1',conversation_id:conversation});
+ const data=await requestJson(route,{signal:AbortSignal.timeout(8000)}).catch(()=>null);
+ if(!stillCurrent()||data?.ok!==true||!Array.isArray(data.cards)||data.cards.length>8)return;
+ for(const c of data.cards){
+  if(c.maximum_calls!==1||!Number.isInteger(c.maximum_spend_cents)||c.maximum_spend_cents<1||c.maximum_spend_cents>100||
+     c.execution_authorized!==false||c.installation_authorized!==false||c.new_source_access_authorized!==false||
+     !/^sha256:[a-f0-9]{64}$/.test(c.fingerprint??'')||Date.parse(c.expiresAt)<=Date.now())continue;
+  const node=bubble('assistant','Reality requests one read-only reasoning call. Maximum spend: $'+(c.maximum_spend_cents/100).toFixed(2)+'. No work or installation is authorized.');
+  const button=document.createElement('button');button.type='button';button.textContent='Approve';
+  const state=document.createElement('span');state.setAttribute('aria-live','polite');
+  button.addEventListener('click',async()=>{
+   if(button.disabled||!stillCurrent()||!node.isConnected||Date.parse(c.expiresAt)<=Date.now())return;
+   button.disabled=true;
+   try{
+    const result=await requestJson(route,{method:'POST',headers:{'content-type':'application/json'},
+     body:JSON.stringify({action:'approve',request_id:c.requestId,fingerprint:c.fingerprint,cap_cents:c.maximum_spend_cents}),
+     signal:AbortSignal.timeout(10000)});
+    if(result?.ok!==true||result.decision?.approved!==true||result.decision.requestId!==c.requestId||
+       result.decision.capCents!==c.maximum_spend_cents||result.decision.execution_authorized!==false)
+     throw Error('Unconfirmed');
+    state.textContent='Approval recorded. Reality will check the quote before reasoning.';
+    button.remove();
+   }catch{state.textContent='Approval wasn’t confirmed. Refresh Reality Chat before trying again.';}
+  });
+  node.append(button,state);
+ }
+}
