@@ -1,0 +1,33 @@
+--- a/api/reality/personal-chat.js
++++ b/api/reality/personal-chat.js
+@@ -234,6 +234,17 @@
+     owner:session.user_id,action:body.action,nonce:body.nonce,expires:body.expires});
+    if(!probe||probe.status==='WORK_TRANSPORT_PROBE_NOT_ADMITTED')fail('WORK_TRANSPORT_PROBE_UNAVAILABLE',404);
+    return res.status(200).json({ok:true,probe});
++  }
++  if(req.query?.osc_reasoning!==undefined){
++   // Already inside the authenticated Preview Chat handler. The OSC binding
++   // never accepts the owner from request parameters.
++   if(process.env.REALITY_UNIVERSE_OSC_CHAT_CONVERSATION_READY!=='true')
++    fail('OSC_CHAT_UNAVAILABLE',404);
++   const {configureIsolatedExternalUniverse}=await import('../../src/reality-isolated-external-universe-host-v1.js');
++   const host=await configureIsolatedExternalUniverse().catch(()=>null);
++   if(typeof host?.routeOwnerOscChat!=='function')fail('OSC_CHAT_UNAVAILABLE',404);
++   const r=await host.routeOwnerOscChat({request:req,authenticatedOwner:session.user_id});
++   return res.status(r.http).json(r.body);
+   }
+   if(req.query?.backlog_batch_consent!==undefined){
+    const origin=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null;
+--- a/reality-chat-simple.html
++++ b/reality-chat-simple.html
+@@ -2806,6 +2806,10 @@
+         attachUniverseReadback(node,id,m.request_id);
+     }
+     status('Ready.');
++    // Supplemental read of the same owner conversation, not a trigger or dashboard.
++    void import('/bind-osc-inline-chat-ui.mjs').then(({syncOscInlineChatCards})=>
++      syncOscInlineChatCards({conversation:id,stillCurrent:()=>seq===sequence&&id===active&&!pending&&!$('chat').hidden,
++        requestJson:json,bubble,api:API})).catch(()=>{});
+   }catch(e){if(seq===sequence&&id===active)status('History unavailable. You can still type a message. '+e.message)}
+ }
+ async function listConversations(){
