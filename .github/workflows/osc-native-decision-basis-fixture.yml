@@ -1,0 +1,148 @@
+name: OSC native decision basis (fixture only)
+on:
+  push:
+    branches: ['dot/osc-native-decision-basis-fixture-20261224']
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Validate and roll back the synthetic fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i ${{ job.services.postgres.id }} psql -X -v ON_ERROR_STOP=1 -U postgres <<'REALITY_FIXTURE_SQL'
+          SELECT version();
+          BEGIN;
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE ROLE service_role;
+          CREATE SCHEMA reality_internal;
+          CREATE TABLE reality_internal.external_universe_inquiry_v1(event_id uuid PRIMARY KEY, receipt jsonb);
+          -- Supplemental private record on the same original Ledger row; never returned
+          -- in claim/Chat responses. No new grants or public endpoint.
+          ALTER TABLE reality_internal.external_universe_inquiry_v1
+           ADD COLUMN IF NOT EXISTS decision_basis_archive jsonb;
+          
+          CREATE OR REPLACE FUNCTION reality_internal.freeze_universe_decision_basis_v1(
+           p_mode text,p_event uuid,p_owner uuid,p_claim uuid,p_evidence text,p_snapshot text,
+           p_recorded_at timestamptz,p_slice jsonb,p_decision_text text,p_signals jsonb)
+          RETURNS jsonb
+          LANGUAGE plpgsql SECURITY INVOKER IMMUTABLE SET search_path=''
+          AS $basis$
+          DECLARE item jsonb; notes jsonb; t timestamptz; recorded_stamp text; basis jsonb; evidence jsonb;
+          BEGIN
+           IF p_mode IS NULL OR p_mode NOT IN ('ordinary','funded') OR
+              p_event IS NULL OR p_owner IS NULL OR p_claim IS NULL OR
+              coalesce(p_evidence,'')!~'^sha256:[0-9a-f]{64}$' OR
+              coalesce(p_snapshot,'')!~'^sha256:[0-9a-f]{64}$' OR
+              p_recorded_at IS NULL OR NOT isfinite(p_recorded_at) OR
+              jsonb_typeof(p_slice) IS DISTINCT FROM 'object' OR
+              coalesce(octet_length(p_decision_text),0) NOT BETWEEN 2 AND 10000 OR
+              jsonb_typeof(p_signals) IS DISTINCT FROM 'object' OR
+              coalesce(p_signals->>'intake_packet','') !~ '^rsp:[a-f0-9]{32}$' OR
+              coalesce(p_signals->>'output_packet','') !~ '^rsp:[a-f0-9]{32}$' OR
+              coalesce(p_signals->>'intake_transformation','') !~ '^tr:[a-f0-9]{32}$' OR
+              coalesce(p_signals->>'output_transformation','') !~ '^tr:[a-f0-9]{32}$' OR
+              p_signals->>'output_sha256' IS DISTINCT FROM
+                 'sha256:'||encode(sha256(convert_to(to_json(p_decision_text)::text,'UTF8')),'hex')
+           THEN RETURN NULL; END IF;
+           evidence:=p_slice->'observations';
+           IF jsonb_typeof(evidence) IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+           IF jsonb_array_length(evidence) NOT BETWEEN 1 AND 8 OR
+              evidence#>>'{0,observation_receipt_sha256}' IS DISTINCT FROM p_evidence THEN RETURN NULL; END IF;
+           IF coalesce(p_slice->'selected_observation','null') <> 'null'::jsonb THEN
+             evidence:=evidence||jsonb_build_array(p_slice->'selected_observation');
+           END IF;
+           FOR item IN SELECT value FROM jsonb_array_elements(evidence) LOOP
+            IF item->>'owner_id' IS DISTINCT FROM p_owner::text OR
+               item->'source_read_authorized' IS DISTINCT FROM 'true'::jsonb OR
+               coalesce(item->>'observation_receipt_sha256','')!~'^sha256:[0-9a-f]{64}$' OR
+               coalesce(item->>'known_at','')!~'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$' THEN RETURN NULL; END IF;
+            BEGIN t:=(item->>'known_at')::timestamptz;
+            EXCEPTION WHEN datetime_field_overflow OR invalid_datetime_format THEN RETURN NULL;
+            END;
+            IF t>p_recorded_at THEN RETURN NULL; END IF;
+           END LOOP;
+           notes:=p_decision_text::jsonb;
+           IF jsonb_typeof(notes) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+           recorded_stamp:=to_char(p_recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
+           basis:=jsonb_build_object('format','EXACT_UNIVERSE_DECISION_BASIS_V1','mode',p_mode,
+            'event_id',p_event,'owner_id',p_owner,'claim_id',p_claim,
+            'evidence_receipt_sha256',p_evidence,'snapshot_sha256',p_snapshot,'recorded_at',recorded_stamp,
+            'ledger_inputs',p_slice,'signal_receipts',p_signals,
+            'judgment_json',p_decision_text,'judgment_independently_verified',false,'execution_authorized',false);
+           IF octet_length(basis::text)>131072 THEN RETURN NULL; END IF;
+           RETURN basis||jsonb_build_object('archive_sha256','sha256:'||encode(sha256(convert_to(basis::text,'UTF8')),'hex'));
+          END $basis$;
+          REVOKE ALL ON FUNCTION reality_internal.freeze_universe_decision_basis_v1(
+           text,uuid,uuid,uuid,text,text,timestamptz,jsonb,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+          DO $test$
+          DECLARE
+           own constant uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+           ev constant uuid:='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+           claim constant uuid:='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+           sha constant text:='sha256:'||repeat('e',64);
+           now_at constant timestamptz:='2026-12-24T14:30:00Z';
+           answer constant text:='{"mode":"defer","reason":"Manifest timing unverified.","evidence_ids":["evidence_1"]}';
+           observation jsonb; ctx jsonb; signals jsonb; frozen jsonb; again jsonb; different jsonb;
+          BEGIN
+           observation:=jsonb_build_object('owner_id',own,'source_read_authorized',true,'observation_receipt_sha256',sha,
+             'known_at','2026-12-24T14:25:00Z','effective_at','2026-12-23T00:00:00Z','observation','Original record');
+           ctx:=jsonb_build_object('observations',jsonb_build_array(observation),
+            'forecast_proposal_not_outcome',jsonb_build_object('assumption','Receiving volume remains stable','probability',0.7),
+            'advisory_prior_unverified',jsonb_build_object('findings',jsonb_build_array('The old manifest may be incomplete.')));
+           signals:=jsonb_build_object('intake_packet','rsp:'||repeat('a',32),'output_packet','rsp:'||repeat('b',32),
+            'intake_transformation','tr:'||repeat('c',32),'output_transformation','tr:'||repeat('d',32),
+            'output_sha256','sha256:'||encode(sha256(convert_to(to_json(answer)::text,'UTF8')),'hex'));
+           frozen:=reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,ctx,answer,signals);
+           IF frozen IS NULL OR frozen->'judgment_independently_verified' IS DISTINCT FROM 'false'::jsonb OR
+            frozen->'execution_authorized' IS DISTINCT FROM 'false'::jsonb OR
+            frozen->>'judgment_json' IS DISTINCT FROM answer OR
+            frozen#>>'{ledger_inputs,forecast_proposal_not_outcome,assumption}' IS DISTINCT FROM 'Receiving volume remains stable' OR
+            frozen->>'archive_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((frozen-'archive_sha256')::text,'UTF8')),'hex')
+           THEN RAISE EXCEPTION 'FREEZE_FAILED'; END IF;
+           again:=reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,ctx,answer,signals);
+           IF frozen IS DISTINCT FROM again THEN RAISE EXCEPTION 'REPLAY_DRIFTED'; END IF;
+           IF reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,
+            jsonb_set(ctx,'{observations,0,known_at}','"2026-12-25T14:25:00Z"'),answer,signals) IS NOT NULL
+           THEN RAISE EXCEPTION 'LATER_KNOWLEDGE_ADMITTED'; END IF;
+           IF reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,claim,claim,sha,sha,now_at,ctx,answer,signals) IS NOT NULL
+           THEN RAISE EXCEPTION 'CROSS_OWNER_ADMITTED'; END IF;
+           IF reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,ctx,answer,signals-'output_packet') IS NOT NULL
+              OR reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,ctx,answer,signals-'intake_transformation') IS NOT NULL
+              OR reality_internal.freeze_universe_decision_basis_v1('ordinary',ev,own,claim,sha,sha,now_at,ctx,answer||' ',signals) IS NOT NULL
+           THEN RAISE EXCEPTION 'INVALID_SIGNAL_BASIS_ADMITTED'; END IF;
+           different:=reality_internal.freeze_universe_decision_basis_v1('funded',ev,own,claim,sha,sha,now_at,
+            jsonb_set(ctx,'{observations,0,observation}','"Corrected record"'),answer,signals);
+           IF different IS NULL OR frozen->>'archive_sha256' IS NOT DISTINCT FROM different->>'archive_sha256'
+           THEN RAISE EXCEPTION 'DISTINCT_BASIS_COLLAPSED'; END IF;
+           INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,receipt,decision_basis_archive)
+           VALUES(ev,jsonb_build_object('decision_basis_archive_sha256',frozen->>'archive_sha256'),frozen);
+           IF NOT EXISTS (SELECT FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=ev AND decision_basis_archive=frozen)
+           THEN RAISE EXCEPTION 'ARCHIVE_WRITE_FAILED'; END IF;
+           IF has_function_privilege('anon','reality_internal.freeze_universe_decision_basis_v1(text,uuid,uuid,uuid,text,text,timestamp with time zone,jsonb,text,jsonb)','execute')
+            OR has_function_privilege('authenticated','reality_internal.freeze_universe_decision_basis_v1(text,uuid,uuid,uuid,text,text,timestamp with time zone,jsonb,text,jsonb)','execute')
+            OR has_function_privilege('service_role','reality_internal.freeze_universe_decision_basis_v1(text,uuid,uuid,uuid,text,text,timestamp with time zone,jsonb,text,jsonb)','execute')
+           THEN RAISE EXCEPTION 'PRIVATE_FUNCTION_EXPOSED'; END IF;
+          END $test$;
+          ROLLBACK;
+          DO $test$ BEGIN
+           IF to_regclass('reality_internal.external_universe_inquiry_v1') IS NOT NULL THEN
+            RAISE EXCEPTION 'ROLLBACK_FAILED';
+           END IF;
+          END $test$;
+          SELECT 'REALITY_NATIVE_DECISION_BASIS_FIXTURE_PASSED' AS result;
+          REALITY_FIXTURE_SQL
