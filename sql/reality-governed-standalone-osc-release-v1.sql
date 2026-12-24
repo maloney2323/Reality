@@ -43,6 +43,13 @@ BEGIN
  OR p->>'scope' IS DISTINCT FROM 'STANDALONE_OSC_PASSIVE_PREVIEW'
  OR p->>'project' IS DISTINCT FROM 'txqgqqievsttobujcsli'
  OR p->>'effect' IS DISTINCT FROM 'PASSIVE_INSTALL_ONLY'
+ OR p->>'target_environment' IS DISTINCT FROM 'ISOLATED_PREVIEW'
+ OR p->>'provider_project' IS DISTINCT FROM 'prj_5A3b0WG9IuvzyEUBw9tD9v8jcha8'
+ OR EXISTS(SELECT FROM pg_catalog.jsonb_object_keys(p) k(name) WHERE k.name NOT IN
+ ('scope','project','effect','target_environment','provider_project','execution_authorized',
+ 'model_spend_authorized','new_source_access_authorized','activation_authorized','independent_install_review',
+ 'owner','alias','candidate','previous_revision','candidate_deployment','previous_deployment',
+ 'artifact','fixture_receipt','provider_proof','independent_review_receipt','rollback_plan','release_gates','expires_at'))
  OR p ?| ARRAY['shift_id','work_id','original_work_id','objective_id']
  OR p->>'execution_authorized' IS DISTINCT FROM 'false'
  OR p->>'model_spend_authorized' IS DISTINCT FROM 'false'
@@ -137,6 +144,8 @@ BEGIN
  END IF;
  IF p_seen->>'deployment' IS DISTINCT FROM expected OR p_seen->>'revision' IS DISTINCT FROM expected_rev
  OR p_seen->>'alias' IS DISTINCT FROM r.envelope->>'alias' OR p_seen->>'project' IS DISTINCT FROM r.envelope->>'project'
+ OR p_seen->>'provider_project' IS DISTINCT FROM r.envelope->>'provider_project'
+ OR p_seen->>'preview_only' IS DISTINCT FROM 'true'
  THEN RETURN NULL; END IF;
  c:=pg_catalog.gen_random_uuid();
  UPDATE reality_internal.governed_worker_install_scopes_v1
@@ -145,7 +154,8 @@ BEGIN
      timing=timing||pg_catalog.jsonb_build_object(p_op||'_claimed_at',pg_catalog.clock_timestamp())
  WHERE request_id=r.request_id;
  RETURN pg_catalog.jsonb_build_object('status','OSC_EXACT_SWITCH_CLAIMED_ONCE','operation',p_op,'claim',c,
-  'project',r.envelope->'project','alias',r.envelope->'alias','expected_deployment',expected,
+  'project',r.envelope->'project','provider_project',r.envelope->'provider_project',
+  'alias',r.envelope->'alias','expected_deployment',expected,
   'target_deployment',wanted,'model_spend_authorized',false,'execution_authorized',false);
 EXCEPTION WHEN unique_violation THEN
  RETURN pg_catalog.jsonb_build_object('status','OSC_OBSERVE_ONLY_NO_REPLAY');
@@ -177,6 +187,8 @@ BEGIN
  IF NOT FOUND OR p_claim IS NULL
  OR p_proof->>'alias' IS DISTINCT FROM r.envelope->>'alias' OR p_proof->>'project' IS DISTINCT FROM r.envelope->>'project'
  OR p_proof->>'artifact' IS DISTINCT FROM r.envelope->>'artifact'
+ OR p_proof->>'provider_project' IS DISTINCT FROM r.envelope->>'provider_project'
+ OR p_proof->>'preview_only' IS DISTINCT FROM 'true'
  OR p_proof->>'model_spend_authorized' IS DISTINCT FROM 'false'
  OR p_proof->>'execution_authorized' IS DISTINCT FROM 'false' THEN RETURN NULL; END IF;
  h:=reality_internal.osc_release_receipt_v1(p_proof);

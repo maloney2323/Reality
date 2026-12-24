@@ -19,6 +19,7 @@ BEGIN
  END LOOP;
  e:=jsonb_build_object('scope','STANDALONE_OSC_PASSIVE_PREVIEW','project','txqgqqievsttobujcsli','effect','PASSIVE_INSTALL_ONLY',
  'execution_authorized',false,'model_spend_authorized',false,'new_source_access_authorized',false,
+ 'target_environment','ISOLATED_PREVIEW','provider_project','prj_5A3b0WG9IuvzyEUBw9tD9v8jcha8',
  'activation_authorized',false,'independent_install_review',true,'owner',o,'alias','reality-preview-fixture.vercel.app',
  'candidate',repeat('a',40),'previous_revision',repeat('b',40),'candidate_deployment','dpl_disposableCandidate','previous_deployment','dpl_disposablePrevious',
  'artifact',public.fixture_hash('2'),'fixture_receipt',public.fixture_hash('3'),'provider_proof',public.fixture_hash('4'),
@@ -32,7 +33,7 @@ BEGIN
  pkt:=public.reality_prepare_standalone_osc_install_v1(e);
  pid:=(pkt->>'request_id')::uuid;fp:=pkt->>'proposal_fingerprint';
  IF pid IS NULL OR public.reality_prepare_standalone_osc_install_v1(e) IS DISTINCT FROM pkt THEN RAISE EXCEPTION 'unstable packet'; END IF;
- seen:=jsonb_build_object('project',e->'project','alias',e->'alias','deployment',e->'previous_deployment','revision',e->'previous_revision');
+ seen:=jsonb_build_object('provider_project',e->'provider_project','preview_only',true,'project',e->'project','alias',e->'alias','deployment',e->'previous_deployment','revision',e->'previous_revision');
  IF public.reality_claim_standalone_osc_install_v1(pid,fp,'install',seen) IS NOT NULL
  THEN RAISE EXCEPTION 'preapproval claim'; END IF;
  PERFORM set_config('fixture.auth_uid',gen_random_uuid()::text,true);
@@ -50,7 +51,7 @@ BEGIN
  OR (public.reality_claim_standalone_osc_install_v1(pid,fp,'install',seen)->>'status') IS DISTINCT FROM 'OSC_OBSERVE_ONLY_NO_REPLAY'
  OR NOT public.reality_recheck_standalone_osc_install_claim_v1(pid,(c->>'claim')::uuid,'install')
  THEN RAISE EXCEPTION 'one use claim failed'; END IF;
- proof:=jsonb_build_object('project',e->'project','alias',e->'alias','artifact',e->'artifact',
+ proof:=jsonb_build_object('provider_project',e->'provider_project','preview_only',true,'project',e->'project','alias',e->'alias','artifact',e->'artifact',
  'deployment',e->'candidate_deployment','revision',e->'candidate','verdict','PASSIVE_INSTALL_VERIFIED',
  'execution_authorized',false,'model_spend_authorized',false,'ledger_bound',true,'separate_roles_verified',true,
  'both_cleaners_verified',true,'interruption_recovery_verified',true,'provider_egress_disabled',true,'independent_receipt',public.fixture_hash('7'));

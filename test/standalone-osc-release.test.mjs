@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {bindStandaloneOscReleaseController} from '../src/bind-standalone-osc-release-controller.mjs';
 const project='txqgqqievsttobujcsli',origin='https://fixture.vercel.app',alias='fixture.vercel.app';
+const provider_project='prj_5A3b0WG9IuvzyEUBw9tD9v8jcha8';
 const none={model_spend_authorized:false,execution_authorized:false};
 const sha='sha256:'+'b'.repeat(64);
 const env={VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project};
@@ -13,10 +14,10 @@ function fixture(opts={}){
   owner++;assert.equal(f,'reality_owner_standalone_osc_install_v1');
   assert.equal(b.p_request,p.request_id);return {request_id:p.request_id,installation_authorized:true,...none};},
   existingInstaller:async ()=>{writes++;if(opts.ambiguous)throw Error('lost reply');},
-  observeAlias:async()=>({project,alias,deployment:'dpl_fixtureOld'}),
+  observeAlias:async()=>({project,provider_project,preview_only:true,alias,deployment:'dpl_fixtureOld'}),
   claim:async(x,op,obs)=>{
    if(saved)return {status:'OSC_OBSERVE_ONLY_NO_REPLAY'};
-   saved=true;return {status:'OSC_EXACT_SWITCH_CLAIMED_ONCE',claim:randomUUID(),operation:op,project,alias,
+   saved=true;return {status:'OSC_EXACT_SWITCH_CLAIMED_ONCE',claim:randomUUID(),operation:op,project,provider_project,alias,
     expected_deployment:obs.deployment,target_deployment:'dpl_fixtureNew',...none};
   },
   recheck:async()=>!opts.revoked,

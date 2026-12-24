@@ -5,7 +5,7 @@ const sha=/^sha256:[a-f0-9]{64}$/;
 const dpl=/^dpl_[A-Za-z0-9_-]{8,96}$/;
 const deny=status=>({status,model_spend_authorized:false,execution_authorized:false});
 const safe=r=>r?.model_spend_authorized===false&&r.execution_authorized===false;
-const project='txqgqqievsttobujcsli';
+const project='txqgqqievsttobujcsli', providerProject='prj_5A3b0WG9IuvzyEUBw9tD9v8jcha8';
 const goodRef=r=>uuid.test(r?.request_id??'')&&sha.test(r?.proposal_fingerprint??'');
 export function bindStandaloneOscReleaseController({ownerRpc,existingInstaller,observeAlias,claim,recheck,
  verify,prepareReasoningReview,origin,env=process.env}={}){
@@ -29,12 +29,12 @@ export function bindStandaloneOscReleaseController({ownerRpc,existingInstaller,o
  const continueInstall=async (packet,operation='install')=>{
   if(!goodRef(packet)||packet.project!==project||!['install','rollback'].includes(operation)||
     !/^[a-z0-9-]{6,145}[.]vercel[.]app$/.test(packet.alias??''))return deny('OSC_EXACT_INSTALL_SCOPE_REQUIRED');
-  const seen=await observeAlias({alias:packet.alias,project});
-  if(seen?.project!==project||seen.alias!==packet.alias||!dpl.test(seen.deployment??''))
+  const seen=await observeAlias({alias:packet.alias,project,providerProject});
+  if(seen?.project!==project||seen.provider_project!==providerProject||seen.preview_only!==true||seen.alias!==packet.alias||!dpl.test(seen.deployment??''))
    return deny('OSC_EXACT_CURRENT_PREVIEW_UNCONFIRMED');
   const r=await claim(packet,operation,seen);
   if(r?.status==='OSC_OBSERVE_ONLY_NO_REPLAY')return deny(r.status);
-  if(r?.status!=='OSC_EXACT_SWITCH_CLAIMED_ONCE'||!safe(r)||r.operation!==operation||r.project!==project||
+  if(r?.status!=='OSC_EXACT_SWITCH_CLAIMED_ONCE'||!safe(r)||r.operation!==operation||r.project!==project||r.provider_project!==providerProject||
      r.alias!==packet.alias||r.expected_deployment!==seen.deployment||!uuid.test(r.claim??'')||
      !dpl.test(r.target_deployment??'')||r.target_deployment===r.expected_deployment)
    return deny('OSC_EXACT_INSTALL_CLAIM_UNCONFIRMED');
@@ -43,7 +43,7 @@ export function bindStandaloneOscReleaseController({ownerRpc,existingInstaller,o
   // use same-authority response as independent verification. Ambiguity is a
   // read-only reconciliation; no claim/writer retries.
   try{
-   await existingInstaller({project,alias:r.alias,claim:r.claim,operation,
+   await existingInstaller({project,providerProject,alias:r.alias,claim:r.claim,operation,
     expectedDeployment:r.expected_deployment,targetDeployment:r.target_deployment,
     passive:true,execution_authorized:false,model_spend_authorized:false});
   }catch{return deny('OSC_INSTALL_OUTCOME_UNCERTAIN_READ_BACK_NO_REPLAY');}
