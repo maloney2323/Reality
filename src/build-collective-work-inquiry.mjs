@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {createRawSignalPacket} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const sha=/^sha256:[0-9a-f]{64}$/;
 const allowed=new Set(['NEEDS_CURRENT_VALIDATION','HISTORICAL_REVALIDATION_REQUIRED','SETTLED_NO_REPLAY','SOURCE_NO_LONGER_CURRENT']);
 const types={'NEEDS_CURRENT_VALIDATION':'current','HISTORICAL_REVALIDATION_REQUIRED':'revalidate'};
@@ -13,17 +14,53 @@ const short=(v,n)=>{
  return chars.join('');
 };
 
+// Native readback must authorize the exact batch and separately admit each
+// historical record. This code validates transport bindings, never grants reads.
+export function readCollectiveWorkContext(snapshot,scope,observedAt){
+ const c=snapshot?.ppf_context;
+ const inventory=scope?.inventory_sha256;
+ const time=Date.parse(observedAt);
+ if(c?.status!=='EXACT_FUNDED_COLLECTIVE_PPF_CONTEXT_CURRENT'||
+    !Number.isFinite(time)||Date.parse(c.as_known_at)!==time||
+    c.read_only!==true||c.execution_authorized!==false||c.new_source_access_authorized!==false||
+    !sha.test(c.context_sha256??'')||!sha.test(inventory??'')||
+    c.owner_id!==scope?.owner_id||c.inventory_sha256!==inventory||
+    c.deployment_id!==scope?.deployment_id||c.trial_id!==scope?.trial_id||
+    c.approval_receipt_sha256!==scope?.approval_receipt_sha256||
+    c.approval_receipt_sha256!==snapshot.approval_receipt_sha256||
+    c.manifest_sha256!==snapshot.manifest_sha256||
+    c.archive_receipt_sha256!==snapshot.archive_receipt_sha256||
+    c.snapshot_sha256!==snapshot.snapshot_sha256||
+    !Array.isArray(c.entries)||c.entries.length>4) return null;
+ const seen=new Set(), entries=[];
+ for(const e of c.entries){
+  const known=Date.parse(e?.known_at);
+  if(!e||!['HISTORICAL_JUDGMENT','VERIFIED_EXPERIENCE'].includes(e.kind)||
+     !sha.test(e.record_receipt_sha256??'')||seen.has(e.record_receipt_sha256)||
+     !(e.member_sha256===null||sha.test(e.member_sha256??''))||
+     !Number.isFinite(known)||known>time||typeof e.statement!=='string'||!e.statement.trim()||
+     Buffer.byteLength(e.statement,'utf8')>480||/[\u0000-\u001f\u007f]/u.test(e.statement))return null;
+  seen.add(e.record_receipt_sha256);
+  entries.push(Object.freeze({kind:e.kind,member_sha256:e.member_sha256,
+   record_receipt_sha256:e.record_receipt_sha256,known_at:new Date(known).toISOString(),statement:e.statement}));
+ }
+ return Object.freeze({digest:c.context_sha256,entries:Object.freeze(entries)});
+}
+
 // This changes no model or ordering judgment. Pages are storage boundaries.
 // Their short titles are archival hints, not qualified evidence or causal claims.
 // A relevant lead must be read against its exact source/receipt before action.
 export function buildCollectiveWorkInquiryPacket({
- snapshot,inspect,observedAt
+ snapshot,inspect,observedAt,scope=null
 }={}){
  if(snapshot?.status!=='EXACT_AUTHORIZED_WORK_BATCH_SNAPSHOT'||
     snapshot.execution_authorized!==false||snapshot.job_readiness_verified!==false||
     ![snapshot.archive_receipt_sha256,snapshot.manifest_sha256,snapshot.approval_receipt_sha256,snapshot.snapshot_sha256]
       .every(x=>sha.test(x??''))||!Array.isArray(snapshot.members)||snapshot.members.length!==128||
     typeof inspect!=='function'||!Number.isFinite(Date.parse(observedAt)))return null;
+ const history=scope===null?(snapshot.ppf_context==null?{digest:null,entries:[]}:null):
+  readCollectiveWorkContext(snapshot,scope,observedAt);
+ if(history===null)return null;
  const recovery=snapshot.recovery;
  if(recovery!=null&&(
     recovery.status!=='EXACT_RECOVERY_PARENT'||recovery.execution_authorized!==false||recovery.materiality_assessed!==false||
@@ -54,9 +91,17 @@ export function buildCollectiveWorkInquiryPacket({
    evidence_sha256:m.evidence_sha256,historical_receipt_sha256:m.historical_receipt_sha256??null}));
  }
  if(!rows.length||(recovery!=null&&verifiedDifferent!==recovery.changed_revision_count))return null;
+ const refs=new Map(citations.map(x=>[x.member_sha256,x.member_id]));
+ if(history.entries.some(e=>e.member_sha256!==null&&!refs.has(e.member_sha256)))return null;
  const evidence=[],signalReceipts=[];
  for(let i=0;i<8;i++){
   const id='evidence_'+(i+1);
+  const pageRows=rows.slice(Math.floor(i*rows.length/8),Math.floor((i+1)*rows.length/8));
+  const pageHistory=history.entries.flatMap((e,j)=>{
+   const ref=e.member_sha256===null?null:refs.get(e.member_sha256);
+   if(ref===null?i!==j:!pageRows.some(row=>row[0]===ref))return [];
+   return [{applies_to_reference:ref,kind:e.kind,known_at:e.known_at,statement:e.statement}];
+  });
   const raw=JSON.stringify({kind:'ARCHIVED_WORK_INDEX_NOT_A_VERIFICATION',total_originals:snapshot.members.length,
    routing_counts:counts,
    ...(recovery==null?{}:{recovery_context:{
@@ -66,10 +111,13 @@ export function buildCollectiveWorkInquiryPacket({
    }}),
    columns:['reference','archived title','source family','first recorded date','previous triage',
     ...(recovery==null?[]:['relationship to the preserved original evidence'])],
-   observations:rows.slice(Math.floor(i*rows.length/8),Math.floor((i+1)*rows.length/8))});
-  const signal=inspect({message:raw,source:'PROVIDER_OBSERVATION',observedAt});
+   observations:pageRows,
+   ...(pageHistory.length?{authorized_historical_context:pageHistory}:{})});
+  const input={message:raw,source:'PROVIDER_OBSERVATION',observedAt};
+  const original=createRawSignalPacket(input);
+  const signal=inspect(input);
   if(!signal||signal.execution_authorized!==false||signal.semantic_accuracy_verified!==false||
-     signal.raw_content_digest!==digest(raw)||!/^rsp:[a-f0-9]{32}$/.test(signal.packet_id??'')||
+     signal.raw_content_digest!==original.raw_content_digest||signal.packet_id!==original.packet_id||
      !/^tr:[a-f0-9]{32}$/.test(signal.transformation_receipt_id??''))return null;
   evidence.push({id,observation:raw});
   signalReceipts.push({evidence_id:id,receipt:signal.transformation_receipt_id,digest:signal.raw_content_digest});
@@ -79,10 +127,10 @@ export function buildCollectiveWorkInquiryPacket({
  if(JSON.stringify(evidence).length>20000)return null;
  return {evidence,signal_receipts:signalReceipts,citations,manifest_sha256:snapshot.manifest_sha256,
   archive_receipt_sha256:snapshot.archive_receipt_sha256,approval_receipt_sha256:snapshot.approval_receipt_sha256,
-  snapshot_sha256:snapshot.snapshot_sha256,
-  packet_sha256:digest(JSON.stringify([snapshot.snapshot_sha256,snapshot.manifest_sha256,evidence,signalReceipts,citations])),
+  snapshot_sha256:snapshot.snapshot_sha256,ppf_context_sha256:history.digest,
+  packet_sha256:digest(JSON.stringify([snapshot.snapshot_sha256,snapshot.manifest_sha256,evidence,signalReceipts,citations,...(history.digest===null?[]:[history.digest])])),
   routed_count:counts.unresolved,excluded_settled_count:counts.settled,excluded_not_current_count:counts.not_current,
-  evaluation_scope:'COLLECTIVE_INDEX_ONLY',execution_authorized:false,job_readiness_verified:false,
+  evaluation_scope:history.digest===null?'COLLECTIVE_INDEX_ONLY':'COLLECTIVE_WITH_AUTHORIZED_PPF_CONTEXT',execution_authorized:false,job_readiness_verified:false,
   model_options:{standalone:true,preserveCourses:true,preShiftWorkFormation:false}
  };
 }

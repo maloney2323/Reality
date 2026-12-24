@@ -31,16 +31,44 @@ export function bindFundedWorkAdaptive({
   invokePermit].some(f=>typeof f!=='function')||
   typeof discoveryOnly!=='boolean'||(!discoveryOnly&&[stagePreShiftTarget,requestExistingIndependentReview].some(f=>typeof f!=='function'))||
   typeof apiKey!=='string'||!apiKey.trim())return null;
+ const finish=async(out,delivery)=>{
+  if(out?.status!=='UNIVERSE_WAKE_DECISION_RECORDED'||out.execution_authorized!==false||
+    !sha.test(out.decision_receipt_sha256??''))return out;
+  if(discoveryOnly)return {...out,independently_verified:false};
+  const notice={owner_id:delivery.owner_id,event_id:delivery.event_id};
+  const pending=await stagePreShiftTarget(notice);
+  if(!pending)return out; // A defer/hold/no useful check does not create work.
+  if(pending.status!=='EXACT_PRE_SHIFT_VERIFIER_TARGET_STAGED'||pending.event_id!==delivery.event_id||
+     !uuid.test(pending.target_event_id??'')||pending.target_event_id===delivery.event_id||
+     !sha.test(pending.target_evidence_receipt_sha256??'')||pending.verification_pending!==true||
+     pending.independently_qualified!==false||pending.execution_authorized!==false)
+   throw Error('FUNDED_WORK_VERIFIER_TARGET_UNCONFIRMED');
+  // The existing verifier port must require separately scoped proof. This
+  // receipt is not proof and may never be shown as independent approval.
+  const dispatch=await requestExistingIndependentReview({owner_id:delivery.owner_id,original_event_id:delivery.event_id,
+   target_observation_id:pending.target_event_id,
+   target_receipt_sha256:pending.target_evidence_receipt_sha256});
+  const exactDelivery=dispatch?.owner_id===delivery.owner_id&&dispatch.target_observation_id===pending.target_event_id&&
+   dispatch.target_receipt_sha256===pending.target_evidence_receipt_sha256&&dispatch.independently_verified===false&&
+   dispatch.execution_authorized===false;
+  if(exactDelivery&&dispatch.status==='EXACT_INDEPENDENT_WORK_REVIEW_TRANSPORT_RETRY_REQUIRED')
+   throw Error('EXACT_INDEPENDENT_WORK_REVIEW_TRANSPORT_RETRY_REQUIRED');
+  return {...out,independent_verification:exactDelivery&&dispatch.status==='EXACT_INDEPENDENT_WORK_REVIEW_DELIVERY_CONFIRMED'?
+   'PENDING_RESULT':'WAITING_FOR_SEPARATE_SOURCE',independently_verified:false};
+ };
  return async ({scope,delivery}={})=>{
   if(!scope||!uuid.test(scope.trial_id??'')||!sha.test(scope.approval_receipt_sha256??'')||
    scope.owner_id!==delivery?.owner_id||!uuid.test(delivery?.event_id??'')||
    !sha.test(delivery?.evidence_receipt_sha256??''))return held('FUNDED_WORK_SCOPE_NOT_ADMITTED');
   const grant=await readFundedClaim(scope,delivery);
-  if(discoveryOnly&&grant?.status==='FUNDED_DISCOVERY_RECOVERED'){
-   // Use the same existing trigger's receipt validator rather than accepting
-   // a worker status as proof of a recorded finding.
-   return stimulate({delivery,now,claimExact:async()=>grant.receipt,readExact:async()=>null,
-    recordExact:async()=>null}).then(r=>({...r,independently_verified:false}));
+  if(grant?.status==='FUNDED_DISCOVERY_RECOVERED'){
+   // Carry forward the original saved decision if delivery of independent
+   // review was interrupted. The identical validator runs without a model
+   // invocation or a second record. Exact native target staging still gates
+   // whether that saved decision contains an eligible proposal at all.
+   const recovered=await stimulate({delivery,now,claimExact:async()=>grant.receipt,readExact:async()=>null,
+    recordExact:async()=>null});
+   return finish(recovered,delivery);
   }
   if(grant?.status!=='EXACT_FUNDED_WORK_MEMBER_CONTINUATION'||grant.trial_id!==scope.trial_id||
    !['owner_id','event_id','evidence_receipt_sha256'].every(k=>grant[k]===delivery[k])||
@@ -69,23 +97,6 @@ export function bindFundedWorkAdaptive({
    },
    selectEvidence:run('select',selectExisting),review:run('revise',reviewExisting),
    reviewDraft:run('review',reviewDraftExisting)});
-  if(out?.status!=='UNIVERSE_WAKE_DECISION_RECORDED'||out.execution_authorized!==false||
-    !sha.test(out.decision_receipt_sha256??''))return out;
-  if(discoveryOnly)return {...out,independently_verified:false};
-  const notice={owner_id:delivery.owner_id,event_id:delivery.event_id};
-  const pending=await stagePreShiftTarget(notice);
-  if(!pending)return out; // A defer/hold/no useful check does not create work.
-  if(pending.status!=='EXACT_PRE_SHIFT_VERIFIER_TARGET_STAGED'||pending.event_id!==delivery.event_id||
-     !uuid.test(pending.target_event_id??'')||pending.target_event_id===delivery.event_id||
-     !sha.test(pending.target_evidence_receipt_sha256??'')||pending.verification_pending!==true||
-     pending.independently_qualified!==false||pending.execution_authorized!==false)
-   throw Error('FUNDED_WORK_VERIFIER_TARGET_UNCONFIRMED');
-  // The existing verifier port must require separately scoped proof. This
-  // receipt is not proof and may never be shown as independent approval.
-  const dispatch=await requestExistingIndependentReview({owner_id:delivery.owner_id,target_observation_id:pending.target_event_id,
-   target_receipt_sha256:pending.target_evidence_receipt_sha256});
-  return {...out,independent_verification:dispatch?.status==='EXACT_INDEPENDENT_WORK_REVIEW_DELIVERY_CONFIRMED'&&
-   dispatch.target_observation_id===pending.target_event_id&&dispatch.target_receipt_sha256===pending.target_evidence_receipt_sha256&&
-   dispatch.execution_authorized===false?'PENDING_RESULT':'WAITING_FOR_SEPARATE_SOURCE',independently_verified:false};
+  return finish(out,delivery);
  };
 }
