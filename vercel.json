@@ -1,1 +1,32 @@
-{"git":{"deploymentEnabled":false},"ignoreCommand":"exit 0"}
+{
+  "git": {
+    "deploymentEnabled": false
+  },
+  "framework": null,
+  "installCommand": "true",
+  "buildCommand": "node scripts/build-passive-osc-preview.mjs",
+  "outputDirectory": "osc-preview-public",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    }
+  ]
+}

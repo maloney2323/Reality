@@ -1,0 +1,8 @@
+{
+  "name": "reality-osc-protected-staging",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-passive-osc-preview.mjs"
+  }
+}
