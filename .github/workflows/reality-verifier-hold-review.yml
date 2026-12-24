@@ -1,0 +1,196 @@
+name: Verifier hold PostgreSQL fixture (no deployment)
+on:
+  push:
+    branches: ['dot/verifier-hold-review-20261224']
+permissions:
+  contents: read
+jobs:
+  native-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Exercise the scope fence on disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i ${{ job.services.postgres.id }} psql -X -v ON_ERROR_STOP=1 -U postgres <<'REALITY_FIXTURE_SQL'
+          \set ON_ERROR_STOP on
+          SELECT version();
+          BEGIN;
+          CREATE ROLE authenticated;
+          CREATE SCHEMA auth;
+          CREATE SCHEMA reality_internal;
+          CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$select current_setting('test.uid')::uuid$$;
+          CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$select 'authenticated'::text$$;
+          CREATE FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() RETURNS boolean LANGUAGE sql AS $$select true$$;
+          CREATE FUNCTION reality_internal.is_current_isolate_work_verifier_principal_v1(uuid) RETURNS boolean LANGUAGE sql AS $$select true$$;
+          CREATE FUNCTION reality_internal.is_current_issued_work_verifier_policy_v1(uuid,uuid,uuid) RETURNS boolean LANGUAGE sql AS $$select true$$;
+          CREATE TABLE reality_internal.isolate_work_verifier_issued_scope_v1(target_event_id uuid,original_event_id uuid,owner_id uuid,target_receipt_sha256 text,batch_approval_receipt_sha256 text,source_grant_id uuid);
+          CREATE TABLE reality_internal.isolate_external_outcome_verifier_v1(capability_sha256 text,source_grant_id uuid,expires_at timestamptz,revoked_at timestamptz);
+          CREATE TABLE reality_internal.isolate_work_approved_output_policy_v1(owner_id uuid,inventory_sha256 text,deployment_id text,approval_receipt_sha256 text,manifest_sha256 text,policy_sha256 text);
+          CREATE TABLE reality_internal.isolate_work_backlog_batch_consent_v1(owner_id uuid,inventory_sha256 text,deployment_id text,approval_receipt_sha256 text,manifest_sha256 text,expires_at timestamptz,revoked_at timestamptz);
+          CREATE TABLE reality_internal.isolate_work_verifier_ledger_identity_v1(machine_id uuid,owner_id uuid,inventory_sha256 text,manifest_sha256 text,policy_sha256 text,expires_at timestamptz,revoked_at timestamptz);
+          CREATE TABLE reality_internal.external_universe_inquiry_v1(event_id uuid primary key);
+          CREATE TABLE reality_internal.external_business_observation_outbox_v1(event_id uuid primary key,owner_id uuid);
+          CREATE TABLE reality_internal.fixture_verdict(target uuid primary key);
+          CREATE FUNCTION public.reality_isolate_external_outcome_verifier_v1(text,uuid,uuid,text,text,jsonb) RETURNS jsonb LANGUAGE plpgsql AS $legacy$
+          BEGIN
+           IF $5='record' THEN INSERT INTO reality_internal.fixture_verdict VALUES($3) ON CONFLICT DO NOTHING; END IF;
+           RETURN jsonb_build_object('phase',$5,'receipt',$4);
+          END $legacy$;
+          CREATE FUNCTION reality_internal.read_exact_external_outcome_allowance_v1(uuid,uuid,text) RETURNS jsonb LANGUAGE sql AS $$
+           SELECT jsonb_build_object('source_grant_id',i.source_grant_id,'target_claim_sha256','sha256:'||repeat('c',64),
+           'source_system','reality-independent-work-review','source_ref','provider:reality-independent-work-review:fixture',
+           'expires_at',k.expires_at) FROM reality_internal.isolate_work_verifier_issued_scope_v1 i
+           JOIN reality_internal.isolate_external_outcome_verifier_v1 k USING(source_grant_id)
+           WHERE i.owner_id=$1 AND i.target_event_id=$2 AND i.target_receipt_sha256=$3 AND k.revoked_at IS NULL $$;
+          CREATE FUNCTION reality_internal.read_external_outcome_verifier_replay_v1(uuid,uuid,text,jsonb) RETURNS jsonb LANGUAGE sql AS $$
+           SELECT jsonb_build_object('status',CASE WHEN EXISTS(SELECT 1 FROM reality_internal.fixture_verdict WHERE target=$2)
+           THEN 'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED' ELSE 'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION' END) $$;
+          
+          -- Review only: pending policy and native qualification. Adds no grants.
+          ALTER TABLE reality_internal.external_universe_inquiry_v1
+           ADD COLUMN IF NOT EXISTS verification_open_obligations jsonb NOT NULL DEFAULT '{}'::jsonb;
+          
+          CREATE OR REPLACE FUNCTION public.reality_exact_work_verifier_ledger_v1(p_capability text, p_owner uuid, p_target uuid, p_receipt text, p_phase text, p_payload jsonb)
+           RETURNS jsonb
+           LANGUAGE plpgsql
+           SECURITY DEFINER
+           SET search_path TO ''
+          AS $function$
+          DECLARE machine uuid:=auth.uid(); scope_id uuid; original_id uuid; a jsonb; prior jsonb; holds jsonb; ident text; hold jsonb;
+          BEGIN
+           IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+           OR auth.role() IS DISTINCT FROM 'authenticated' OR machine IS NULL OR machine=p_owner
+           OR reality_internal.is_current_isolate_work_verifier_principal_v1(machine) IS DISTINCT FROM true
+           OR p_owner IS NULL OR p_target IS NULL
+           OR coalesce(p_receipt,'')!~'^sha256:[0-9a-f]{64}$'
+           OR coalesce(p_capability,'')!~'^[0-9a-f]{64}$'
+           OR coalesce(p_phase,'') NOT IN ('target','allowance','replay','record','unresolved')
+           OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' OR octet_length(p_payload::text)>262144
+           OR (p_phase IN ('target','allowance') AND p_payload<>'{}'::jsonb)
+           THEN RETURN NULL; END IF;
+          
+           SELECT i.source_grant_id,i.original_event_id INTO scope_id,original_id
+           FROM reality_internal.isolate_work_verifier_issued_scope_v1 i
+           JOIN reality_internal.isolate_external_outcome_verifier_v1 k ON k.source_grant_id=i.source_grant_id
+           JOIN reality_internal.isolate_work_approved_output_policy_v1 b
+            ON b.owner_id=i.owner_id AND b.approval_receipt_sha256=i.batch_approval_receipt_sha256
+           JOIN reality_internal.isolate_work_backlog_batch_consent_v1 c
+            ON (c.owner_id,c.inventory_sha256,c.deployment_id,c.approval_receipt_sha256,c.manifest_sha256)
+             =(b.owner_id,b.inventory_sha256,b.deployment_id,b.approval_receipt_sha256,b.manifest_sha256)
+           JOIN reality_internal.isolate_work_verifier_ledger_identity_v1 m
+            ON (m.owner_id,m.inventory_sha256,m.manifest_sha256,m.policy_sha256)
+             =(b.owner_id,b.inventory_sha256,b.manifest_sha256,b.policy_sha256)
+           WHERE (i.owner_id,i.target_event_id,i.target_receipt_sha256)=(p_owner,p_target,p_receipt)
+            AND k.capability_sha256='sha256:'||encode(sha256(convert_to(p_capability,'UTF8')),'hex')
+            AND k.expires_at>clock_timestamp() AND k.revoked_at IS NULL
+            AND c.expires_at>clock_timestamp() AND c.revoked_at IS NULL
+            AND m.machine_id=machine AND m.expires_at>clock_timestamp() AND m.revoked_at IS NULL
+           FOR SHARE OF i,k,b,c,m;
+           IF NOT FOUND OR reality_internal.is_current_issued_work_verifier_policy_v1(p_owner,p_target,scope_id) IS DISTINCT FROM true
+           THEN RETURN NULL; END IF;
+           IF p_phase IN ('replay','unresolved') THEN
+            a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_target,p_receipt);
+            IF a IS NULL OR a->>'source_grant_id' IS DISTINCT FROM scope_id::text THEN RETURN NULL; END IF;
+            IF p_phase='replay' AND p_payload IS DISTINCT FROM a THEN RETURN NULL; END IF;
+            IF p_phase='unresolved' AND
+              (p_payload->'allowance' IS DISTINCT FROM a OR p_payload-ARRAY['allowance','reason']<>'{}'::jsonb
+               OR coalesce(p_payload->>'reason','') NOT IN ('SOURCE_PENDING','SOURCE_INCONCLUSIVE','SOURCE_RECORD_AMBIGUOUS','SOURCE_UNAVAILABLE'))
+            THEN RETURN NULL; END IF;
+            SELECT q.verification_open_obligations INTO holds
+            FROM reality_internal.external_universe_inquiry_v1 q
+            JOIN reality_internal.external_business_observation_outbox_v1 original
+              ON original.event_id=q.event_id AND original.owner_id=p_owner
+            WHERE q.event_id=original_id FOR UPDATE OF q NOWAIT;
+            IF NOT FOUND THEN
+             IF p_phase='replay' THEN RETURN prior; END IF;
+             RETURN NULL;
+            END IF;
+            prior:=reality_internal.read_external_outcome_verifier_replay_v1(p_owner,p_target,p_receipt,a);
+            IF prior->>'status' IS DISTINCT FROM 'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION' THEN
+             IF p_phase='replay' THEN RETURN prior; END IF;
+             RETURN NULL;
+            END IF;
+            ident:='sha256:'||encode(sha256(convert_to(jsonb_build_array(
+              p_owner,p_target,p_receipt,scope_id,a->>'target_claim_sha256',a->>'expires_at')::text,'UTF8')),'hex');
+            IF holds?ident THEN RETURN holds->ident; END IF;
+            IF p_phase='replay' THEN RETURN prior; END IF;
+            IF (SELECT count(*) FROM jsonb_object_keys(holds))>=32 THEN RETURN NULL; END IF;
+            hold:=jsonb_build_object('status','EXTERNAL_OUTCOME_UNRESOLVED_RECORDED','owner_id',p_owner,
+              'target_observation_id',p_target,'target_receipt_sha256',p_receipt,'source_grant_id',scope_id,
+              'target_claim_sha256',a->>'target_claim_sha256','source_system',a->>'source_system','source_ref',a->>'source_ref',
+              'reason',p_payload->>'reason','obligation_id',ident,'known_at',clock_timestamp(),
+              'verified',false,'learning_authorized',false,'execution_authorized',false,'model_spend_authorized',false);
+            UPDATE reality_internal.external_universe_inquiry_v1
+              SET verification_open_obligations=holds||jsonb_build_object(ident,hold) WHERE event_id=original_id;
+            RETURN hold;
+           END IF;
+           IF p_phase='record' THEN
+            PERFORM 1 FROM reality_internal.external_universe_inquiry_v1 q
+              JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=q.event_id
+             WHERE q.event_id=original_id AND e.owner_id=p_owner FOR UPDATE OF q NOWAIT;
+           END IF;
+           -- Existing native allowance validates the exact source; the sole write
+           -- path remains its independent receipt recorder with durable replay rules.
+           RETURN public.reality_isolate_external_outcome_verifier_v1(p_capability,p_owner,p_target,p_receipt,p_phase,p_payload);
+          END $function$;
+          
+          REVOKE ALL ON FUNCTION public.reality_exact_work_verifier_ledger_v1(text,uuid,uuid,text,text,jsonb) FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION public.reality_exact_work_verifier_ledger_v1(text,uuid,uuid,text,text,jsonb) TO authenticated;
+          DO $test$
+          DECLARE
+           own uuid:='11111111-1111-4111-8111-111111111111';
+           target uuid:='22222222-2222-4222-8222-222222222222';
+           g uuid:='33333333-3333-4333-8333-333333333333';
+           machine uuid:='44444444-4444-4444-8444-444444444444';
+           original uuid:='55555555-5555-4555-8555-555555555555';
+           cap text:=repeat('a',64); r text:='sha256:'||repeat('b',64); exp timestamptz:=clock_timestamp()+interval '1 hour';
+           a jsonb; h jsonb;
+          BEGIN
+           PERFORM set_config('test.uid',machine::text,true);
+           INSERT INTO reality_internal.isolate_work_verifier_issued_scope_v1 VALUES(target,original,own,r,'receipt',g);
+           INSERT INTO reality_internal.isolate_external_outcome_verifier_v1 VALUES('sha256:'||encode(sha256(convert_to(cap,'UTF8')),'hex'),g,exp,NULL);
+           INSERT INTO reality_internal.isolate_work_approved_output_policy_v1 VALUES(own,'inventory','deployment','receipt','manifest','policy');
+           INSERT INTO reality_internal.isolate_work_backlog_batch_consent_v1 VALUES(own,'inventory','deployment','receipt','manifest',exp,NULL);
+           INSERT INTO reality_internal.isolate_work_verifier_ledger_identity_v1 VALUES(machine,own,'inventory','manifest','policy',exp,NULL);
+           INSERT INTO reality_internal.external_universe_inquiry_v1(event_id) VALUES(original);
+           INSERT INTO reality_internal.external_business_observation_outbox_v1 VALUES(original,own);
+           a:=reality_internal.read_exact_external_outcome_allowance_v1(own,target,r);
+           SET LOCAL ROLE authenticated;
+           IF public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'unresolved',jsonb_build_object('allowance',a,'reason','CONFIRMED')) IS NOT NULL
+           OR public.reality_exact_work_verifier_ledger_v1(cap,own,target,repeat('c',64),'unresolved',jsonb_build_object('allowance',a,'reason','SOURCE_INCONCLUSIVE')) IS NOT NULL
+           THEN RAISE EXCEPTION 'invalid reason or receipt admitted'; END IF;
+           h:=public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'unresolved',jsonb_build_object('allowance',a,'reason','SOURCE_INCONCLUSIVE'));
+           IF h->>'status' IS DISTINCT FROM 'EXTERNAL_OUTCOME_UNRESOLVED_RECORDED'
+           OR h->'verified' IS DISTINCT FROM 'false'::jsonb
+           OR h->'learning_authorized' IS DISTINCT FROM 'false'::jsonb
+           OR public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'replay',a) IS DISTINCT FROM h
+           OR public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'unresolved',jsonb_build_object('allowance',a,'reason','SOURCE_UNAVAILABLE')) IS DISTINCT FROM h
+           THEN RAISE EXCEPTION 'hold proof or same-basis recovery invalid'; END IF;
+           RESET ROLE;
+           IF EXISTS(SELECT 1 FROM reality_internal.fixture_verdict) OR
+           (SELECT count(*) FROM reality_internal.external_universe_inquiry_v1 u,LATERAL jsonb_object_keys(u.verification_open_obligations))<>1
+           THEN RAISE EXCEPTION 'hold polluted verdict or duplicated ledger'; END IF;
+           UPDATE reality_internal.isolate_external_outcome_verifier_v1 SET revoked_at=clock_timestamp();
+           IF public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'replay',a) IS NOT NULL
+           OR public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'unresolved',jsonb_build_object('allowance',a,'reason','SOURCE_UNAVAILABLE')) IS NOT NULL
+           THEN RAISE EXCEPTION 'revoked scope used hold'; END IF;
+           UPDATE reality_internal.isolate_external_outcome_verifier_v1 SET revoked_at=NULL;
+           PERFORM public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'record','{}');
+           IF public.reality_exact_work_verifier_ledger_v1(cap,own,target,r,'replay',a)->>'status' IS DISTINCT FROM 'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED'
+           THEN RAISE EXCEPTION 'verified result lost behind hold'; END IF;
+          END $test$;
+          ROLLBACK;
+          SELECT 'REALITY_NATIVE_VERIFIER_OPEN_OBLIGATION_PASSED' AS result;
+          REALITY_FIXTURE_SQL
