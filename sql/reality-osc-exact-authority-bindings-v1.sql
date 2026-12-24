@@ -7,6 +7,7 @@ DO $roles$
 BEGIN
  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='reality_osc_wake_intake') THEN CREATE ROLE reality_osc_wake_intake NOLOGIN; END IF;
  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='reality_osc_chat_issuer') THEN CREATE ROLE reality_osc_chat_issuer NOLOGIN; END IF;
+ IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='reality_osc_worker') THEN CREATE ROLE reality_osc_worker NOLOGIN; END IF;
 END $roles$;
 CREATE TABLE reality_internal.osc_current_read_grants_v1 (
  id uuid PRIMARY KEY, binding jsonb NOT NULL, owner_policy_max_cents integer NOT NULL CHECK(owner_policy_max_cents>0 AND owner_policy_max_cents<=1000000),
@@ -205,12 +206,21 @@ END $f$;
 
 CREATE FUNCTION public.reality_osc_issuer_bind_exact_quote_v1(p jsonb) RETURNS boolean
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE r record; c record; q jsonb;
+DECLARE r record; c record; q jsonb; input_n bigint; output_n bigint; exact_amount bigint;
 BEGIN
  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
    OR p->>'authority_current' IS DISTINCT FROM 'true'
    OR coalesce(p->>'quoteReceipt','')!~'^sha256:[a-f0-9]{64}$'
-   OR coalesce((p->>'reserved_microusd')::bigint,0)<=0 THEN RETURN false; END IF;
+   OR p->>'priceBasis' IS DISTINCT FROM 'openai-gpt54-standard-short-regional-ceiling-v1'
+   OR p->>'model' IS DISTINCT FROM 'gpt-5.4-2026-03-05'
+   OR coalesce(p->>'inputTokens','')!~'^[1-9][0-9]{0,5}$'
+   OR coalesce(p->>'maxOutputTokens','')!~'^[1-9][0-9]{0,3}$'
+   OR coalesce(p->>'reserved_microusd','')!~'^[1-9][0-9]{0,7}$' THEN RETURN false; END IF;
+ input_n:=(p->>'inputTokens')::bigint;
+ output_n:=(p->>'maxOutputTokens')::bigint;
+ exact_amount:=((25*input_n+150*output_n)*11+99)/100;
+ IF input_n>250000 OR output_n>1200 OR (p->>'reserved_microusd')::bigint<>exact_amount
+ THEN RETURN false; END IF;
  SELECT * INTO r FROM reality_internal.osc_exact_reasoning_requests_v1 WHERE request_id::text=p->>'requestId'
   AND request_digest=p->>'requestDigest' AND model=p->>'model' FOR SHARE;
  IF NOT FOUND THEN RETURN false; END IF;
@@ -240,8 +250,9 @@ BEGIN
 END $f$;
 REVOKE ALL ON FUNCTION public.reality_osc_issuer_register_read_grant_v1(jsonb),public.reality_osc_issuer_bind_exact_quote_v1(jsonb),
  public.reality_osc_issuer_revoke_exact_v1(text,text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.reality_osc_issuer_register_read_grant_v1(jsonb),public.reality_osc_issuer_bind_exact_quote_v1(jsonb),
+GRANT EXECUTE ON FUNCTION public.reality_osc_issuer_register_read_grant_v1(jsonb),
  public.reality_osc_issuer_revoke_exact_v1(text,text) TO reality_osc_chat_issuer;
+GRANT EXECUTE ON FUNCTION public.reality_osc_issuer_bind_exact_quote_v1(jsonb) TO reality_osc_worker;
 REVOKE ALL ON FUNCTION reality_internal.osc_scope_identity_v1(jsonb),reality_internal.read_current_osc_advisory_basis_v1(jsonb),
  public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb),public.reality_osc_chat_exact_card_v1(uuid,uuid,uuid),
  public.reality_osc_chat_confirm_exact_cap_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;

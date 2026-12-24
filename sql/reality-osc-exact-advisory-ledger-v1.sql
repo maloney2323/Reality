@@ -193,6 +193,7 @@ BEGIN
    OR permit->'verified_quote'->>'authority_current' IS DISTINCT FROM 'true'
    OR permit->'verified_quote'->>'model' IS DISTINCT FROM p->>'model'
    OR permit->'verified_quote'->>'requestDigest' IS DISTINCT FROM d
+   OR permit->'verified_quote'->'maxOutputTokens' IS DISTINCT FROM p->'maxOutputTokens'
    OR coalesce((permit->'verified_quote'->>'reserved_microusd')::bigint,0)<=0 THEN RETURN NULL; END IF;
   amount:=(permit->'verified_quote'->>'reserved_microusd')::bigint;
   IF amount>(permit->>'capCents')::bigint*10000 THEN RETURN NULL; END IF;
@@ -214,6 +215,10 @@ BEGIN
  IF p_phase='record_response' AND p->'response'->>'status'='UNTRUSTED_ADVISORY_ONLY'
     AND p->'response'->>'production_changed'='false'
     AND p->'response'->'data'->>'model'=permit->>'model'
+    AND p->'response'->'data'->'usage'->>'input_tokens'~'^[0-9]{1,6}$'
+    AND p->'response'->'data'->'usage'->>'output_tokens'~'^[0-9]{1,6}$'
+    AND (p->'response'->'data'->'usage'->>'input_tokens')::bigint<=(permit->'verified_quote'->>'inputTokens')::bigint
+    AND (p->'response'->'data'->'usage'->>'output_tokens')::bigint<=(permit->'verified_quote'->>'maxOutputTokens')::bigint
     AND p->'response'->'data'->>'id'~'^resp_[A-Za-z0-9_-]{4,160}$'
     AND (invocation.response IS NULL OR invocation.response=p->'response') THEN
   UPDATE reality_internal.osc_exact_reasoning_invocations_v1 SET response=p->'response'
@@ -222,6 +227,6 @@ BEGIN
  END IF;
  RETURN NULL;
 END $body$;
-REVOKE ALL ON FUNCTION public.reality_osc_exact_advisory_ledger_v1(text,jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reality_osc_exact_advisory_ledger_v1(text,jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_osc_exact_advisory_ledger_v1(text,jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.reality_osc_exact_advisory_ledger_v1(text,jsonb) TO reality_osc_worker;
 COMMIT;

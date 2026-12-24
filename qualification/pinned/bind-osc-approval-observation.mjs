@@ -37,10 +37,10 @@ export function bindOscApprovalObservation({queue,owner,deployment,readExactOutc
      packet.observeUntil>now()+observationWindow)return hold('OSC_APPROVAL_OBSERVATION_NOT_ADMITTED');
   const r=await readExactOutcome(Object.freeze({...packet}));
   if(r?.status==='OSC_APPROVAL_OR_QUOTE_PENDING')throw Error('OSC_APPROVAL_OR_QUOTE_NOT_COMMITTED');
-  if(r?.status!=='OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT'||!match(r,packet)||
+  if(!['OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT','OSC_EXACT_APPROVAL_AWAITING_QUOTE'].includes(r?.status)||!match(r,packet)||
      r.deployment!==deployment||r.effect!==effect||r.approvalSurface!=='REALITY_CHAT'||!nonExecuting(r)||
      !uuid.test(r.eventId??'')||!uuid.test(r.deliveryNonce??'')||
-     !sha.test(r.permitReceipt??'')||!sha.test(r.quoteReceipt??'')||
+     !sha.test(r.permitReceipt??'')||(r.status==='OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT'&&!sha.test(r.quoteReceipt??''))||
      !Number.isFinite(Date.parse(r.expiresAt??''))||Date.parse(r.expiresAt)<=now())
     return hold('OSC_APPROVAL_OBSERVATION_NOT_ADMITTED');
   // The worker rereads the current grant, state, permit and quote before

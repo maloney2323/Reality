@@ -7,6 +7,7 @@ import {bindOscTriggerIngress,bindOscChatIssuerPorts} from './bind-osc-trigger-a
 import {bindOscRealityChatApproval} from './bind-osc-reality-chat-approval.mjs';
 import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-v1.js';
 import {bindOscApprovalObservation} from './bind-osc-approval-observation.mjs';
+import {bindOscExactOpenAIQuote} from './bind-osc-exact-openai-quote.mjs';
 export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyTriggerDelivery,
  readScopedProjection,callWakeIntake,callPrivateLedger,callChatIssuer,readConfirmedOwnerDecision,publishPendingApproval,
  queue,owner,fetchImpl,now=Date.now}={}){
@@ -17,7 +18,9 @@ export function bindExistingRealityOscHost({env=process.env,model,apiKey,verifyT
  if(typeof publishPendingApproval!=='function')throw Error('OSC_EXISTING_CHAT_PUBLICATION_REQUIRED');
  const native=bindOscNativeLedger({callPrivateLedger});
  const openAIGateway=createRealityGovernedOpenAIGateway({model,apiKey,fetchImpl,readCurrentOscInvocation:native.readCurrentInvocation});
- const runWorker=bindOscSignedWorker({env,model,native,openAIGateway,publishPendingApproval,now});
+ const ensureExactQuote=bindOscExactOpenAIQuote({apiKey,fetchImpl,readCurrentPermit:native.readPermit,
+  bindIssuerQuote:p=>callPrivateLedger('reality_osc_issuer_bind_exact_quote_v1',{p})});
+ const runWorker=bindOscSignedWorker({env,model,native,openAIGateway,publishPendingApproval,ensureExactQuote,now});
  const onGovernedObservation=bindOscTriggerIngress({verifyTriggerDelivery,readScopedProjection,deployment:env.VERCEL_DEPLOYMENT_ID,
   runWorker,now,writeVerifiedWake:({grantId,signedScope,projection})=>
     callWakeIntake('reality_osc_ingest_verified_wake_v1',{grant_id:grantId,s:signedScope,projection_argument:projection})});

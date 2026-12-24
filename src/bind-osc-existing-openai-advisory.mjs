@@ -24,7 +24,7 @@ export function bindOscExistingOpenAIAdvisory({gateway,readExactReasoningPermit,
   // Existing native meter must recheck permit/expiry, reserve exact cost,
   // call at most once, persist provider result, and recover a lost reply.
   // A missing meter or ambiguous debit must never fall back to a second call.
-  return runNativeMeteredResponseOnce({scope,key,requestDigest,permit:p,maxOutputTokens:request.max_output_tokens,requestBytes:Buffer.byteLength(JSON.stringify(request),'utf8')}, async admitted=>{
+  return runNativeMeteredResponseOnce({scope,key,requestDigest,permit:p,maxOutputTokens:request.max_output_tokens,requestBytes:Buffer.byteLength(JSON.stringify(request),'utf8'),request}, async admitted=>{
    if(admitted?.status!=='EXACT_NATIVE_METER_INVOKE_ONCE'||admitted.key!==key||
      admitted.permitReceipt!==p.permitReceipt||admitted.requestDigest!==requestDigest)
      throw Error('OSC_NATIVE_PROVIDER_RESERVATION_REQUIRED');

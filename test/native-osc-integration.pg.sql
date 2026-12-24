@@ -28,6 +28,10 @@ BEGIN
    OR has_function_privilege('service_role','public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb)','EXECUTE')
    OR has_function_privilege('authenticated','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
    OR has_function_privilege('service_role','public.reality_osc_read_exact_approval_observation_v1(jsonb)','EXECUTE')
+   OR has_function_privilege('service_role','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
+   OR has_function_privilege('reality_osc_worker','public.reality_osc_chat_confirm_exact_cap_v1(jsonb)','EXECUTE')
+   OR has_function_privilege('reality_osc_wake_intake','public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE')
+   OR NOT has_function_privilege('reality_osc_worker','public.reality_osc_issuer_bind_exact_quote_v1(jsonb)','EXECUTE')
    OR NOT has_function_privilege('reality_osc_wake_intake','public.reality_osc_read_exact_approval_observation_v1(jsonb)','EXECUTE')
    OR has_table_privilege('service_role','reality_internal.osc_confirmed_owner_caps_v1','INSERT')
    OR NOT has_function_privilege('reality_osc_wake_intake','public.reality_osc_ingest_verified_wake_v1(uuid,jsonb,jsonb)','EXECUTE')
@@ -79,12 +83,14 @@ BEGIN
  THEN RAISE EXCEPTION 'exact approval or recovery failed'; END IF;
  req:=req||jsonb_build_object('permitReceipt',a->>'receipt','maxOutputTokens',1200,'requestBytes',8000);
  IF public.reality_osc_exact_advisory_ledger_v1('reserve',req) IS NOT NULL THEN RAISE EXCEPTION 'reserved without quote'; END IF;
- IF (public.reality_osc_read_exact_approval_observation_v1(obs)->>'status') IS DISTINCT FROM 'OSC_APPROVAL_OR_QUOTE_PENDING'
+ IF (public.reality_osc_read_exact_approval_observation_v1(obs)->>'status') IS DISTINCT FROM 'OSC_EXACT_APPROVAL_AWAITING_QUOTE'
  OR public.reality_osc_read_exact_approval_observation_v1(obs||jsonb_build_object('capCents',8)) IS NOT NULL
  THEN RAISE EXCEPTION 'observation advanced without quote or accepted different cap'; END IF;
  q:=jsonb_build_object('requestId',card->>'requestId','requestDigest',d,'model',model,
-   'permitReceipt',a->>'receipt','quoteReceipt',public.fixture_hash('3'),'authority_current',true,'reserved_microusd',39999);
- IF public.reality_osc_issuer_bind_exact_quote_v1(q||jsonb_build_object('reserved_microusd',40001))
+   'permitReceipt',a->>'receipt','quoteReceipt',public.fixture_hash('3'),'authority_current',true,
+   'priceBasis','openai-gpt54-standard-short-regional-ceiling-v1','inputTokens',6000,'maxOutputTokens',1200,'reserved_microusd',36300);
+ IF public.reality_osc_issuer_bind_exact_quote_v1(q||jsonb_build_object('reserved_microusd',1))
+ OR public.reality_osc_issuer_bind_exact_quote_v1(q||jsonb_build_object('inputTokens',250000,'reserved_microusd',707300))
  OR NOT public.reality_osc_issuer_bind_exact_quote_v1(q) THEN RAISE EXCEPTION 'cap not enforced'; END IF;
  observed:=public.reality_osc_read_exact_approval_observation_v1(obs);
  IF observed->>'status' IS DISTINCT FROM 'OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT'
@@ -98,9 +104,12 @@ BEGIN
  IF (public.reality_osc_exact_advisory_ledger_v1('check_invocation',req)->>'status') IS DISTINCT FROM 'OSC_NATIVE_INVOCATION_CURRENT'
  THEN RAISE EXCEPTION 'pre provider recheck failed'; END IF;
  resp:=jsonb_build_object('status','UNTRUSTED_ADVISORY_ONLY','production_changed',false,'data',
-  jsonb_build_object('id','resp_disposable1234','model',model,'output',
+  jsonb_build_object('id','resp_disposable1234','model',model,'usage',jsonb_build_object('input_tokens',6000,'output_tokens',200),'output',
    jsonb_build_array(jsonb_build_object('type','message','content',jsonb_build_array(
      jsonb_build_object('type','output_text','text',advice::text))))));
+ IF public.reality_osc_exact_advisory_ledger_v1('record_response',req||jsonb_build_object('response',
+   jsonb_set(resp,'{data,usage,input_tokens}','6001'::jsonb))) IS NOT NULL
+ THEN RAISE EXCEPTION 'provider usage above quoted input accepted'; END IF;
  IF (public.reality_osc_exact_advisory_ledger_v1('record_response',req||jsonb_build_object('response',resp))->>'status')
    IS DISTINCT FROM 'OSC_NATIVE_RESPONSE_RECORDED'
  OR (public.reality_osc_exact_advisory_ledger_v1('reserve',req)->'response') IS DISTINCT FROM resp

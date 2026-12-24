@@ -2,7 +2,7 @@
 BEGIN;
 CREATE FUNCTION public.reality_osc_read_exact_approval_observation_v1(p jsonb) RETURNS jsonb
  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE r record; b jsonb; s jsonb; permit jsonb; locator jsonb;
+DECLARE r record; b jsonb; s jsonb; permit jsonb; locator jsonb; ready boolean;
 BEGIN
  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
  OR pg_catalog.jsonb_typeof(p) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
@@ -28,15 +28,14 @@ BEGIN
  OR permit->'capCents' IS DISTINCT FROM p->'capCents'
  OR permit->>'approval_surface' IS DISTINCT FROM 'REALITY_CHAT'
  OR permit->>'provider' IS DISTINCT FROM 'OPENAI' THEN RETURN NULL; END IF;
- IF permit->'verified_quote' IS NULL OR permit->'verified_quote'='null'::jsonb
- THEN RETURN pg_catalog.jsonb_build_object('status','OSC_APPROVAL_OR_QUOTE_PENDING'); END IF;
- IF permit->'verified_quote'->>'permitReceipt' IS DISTINCT FROM permit->>'permitReceipt'
+ ready:=permit->'verified_quote' IS NOT NULL AND permit->'verified_quote'<>'null'::jsonb;
+ IF ready AND (permit->'verified_quote'->>'permitReceipt' IS DISTINCT FROM permit->>'permitReceipt'
  OR permit->'verified_quote'->>'requestDigest' IS DISTINCT FROM r.request_digest
  OR permit->'verified_quote'->>'model' IS DISTINCT FROM r.model
  OR permit->'verified_quote'->>'authority_current' IS DISTINCT FROM 'true'
- OR coalesce(permit->'verified_quote'->>'quoteReceipt','')!~'^sha256:[a-f0-9]{64}$'
+ OR coalesce(permit->'verified_quote'->>'quoteReceipt','')!~'^sha256:[a-f0-9]{64}$')
  THEN RETURN NULL; END IF;
- RETURN locator||pg_catalog.jsonb_build_object('status','OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT',
+ RETURN locator||pg_catalog.jsonb_build_object('status',CASE WHEN ready THEN 'OSC_EXACT_APPROVAL_AND_QUOTE_CURRENT' ELSE 'OSC_EXACT_APPROVAL_AWAITING_QUOTE' END,
   'owner',s->'owner','channelId',r.channel_id,'requestId',r.request_id,'fingerprint',r.fingerprint,
   'requestDigest',r.request_digest,'capCents',permit->'capCents','permitReceipt',permit->'permitReceipt',
   'quoteReceipt',permit->'verified_quote'->'quoteReceipt','expiresAt',s->'expiresAt','approvalSurface','REALITY_CHAT',

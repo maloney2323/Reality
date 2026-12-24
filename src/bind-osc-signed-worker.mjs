@@ -18,7 +18,7 @@ const traceOK=(a,b)=>a?.schema==='reality-signal-integrity-receipt-v1'&&
  a.parent_packet_id===null&&b.parent_packet_id===a.packet_id&&
  a.semantic_accuracy_verified===false&&b.semantic_accuracy_verified===false&&
  a.execution_authorized===false&&b.execution_authorized===false;
-export function bindOscSignedWorker({native,openAIGateway,publishPendingApproval,env=process.env,model,now=Date.now}={}){
+export function bindOscSignedWorker({native,openAIGateway,publishPendingApproval,ensureExactQuote,env=process.env,model,now=Date.now}={}){
  if(env.VERCEL_ENV!=='preview'||env.REALITY_UNIVERSE_OSC_ADVISORY_READY!=='true')return null;
  const dep=env.VERCEL_DEPLOYMENT_ID;
  if(typeof openAIGateway?.readOnlyOperationalAdvisory!=='function'||!deployment.test(dep??'')||!['readSignedWake','readProjection','readAdvisory','appendAdvisoryIfCurrent',
@@ -87,6 +87,8 @@ export function bindOscSignedWorker({native,openAIGateway,publishPendingApproval
     }},
     openAIGateway,nativeMeter:{runNativeMeteredResponseOnce:async (x,call)=>{
       const base={...permitFor(x),permitReceipt:x.permit.permitReceipt};
+      if(typeof ensureExactQuote==='function'&&!await ensureExactQuote({request:x.request,permit:x.permit,base}))
+       return {status:'OSC_METER_HOLD'};
       const r=await native.reserveIfCurrent({...base,maxOutputTokens:x.maxOutputTokens,requestBytes:x.requestBytes});
       if(r?.key!==x.key||r.requestDigest!==x.requestDigest||r.permitReceipt!==base.permitReceipt)
         return {status:'OSC_METER_HOLD'};
