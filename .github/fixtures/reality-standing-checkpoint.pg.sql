@@ -120,7 +120,7 @@ BEGIN
    OR q->>'owner_id' IS DISTINCT FROM e.owner_id::text
    OR q->>'event_id' IS DISTINCT FROM e.event_id::text
    OR coalesce(q->>'source_identity','') !~ '^[A-Za-z0-9][A-Za-z0-9:._/-]{0,239}$'
-   OR coalesce(q->>'evidence_sha256','') !~ '^(sha256:)?[0-9a-f]{64}$'
+   OR coalesce(q->>'evidence_sha256','') !~ '^(sha256:)?[0-9a-f]{64}$')
   THEN RETURN NULL; END IF;
   PERFORM 1 FROM reality_internal.owner_routine_delegations_v1 g
   WHERE g.owner_id=e.owner_id AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
