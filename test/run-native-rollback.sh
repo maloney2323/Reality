@@ -470,7 +470,7 @@ DECLARE
  now_iso text:=clock_timestamp()::text;
  exp timestamptz:=clock_timestamp()+interval '15 minutes';
  g jsonb; base_g jsonb; c jsonb; s jsonb; l jsonb; b jsonb; p jsonb;
- stage jsonb; permit jsonb; reserve jsonb; rp jsonb; claim jsonb; response jsonb; x jsonb;
+ stage jsonb; permit jsonb; reserve jsonb; rp jsonb; claim jsonb; response jsonb; x jsonb; projection jsonb; advice jsonb; pkt jsonb;
 BEGIN
  INSERT INTO public.universe_events(event_id,continuity_root_id,worldline_id,lineage_hash)
  VALUES(eid::uuid,r::uuid,w::uuid,repeat('1',64));
@@ -499,15 +499,19 @@ BEGIN
  'channelId',ch,'projectionDigest',pd,'deliveryReceipt',dr,'subjectKind','SYSTEM_SCOPE','status','CURRENT_SIGNED_OPERATIONAL_ADVISORY_SCOPE',
  'verified_signed_delivery',true,'current',true,'scope_verified',true,'read_only',true,'effect','READ_ONLY_OPERATIONAL_ADVISORY',
  'execution_authorized',false,'installation_authorized',false);
+ projection:=jsonb_build_object('fixture',true,'evidence',jsonb_build_array(jsonb_build_object(
+  'id','fixture-evidence','readAuthorized',true,'scopedTo',ledger)));
+ advice:=jsonb_build_object('owner_conversation',jsonb_build_object('message','Fixture observation; not a finding.',
+  'why_contact_now','Fixture reason','evidence',jsonb_build_array('fixture-evidence')));
  EXECUTE 'SET LOCAL ROLE reality_osc_trigger_runtime';
- IF public.reality_osc_ingest_verified_wake_v1(gid,s,'{"fixture":true}'::jsonb) IS DISTINCT FROM true THEN RAISE EXCEPTION 'wake not accepted'; END IF;
+ IF public.reality_osc_ingest_verified_wake_v1(gid,s,projection) IS DISTINCT FROM true THEN RAISE EXCEPTION 'wake not accepted'; END IF;
  EXECUTE 'RESET ROLE';
  l:=jsonb_build_object('eventId',eid,'deliveryNonce',nonce,'deployment',dep);
  b:=jsonb_build_object('loc',l,'scope',reality_internal.osc_scope_identity_v1(s),'projectionDigest',pd,'deliveryReceipt',dr);
  p:=b||jsonb_build_object('key',k,'requestDigest',d,'model',model,'channelId',ch,'provider','OPENAI','effect','READ_ONLY_OPERATIONAL_ADVISORY');
  EXECUTE 'SET LOCAL ROLE reality_osc_worker_runtime';
  IF public.reality_osc_exact_advisory_ledger_v1('scope',l)->>'owner' IS DISTINCT FROM o THEN RAISE EXCEPTION 'scope failed'; END IF;
- IF public.reality_osc_exact_advisory_ledger_v1('projection',b) IS DISTINCT FROM '{"fixture":true}'::jsonb THEN RAISE EXCEPTION 'projection missing'; END IF;
+ IF public.reality_osc_exact_advisory_ledger_v1('projection',b) IS DISTINCT FROM projection THEN RAISE EXCEPTION 'projection missing'; END IF;
  stage:=public.reality_osc_exact_advisory_ledger_v1('prepare_reasoning',p);
  IF stage->>'providerCoverageStatus' IS DISTINCT FROM 'CURRENT_EXISTING_PROVIDER_COVERAGE' THEN RAISE EXCEPTION 'not standing stage: %', stage; END IF;
  permit:=public.reality_osc_exact_advisory_ledger_v1('read_permit',p);
@@ -524,7 +528,7 @@ BEGIN
  IF public.reality_osc_exact_advisory_ledger_v1('check_invocation',rp)->>'status' IS DISTINCT FROM 'OSC_NATIVE_INVOCATION_CURRENT' THEN RAISE EXCEPTION 'invocation not current'; END IF;
  response:=jsonb_build_object('status','UNTRUSTED_ADVISORY_ONLY','production_changed',false,'data',
  jsonb_build_object('id','resp_fixture_advisory','model',model,'status','completed','usage',jsonb_build_object('input_tokens',100,'output_tokens',12),
- 'output',jsonb_build_array(jsonb_build_object('type','message','content',jsonb_build_array(jsonb_build_object('type','output_text','text','{"fixture":"advisory"}'))))));
+ 'output',jsonb_build_array(jsonb_build_object('type','message','content',jsonb_build_array(jsonb_build_object('type','output_text','text',advice::text))))));
  IF public.reality_osc_exact_advisory_ledger_v1('record_response',rp||jsonb_build_object('response',response)) IS NOT NULL THEN RAISE EXCEPTION 'response before dispatch claim accepted'; END IF;
  IF public.reality_osc_exact_advisory_ledger_v1('claim_provider_dispatch',rp||'{"requestBytes":101}'::jsonb) IS NOT NULL THEN RAISE EXCEPTION 'wrong call bounds'; END IF;
  claim:=public.reality_osc_exact_advisory_ledger_v1('claim_provider_dispatch',rp);
@@ -534,17 +538,33 @@ BEGIN
  IF public.reality_osc_exact_advisory_ledger_v1('record_response',rp||jsonb_build_object('response',jsonb_set(response,'{data,usage,output_tokens}','21'))) IS NOT NULL THEN RAISE EXCEPTION 'excess usage accepted'; END IF;
  IF public.reality_osc_exact_advisory_ledger_v1('record_response',rp||jsonb_build_object('response',response))->>'status' IS DISTINCT FROM 'OSC_NATIVE_RESPONSE_RECORDED' THEN RAISE EXCEPTION 'receipt not recorded'; END IF;
  IF public.reality_osc_exact_advisory_ledger_v1('reserve',rp)->'response' IS DISTINCT FROM response THEN RAISE EXCEPTION 'completed reply not recovered'; END IF;
- RAISE NOTICE 'PASS standing grant, scope, projection, exact request, reservation, independent dispatch claim, usage recording and no replay';
+ pkt:=b||jsonb_build_object('key',k,'originalRemainsOpen',true,'input',h,'output',a,'responseId','resp_fixture_advisory',
+   'advisory',advice,'first',jsonb_build_object('raw_content_digest',h,'packet_id','fixture-first','source_ref','system:'||r,
+    'source','OPERATIONAL_CONTINUITY_READBACK','execution_authorized',false,'semantic_accuracy_verified',false),
+   'final',jsonb_build_object('raw_content_digest',a,'packet_id','fixture-final','parent_packet_id','fixture-first','source_ref',k,
+    'source','MODEL_INVESTIGATION','execution_authorized',false,'semantic_accuracy_verified',false));
+ IF public.reality_osc_exact_advisory_ledger_v1('append_advisory',pkt||jsonb_build_object('advisory','{"forged":true}'::jsonb)) IS NOT NULL THEN RAISE EXCEPTION 'altered advisory saved'; END IF;
+ x:=public.reality_osc_exact_advisory_ledger_v1('append_advisory',pkt);
+ IF x->>'durable' IS DISTINCT FROM 'true' OR x->>'independently_verified' IS DISTINCT FROM 'false' OR x->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'unverified advisory missing or wrongly promoted'; END IF;
+ IF public.reality_osc_exact_advisory_ledger_v1('read_advisory',b||jsonb_build_object('key',k)) IS DISTINCT FROM x THEN RAISE EXCEPTION 'saved advisory mismatch'; END IF;
+ IF public.reality_osc_publish_exact_chat_pointer_v1(jsonb_build_object('kind','OSC_EXACT_REASONING_APPROVAL','owner',o,'channelId',ch,'requestId',stage->>'requestId','fingerprint',stage->>'fingerprint')) IS NOT NULL THEN RAISE EXCEPTION 'auto cap card published'; END IF;
+  RAISE NOTICE 'PASS standing grant, scope, projection, exact request, reservation, independent dispatch claim, usage recording and no replay';
  EXECUTE 'RESET ROLE';
- IF NOT EXISTS(SELECT FROM reality_internal.osc_exact_reasoning_invocations_v1 WHERE request_key=k AND reserved_microusd IS NULL AND provider_dispatch_claimed_at IS NOT NULL AND response IS NOT NULL) THEN RAISE EXCEPTION 'expected usage receipt missing'; END IF;
+ IF NOT EXISTS(SELECT FROM reality_internal.osc_exact_reasoning_invocations_v1 i WHERE i.request_key=k AND i.reserved_microusd IS NULL AND i.provider_dispatch_claimed_at IS NOT NULL AND i.response IS NOT NULL) THEN RAISE EXCEPTION 'expected usage receipt missing'; END IF;
  IF EXISTS(SELECT FROM reality_internal.osc_confirmed_owner_caps_v1) THEN RAISE EXCEPTION 'new cap created'; END IF;
  EXECUTE 'SET LOCAL ROLE reality_osc_issuer_runtime';
  IF public.reality_osc_chat_exact_card_v1(o::uuid,ch::uuid,(stage->>'requestId')::uuid) IS NOT NULL THEN RAISE EXCEPTION 'unneeded owner card'; END IF;
+ x:=public.reality_osc_list_current_conversation_v1(o::uuid,ch::uuid);
+ IF jsonb_array_length(x) IS DISTINCT FROM 1 OR x->0->>'independently_verified' IS DISTINCT FROM 'false'
+   OR x->0->>'message' IS DISTINCT FROM advice->'owner_conversation'->>'message' THEN RAISE EXCEPTION 'owner chat advisory not visible'; END IF;
+ IF public.reality_osc_list_current_conversation_v1('10000000-0000-4000-8000-000000000099'::uuid,ch::uuid) IS DISTINCT FROM '[]'::jsonb
+    OR public.reality_osc_list_current_conversation_v1(o::uuid,'10000000-0000-4000-8000-000000000099'::uuid) IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'foreign owner/chat leak'; END IF;
+ RAISE NOTICE 'PASS exact advisory with both fixture Cleaner receipts, owner Chat readback, wrong owner/channel denied, no cap card';
  IF public.reality_osc_issuer_revoke_exact_v1('PROVIDER_COVERAGE',cov) IS DISTINCT FROM true THEN RAISE EXCEPTION 'provider revoke failed'; END IF;
  EXECUTE 'RESET ROLE';
  EXECUTE 'SET LOCAL ROLE reality_osc_worker_runtime';
  IF public.reality_osc_exact_advisory_ledger_v1('read_permit',p) IS NOT NULL THEN RAISE EXCEPTION 'withdrawn permit'; END IF;
- IF public.reality_osc_exact_advisory_ledger_v1('projection',b) IS DISTINCT FROM '{"fixture":true}'::jsonb THEN RAISE EXCEPTION 'revoking billing withdrew memory'; END IF;
+ IF public.reality_osc_exact_advisory_ledger_v1('projection',b) IS DISTINCT FROM projection THEN RAISE EXCEPTION 'revoking billing withdrew memory'; END IF;
  EXECUTE 'RESET ROLE';
  IF EXISTS(SELECT FROM pg_roles z WHERE z.rolname IN ('anon','authenticated','service_role') AND
    (has_function_privilege(z.rolname,'public.reality_osc_exact_advisory_ledger_v1(text,jsonb)','EXECUTE') OR
