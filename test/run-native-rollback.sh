@@ -434,8 +434,8 @@ BEGIN
     AND p->'response'->'data'->'usage'->>'input_tokens'~'^[0-9]{1,6}$'
     AND p->'response'->'data'->'usage'->>'output_tokens'~'^[0-9]{1,6}$'
     AND (standing OR (p->'response'->'data'->'usage'->>'input_tokens')::bigint<=(permit->'verified_quote'->>'inputTokens')::bigint)
-    AND (p->'response'->'data'->'usage'->>'output_tokens')::bigint<=CASE WHEN standing THEN (invocation.provider_call_bounds->>'maxOutputTokens')::bigint
-      ELSE (permit->'verified_quote'->>'maxOutputTokens')::bigint END
+    AND (p->'response'->'data'->'usage'->>'output_tokens')::bigint<=(CASE WHEN standing THEN (invocation.provider_call_bounds->>'maxOutputTokens')::bigint
+      ELSE (permit->'verified_quote'->>'maxOutputTokens')::bigint END)
     AND p->'response'->'data'->>'id'~'^resp_[A-Za-z0-9_-]{4,160}$'
     AND (invocation.response IS NULL OR invocation.response=p->'response') THEN
   UPDATE reality_internal.osc_exact_reasoning_invocations_v1 SET response=p->'response'
@@ -595,3 +595,4 @@ grep -q 'not permitted to log in' "$pg_dir/new.log"
 [[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
  or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
 echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
+
