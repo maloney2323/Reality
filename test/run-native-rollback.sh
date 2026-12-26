@@ -52,45 +52,7 @@ ALTER TABLE reality_internal.osc_exact_reasoning_invocations_v1
  ADD CONSTRAINT osc_exact_invocation_existing_coverage_v1 CHECK (
   (reserved_microusd IS NOT NULL AND provider_coverage_receipt IS NULL AND provider_call_bounds IS NULL AND provider_dispatch_claimed_at IS NULL)
   OR (reserved_microusd IS NULL AND provider_coverage_receipt IS NOT NULL
-      AND provider_coverage_receipt~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
- AND provider_call_bounds IS NOT NULL));
+      AND provider_coverage_receipt~'^sha256:[a-f0-9]{64}$' AND provider_call_bounds IS NOT NULL));
 CREATE FUNCTION reality_internal.osc_existing_provider_coverage_current_v1(g jsonb)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $f$
  SELECT COALESCE(
@@ -100,162 +62,10 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $f$
    AND g->'providerCoverage'->>'owner'=g->>'owner'
    AND g->'providerCoverage'->>'deployment'=g->>'deployment'
    AND g->'providerCoverage'->>'authorityDoc'=g->>'authorityDoc'
-   AND g->'providerCoverage'->>'providerCoverageReceipt'~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
-   AND g->'providerCoverage'->>'providerProject'~'^proj_[A-Za-z0-9_-]{4,96}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
-   AND g->'providerCoverage'->>'model'~'^[A-Za-z0-9][A-Za-z0-9._-]{1,70}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
-   AND CASE WHEN g->'providerCoverage'->>'expiresAt'~'^[0-9]{13}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+   AND g->'providerCoverage'->>'providerCoverageReceipt'~'^sha256:[a-f0-9]{64}$'
+   AND g->'providerCoverage'->>'providerProject'~'^proj_[A-Za-z0-9_-]{4,96}$'
+   AND g->'providerCoverage'->>'model'~'^[A-Za-z0-9][A-Za-z0-9._-]{1,70}$'
+   AND CASE WHEN g->'providerCoverage'->>'expiresAt'~'^[0-9]{13}$'
      THEN (g->'providerCoverage'->>'expiresAt')::bigint>pg_catalog.date_part('epoch',pg_catalog.statement_timestamp())*1000
      ELSE false END
    AND g->'providerCoverage'->>'existingBillingAuthorized'='true'
@@ -344,127 +154,13 @@ BEGIN
  OR p->>'effect' IS DISTINCT FROM 'READ_ONLY_OPERATIONAL_ADVISORY'
  OR p->>'execution_authorized' IS DISTINCT FROM 'false'
  OR p->>'installation_authorized' IS DISTINCT FROM 'false'
- OR coalesce(p->>'authorityDoc','')!~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
- OR coalesce(p->>'ledgerScope','')!~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+ OR coalesce(p->>'authorityDoc','')!~'^sha256:[a-f0-9]{64}$'
+ OR coalesce(p->>'ledgerScope','')!~'^sha256:[a-f0-9]{64}$'
  OR coalesce(p->>'subjectKind','') NOT IN ('SYSTEM_SCOPE','OPEN_OBLIGATION')
  OR (p->>'subjectKind'='SYSTEM_SCOPE' AND p->>'standingMandate' IS DISTINCT FROM 'true')
  OR (p->>'subjectKind'='OPEN_OBLIGATION' AND coalesce(p->>'obligation','')='')
  OR p->>'owner' IS NULL OR p->>'root' IS NULL OR p->>'worldline' IS NULL OR p->>'channelId' IS NULL
- OR coalesce(p->>'deployment','')!~'^dpl_[a-zA-Z0-9]{8,96}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+ OR coalesce(p->>'deployment','')!~'^dpl_[a-zA-Z0-9]{8,96}$'
  OR (p ? 'providerCoverage' AND (NOT reality_internal.osc_existing_provider_coverage_current_v1(p)
    OR p->>'ownerPolicyMaxCents' IS NOT NULL OR p->>'explicitCappedInquiry'='true'))
  OR (p->>'ownerPolicyMaxCents' IS NOT NULL AND p->>'explicitCappedInquiry' IS DISTINCT FROM 'true')
@@ -558,45 +254,7 @@ BEGIN
    (sig,s->'projectionDigest',s->'deliveryReceipt') THEN RETURN NULL; END IF;
  IF p_phase='projection' THEN RETURN basis->'projection'; END IF;
  k:=p->>'key'; d:=p->>'requestDigest';
- IF coalesce(k,'')!~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
- THEN RETURN NULL; END IF;
+ IF coalesce(k,'')!~'^sha256:[a-f0-9]{64}$' THEN RETURN NULL; END IF;
  IF p_phase='read_advisory' THEN
   SELECT * INTO a FROM reality_internal.osc_exact_advisory_receipts_v1 WHERE receipt_key=k AND binding=bind;
   IF NOT FOUND THEN RETURN NULL; END IF;
@@ -645,83 +303,7 @@ echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and 
   IF NOT FOUND OR a.record-'receipt' IS DISTINCT FROM pkt THEN RETURN NULL; END IF;
   RETURN a.record;
  END IF;
- IF coalesce(d,'')!~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
- OR coalesce(p->>'model','')!~'^[A-Za-z0-9][A-Za-z0-9._-]{1,70}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+ IF coalesce(d,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(p->>'model','')!~'^[A-Za-z0-9][A-Za-z0-9._-]{1,70}$'
  THEN RETURN NULL; END IF;
  IF p_phase='prepare_reasoning' THEN
   IF (p->>'channelId',p->>'effect',p->>'provider') IS DISTINCT FROM
@@ -780,45 +362,7 @@ echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and 
  OR permit->'model' IS DISTINCT FROM p->'model'
  OR permit->'channelId' IS DISTINCT FROM s->'channelId'
  OR NOT coalesce((permit->>'expiresAt')::bigint>pg_catalog.date_part('epoch',pg_catalog.clock_timestamp())*1000,false)
- OR coalesce(permit->>'permitReceipt','')!~'^sha256:[a-f0-9]{64}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+ OR coalesce(permit->>'permitReceipt','')!~'^sha256:[a-f0-9]{64}$'
  OR (NOT standing AND coalesce((permit->>'capCents')::bigint,0) NOT BETWEEN 1 AND 1000000) THEN RETURN NULL; END IF;
  IF p_phase='read_permit' THEN
   RETURN permit||sig||pg_catalog.jsonb_build_object('projectionDigest',s->'projectionDigest',
@@ -887,126 +431,12 @@ echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and 
     AND p->'response'->>'status'='UNTRUSTED_ADVISORY_ONLY'
     AND p->'response'->>'production_changed'='false'
     AND p->'response'->'data'->>'model'=permit->>'model'
-    AND p->'response'->'data'->'usage'->>'input_tokens'~'^[0-9]{1,6}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
-    AND p->'response'->'data'->'usage'->>'output_tokens'~'^[0-9]{1,6}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+    AND p->'response'->'data'->'usage'->>'input_tokens'~'^[0-9]{1,6}$'
+    AND p->'response'->'data'->'usage'->>'output_tokens'~'^[0-9]{1,6}$'
     AND (standing OR (p->'response'->'data'->'usage'->>'input_tokens')::bigint<=(permit->'verified_quote'->>'inputTokens')::bigint)
     AND (p->'response'->'data'->'usage'->>'output_tokens')::bigint<=CASE WHEN standing THEN (invocation.provider_call_bounds->>'maxOutputTokens')::bigint
       ELSE (permit->'verified_quote'->>'maxOutputTokens')::bigint END
-    AND p->'response'->'data'->>'id'~'^resp_[A-Za-z0-9_-]{4,160}p=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
-printf "ALTER ROLE reality_osc_worker_runtime LOGIN PASSWORD '%s';\n" "$p" | admin
-admin -c "create table public.fixture_preserved (value text);
-insert into public.fixture_preserved values ('pre-existing');
-insert into reality_internal.osc_exact_advisory_receipts_v1(receipt_key,binding,input_digest,output_digest,receipt_digest,record)
- values('sha256:'||repeat('1',64),'{}','sha256:'||repeat('2',64),'sha256:'||repeat('3',64),'sha256:'||repeat('4',64),'{\"durable\":true,\"fixture\":true}');"
-receipt(){ admin -c "select encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') from reality_internal.osc_exact_advisory_receipts_v1 t"; }
-before=$(receipt)
-worker(){ PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 "$@"; }
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Exercise the identity guard on the fixture before applying a permitted rollback.
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select false';"
-if admin -f "$root/sql/reality-osc-passive-rollback-v1.sql" >"$pg_dir/wrong.log" 2>&1; then exit 1; fi
-grep -q 'OSC rollback requires the exact isolated database' "$pg_dir/wrong.log"
-admin -c "create or replace function reality_internal.isolated_checkpoint_database_identity_v1() returns boolean language sql as 'select true';"
-[[ $(worker -c "select public.reality_osc_exact_advisory_ledger_v1('scope','{}') is null") == t ]]
-# Hold a connection open across rollback; it must lose future access too.
-mkfifo "$pg_dir/worker.in"
-exec 8<>"$pg_dir/worker.in"
-PGPASSWORD="$p" psql -X -w -U reality_osc_worker_runtime -Atq -v ON_ERROR_STOP=1 \
- -v VERBOSITY=verbose <"$pg_dir/worker.in" >"$pg_dir/worker.log" 2>&1 & pid=$!
-printf "select 'pre-existing-session-attached';\n" >&8
-for i in $(seq 1 40); do grep -q pre-existing-session-attached "$pg_dir/worker.log" && break; sleep .1; done
-grep -q pre-existing-session-attached "$pg_dir/worker.log"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-admin -f "$root/sql/reality-osc-passive-rollback-v1.sql"
-printf "select public.reality_osc_exact_advisory_ledger_v1('scope','{}');\n" >&8
-if wait "$pid"; then exit 1; fi
-grep -q 42501 "$pg_dir/worker.log"
-if worker -c 'select 1' >"$pg_dir/new.log" 2>&1; then exit 1; fi
-grep -q 'not permitted to log in' "$pg_dir/new.log"
-[[ $(receipt) == "$before" ]]
-[[ $(admin -c "select value from public.fixture_preserved") == pre-existing ]]
-[[ $(admin -c "select count(*) from pg_roles where rolcanlogin and rolname in
- ('reality_osc_trigger_runtime','reality_osc_worker_runtime','reality_osc_issuer_runtime','reality_osc_verifier_runtime')") == 0 ]]
-[[ $(admin -c "select has_function_privilege('authenticated','public.reality_owner_standalone_osc_install_v1(text,uuid,text)','EXECUTE')
- or has_function_privilege('reality_osc_preview_installer','public.reality_claim_standalone_osc_install_v1(uuid,text,text,jsonb)','EXECUTE')") == f ]]
-echo 'PASS native passive rollback: wrong isolate refused, repeat safe, new and active sessions fenced, owner and installer RPCs withdrawn, durable receipt and pre-existing data preserved'
-
+    AND p->'response'->'data'->>'id'~'^resp_[A-Za-z0-9_-]{4,160}$'
     AND (invocation.response IS NULL OR invocation.response=p->'response') THEN
   UPDATE reality_internal.osc_exact_reasoning_invocations_v1 SET response=p->'response'
    WHERE invocation_id=invocation.invocation_id AND response IS NULL;
