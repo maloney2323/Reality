@@ -5,6 +5,7 @@ import {resolveReliabilityBenchmarkDb}
  from '../../src/reality-reliability-db-boundary-v0.1.js';
 import {discoverGovernedCapabilityAudit,saveGovernedCapabilityAudit}
  from '../../src/reality-customer-capability-discovery-audit-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
 export const maxDuration=120;
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
@@ -37,7 +38,8 @@ export default async function handler(req,res){
   const saved=await saveGovernedCapabilityAudit({
    report,ownerId:session.user_id,db,
   });
-  return res.status(200).json({ok:true,...saved});
+  return res.status(200).json({ok:true,...saved,
+   architectural_self_knowledge:Universe.projectArchitectureSelfKnowledge({discovery:saved})});
  }catch(error){
   console.warn('REALITY_GOVERNED_CAPABILITY_AUDIT_UNAVAILABLE',
    String(error?.message||'').startsWith('CAPABILITY_DISCOVERY_AUDIT_')?

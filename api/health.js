@@ -1,3 +1,13 @@
+import {readPpfOpenAiTrial} from '../src/reality-isolate-ppf-openai-trial-v1.js';
+
+// Structural readiness only: no database, provider, secret values or owner IDs.
+// This matches the deployment's staged identity, not approval or Start status.
+function matchesStagedTrial(requestedTrial) {
+  if(typeof requestedTrial!=='string'||process.env.REALITY_ISOLATE_GITHUB_TRIAL_RELEASE===undefined||
+    process.env.REALITY_ISOLATE_PPF_DRAFT_REVIEW!=='1')return false;
+  try { return readPpfOpenAiTrial()?.trial===requestedTrial; } catch { return false; }
+}
+
 function sourceProvenance() {
   return {
     git_provider: process.env.VERCEL_GIT_PROVIDER || null,
@@ -18,6 +28,7 @@ export default function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+  res.setHeader('Cache-Control', 'no-store');
   return res.status(200).json({
     ok: true,
     service: 'Reality Core API',
@@ -33,6 +44,7 @@ export default function handler(req, res) {
     server_execution_bridge_configured: Boolean(process.env.REALITY_EXECUTION_CONNECTOR_URL && process.env.REALITY_EXECUTION_VERIFIER_URL),
     server_execution_bridge_requires_explicit_authorization: true,
     source_provenance: sourceProvenance(),
+    staged_github_trial_binding_matches: matchesStagedTrial(req.query?.check_staged_github_trial),
     bounded_self_context: 'reality-independent-self-context-v0.8',
     on_demand_web_research_available: true,
     full_code_inspection_executed_by_transport: false,

@@ -12,6 +12,7 @@ on:
       - .github/workflows/reality-current-turn-release.yml
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - src/reality-current-turn-release-v1.js
       - src/reality-model-gateway-v0.1.js
       - src/reality-chat-research-bridge-v1.js

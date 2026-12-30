@@ -116,9 +116,12 @@ test('Chat resolves fork before saving the next user message and blocks goal mut
  const sql=readFileSync(new URL('../supabase/migrations/20261105174000_chat_single_successor_preview.sql',import.meta.url),'utf8');
  assert.ok(api.indexOf('resolvePrivateChatContinuity(')<api.indexOf('recordPrivateMessage(session'));
  assert.match(api,/CHAT_FORK_GOAL_MUTATION_REQUIRES_INDEPENDENT_RECONCILIATION/);
- assert.match(api,/fork_recovery_audit:continuity.fork_recovery/);
- assert.match(api,/expectedRevision:continuity.verified_prior_goal_cas\?/);
- assert.match(api,/expectedLastEventId:continuity.verified_prior_goal_cas\?/);
+ // Goal mutation now stops on a fork; the ordinary read-only response
+ // never transfers goal authority or enters the old recovery orchestration.
+ assert.match(api,/if\(continuity\.fork_recovery&&goalCommand\)\s*fail\('CHAT_FORK_GOAL_MUTATION_REQUIRES_INDEPENDENT_RECONCILIATION'/);
+ assert.match(api,/expectedRevision:goalAtGeneration\.transition_count/);
+ assert.match(api,/expectedLastEventId:goalAtGeneration\.recent_transition_receipts\.at\(-1\)\?\.event_id\|\|null/);
+ assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
  assert.match(runtime,/recoveryAudit.independent_tip_hashes.map\(x=>x.event_id\)/);
  assert.match(runtime,/orderContinuityHistory\(rows\)/);
  assert.match(runtime,/\['RAW_SIGNAL','TRANSFORMATION','OBSERVATION'\]/);

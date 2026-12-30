@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Reality Chat</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0d1017;color:#f1f4f8}
+main{max-width:48rem;margin:auto;padding:1rem}button,input,textarea,select{font:inherit;padding:.6rem}
+textarea{width:100%;min-height:5rem;box-sizing:border-box}label{display:block;margin-bottom:.7rem}
+header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+form{margin-top:1rem}.bubble{white-space:pre-wrap;padding:1rem;border-radius:1rem;background:#18283c;margin:.5rem 0}
+.bubble[data-role=user]{background:#153864} [hidden]{display:none!important} .status{min-height:1.4rem}
+a{color:#9cccff}.toolbar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+#advisories{margin:1rem 0;border:1px solid #345069;background:#111e2d;border-radius:.85rem;padding:1rem;overflow-wrap:anywhere}
+#advisories h2{font-size:1rem;margin:0}#advisories header{gap:.5rem;flex-wrap:wrap}
+#advisories button{color:#b4deff;background:transparent;border:1px solid #41617e;border-radius:.5rem}
+#advisories article{border-top:1px solid #345069;margin-top:.75rem}
+#advisories p{white-space:pre-wrap;margin:.6rem 0}
+#advisories summary{cursor:pointer;color:#b4deff}
+#readstate,#advisories small,.evidence-actions small{color:#b4cadd;font-size:.9rem}
+.evidence-actions{margin-top:.75rem;padding-top:.6rem;border-top:1px solid #48617e;white-space:normal;overflow-wrap:anywhere}
+.evidence-actions button{margin:.25rem .4rem .25rem 0;border:1px solid #7194ba;background:#101f35;color:#f1f4f8;border-radius:.5rem}
+.evidence-actions p{margin:.4rem 0}
+
+*{box-sizing:border-box}main{max-width:46rem;padding:1rem clamp(.85rem,3vw,2rem) 2rem}
+h1{font-size:1.55rem;letter-spacing:-.04em}header small{color:#b4cadd}
+body{margin:0}button,select,input,textarea{border:1px solid #40536a;border-radius:.65rem;background:#152234;color:inherit;min-height:44px}
+button{cursor:pointer}button:disabled{opacity:.65}input,select{display:block;width:100%;margin-top:.4rem}
+button#send,#signin button,#resume{background:#91dcce;color:#092323;font-weight:650;border:none;padding-inline:1.1rem}
+.toolbar label{width:100%;min-width:0}.toolbar{margin-bottom:1rem}.bubble{overflow-wrap:anywhere;line-height:1.48}
+.bubble p{margin:.4rem 0}.bubble strong{font-size:.84rem;color:#bdd5f0}.status:empty{display:none}
+#recovery{padding:1rem;border:1px solid #437768;background:#132c30;border-radius:.8rem;margin-top:1rem}
+#recovery p{margin:0 0 .75rem}.note{font-size:.88rem;line-height:1.5;color:#bbccdf}
+#composer button{min-width:7rem}a{color:#9de0d6}
+#progress{border:1px solid #325268;background:#101d29;padding:1rem;border-radius:16px;margin:.8rem 0}
+#progress h2{margin:0;font-size:1.06rem}#progress header{flex-wrap:wrap;gap:.5rem}
+#progress button{border:1px solid #497489;background:#122638;color:#cae8fe;font-size:.87rem;border-radius:10px}
+#progress p{font-size:.92rem;line-height:1.45;margin:.55rem 0}
+#progress h3{font-size:.82rem;color:#abbfeb;margin:.85rem 0 .15rem}
+#progress section{border-top:1px solid #2a4050}#progress section+section h3{color:#9de0d6}#progress section:last-of-type h3{color:#e5b7f9}
+#progress small{color:#c3cfdb}
+#history-access{margin:.9rem 0;padding:1rem;border:1px solid #46766f;background:#10252a;border-radius:1rem;overflow-wrap:anywhere}
+#history-access header{flex-wrap:wrap}#ha-title{font-size:1.05rem;margin:0}
+#ha-body ol{padding-left:1.6rem;font: 15px/1.55 monospace}#ha-body li{margin:.8rem 0;padding:.25rem 0;border-bottom:1px solid #36524e}
+#history-access header{gap:.75rem}#history-access button{width:100%;min-height:48px}
+#history-access label{display:block;margin-top:1rem}
+#history-access{font-family:system-ui,sans-serif;line-height:1.45}
+#history-access .note{font-size:1rem}
+#ha-min{min-height:48px}
+#ha-body button{background:#91dcce;color:#092323;font-weight:650}
+#ha-state:empty{display:none}
+</style>
+</head>
+<body><main>
+<header><h1>Reality Chat</h1><small>Private preview</small></header>
+<p id="status" class="status" role="status"></p>
+<form id="signin" hidden>
+<label>Email <input name="email" type="email" autocomplete="username" required></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+<button>Sign in</button>
+</form>
+<section id="chat" hidden>
+<div class="toolbar"><button id="signout">Sign out</button></div>
+<section id="history-access" aria-labelledby="ha-title">
+<header><h2 id="ha-title">Historical PPF review</h2><button type="button" id="ha-check">Check permission</button></header>
+<p class="note">One read-only worker check. No calls to a model, jobs, publication or learning.</p>
+<label>Maximum permission duration in minutes
+<input type="number" id="ha-min" min="1" max="120" step="1" required placeholder="1 to 120"></label>
+<p id="ha-state" role="status"></p><div id="ha-body"></div>
+</section>
+</section></main>
+<script type="module">
+const $=id=>document.getElementById(id), session='/api/reality/personal-session', chat='/api/reality/personal-chat';
+let conversation=null,busy=false,view=0;
+function clearSession(){
+ resetHistory();minutes.value="";$('chat').hidden=true;$('signin').hidden=false;
+}
+const status=text=>{$('status').textContent=text;};
+async function json(url,opts={}){
+ const resp=await fetch(url,{cache:'no-store',credentials:'same-origin',...opts});
+ if(!resp.ok){if(resp.status===401)clearSession();const error=new Error('request failed');error.status=resp.status;
+  if(resp.status===503||resp.status===409){try{
+   const b=await resp.json();
+   if(b.error==='CHAT_EVIDENCE_REVIEW_NO_REPLY'||(b.stage==='ORDINARY_CHAT_STANDING_AUTHORITY'&&b.error==='CHAT_PROVIDER_CONNECTION_UNAVAILABLE'))error.code=b.error;
+  }catch{}}throw error;}
+ return resp.json();
+}
+const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function openChat(){
+ const login=await json(session);
+ $('signin').hidden=login.authenticated;$('chat').hidden=!login.authenticated;
+ if(!login.authenticated){clearSession();return;}
+}
+$('signin').addEventListener('submit',async e=>{
+ e.preventDefault();if(busy)return;busy=true;
+ const form=e.currentTarget, data=new FormData(form);status('Signing in…');
+ try{await json(session,post({email:data.get('email'),password:data.get('password')}));form.reset();await openChat();status('');}
+ catch(error){form.elements.password.value='';status(error.status===401?'Sign-in failed. Check your email and password.':'Chat could not open your session. Please wait before trying again.');}
+ finally{busy=false;}
+});
+$('signout').addEventListener('click',async()=>{
+ if(busy)return;busy=true;
+ clearSession();try{await json(session,{method:'DELETE'});status('');}
+ catch{status('Could not confirm sign-out. Reload to check your session.');}
+ finally{busy=false;}
+});
+const hCard=$('ha-body'),hState=$('ha-state'),minutes=$('ha-min');
+let hTurn=0,hTimer,hSending=false;
+function resetHistory(){
+ ++hTurn;clearTimeout(hTimer);hCard.replaceChildren();hState.textContent='';
+}
+function hAdd(tag,text,root=hCard){
+ const node=document.createElement(tag);node.textContent=text;root.append(node);return node;
+}
+function hButton(label,event){
+ const b=hAdd('button',label);b.type='button';b.onclick=event;return b;
+}
+function hTime(iso){
+ return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'}).format(new Date(iso))+' · '+iso;
+}
+async function historyRequest(action='inspect',prior){
+ if(hSending||$('chat').hidden||window.top!==window.self)return;
+ if(action!=='revoke'&&!minutes.reportValidity())return;
+ const seconds=minutes.valueAsNumber*60;
+ const body=action==='inspect'?{action,seconds}:action==='approve'?
+  {action,id:prior.id,seconds,fingerprint:prior.fingerprint}:{action,id:prior.id};
+ resetHistory();const turn=hTurn;
+ hSending=true;$('ha-check').disabled=minutes.disabled=true;
+ hState.textContent='Checking permission…';
+ const start=performance.now();
+ try{
+  const x=await json(chat+'?osc_history=1',{...post(body),signal:AbortSignal.timeout(18000)});
+  if(turn!==hTurn||$('chat').hidden)return;
+  if(!x.ok)throw Error();
+  const d=x.decision;
+  if(!d){hState.textContent='No request available.';return}
+  if(d.state==='REVOKED'){hState.textContent='Permission revoked.';return}
+  if(d.state==='EXPIRED'){hState.textContent='Request expired. A fresh request is required.';return}
+  hState.textContent=d.state==='PENDING'?'Review all receipts before approving.':d.state==='ACTIVE'?'Worker window active.':'Approved. Worker activation is separate.';
+  hAdd('p','Request expires '+hTime(d.deadline));
+  hAdd('p','Worker · '+d.worker);
+  hAdd('p','Request · '+d.id);
+  hAdd('p','Only receipt IDs, review status, confidence labels and visibility are in scope. The worker cannot read the advisory text.');
+  hAdd('strong',d.receipts.length+' requested receipts');
+  const list=hAdd('ol','');for(const ref of d.receipts)hAdd('li',ref,list);
+  if(d.state==='PENDING'){
+   const expires=Date.parse(d.deadline)-Date.parse(d.checked);
+   const left=()=>expires-(performance.now()-start);
+   const expire=()=>{if(turn===hTurn){resetHistory();hState.textContent='Request expired. Check permission again.'}};
+   if(left()<=0)return expire();
+   hAdd('p','Permission lasts up to '+d.seconds/60+' minutes from approval and ends by the request deadline. One receipt will be removed before full revocation.');
+   hButton('Approve read-only check',()=>{
+    if(turn!==hTurn||minutes.valueAsNumber*60!==d.seconds)return;
+    if(left()<=0)return expire();
+    void historyRequest('approve',d);
+   });
+   hTimer=setTimeout(expire,Math.min(2147483647,left()));
+  }else if(['APPROVED','ACTIVE'].includes(d.state)){
+   hAdd('p','Permission expires '+hTime(d.permit_until));
+   hButton('Revoke permission',()=>{if(turn===hTurn)void historyRequest('revoke',d)});
+  }else throw Error();
+ }catch{
+  if(turn===hTurn){resetHistory();hState.textContent='Permission could not be confirmed. Check again before taking action.'}
+ }finally{
+  hSending=false;$('ha-check').disabled=minutes.disabled=false;
+ }
+}
+minutes.oninput=resetHistory;
+$('ha-check').onclick=()=>historyRequest();
+window.addEventListener('pagehide',resetHistory);
+
+try{await openChat();}catch{status('This Preview could not load your session. Your password has not been checked.');}
+</script></body></html>

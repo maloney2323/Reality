@@ -98,7 +98,36 @@ test('public research permission originates in server-side Chat adapter, not bro
  const handler=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const source=readFileSync(new URL('../src/reality-live-intelligence-orchestration-v0.1.js',import.meta.url),'utf8');
  assert.match(handler,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
- assert.match(handler,/published_research_references:publishedReferencesForChat\(text\)/);
+ assert.match(handler,/publishedResearchReferences:publishedReferencesForChat\(text\)/);
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(shared,/published_research_references:publishedResearchReferences/);
  assert.match(source,/publicResearchEnabled: publicResearchEnabled === true/);
  assert.doesNotMatch(handler,/req\.body\?\.publicResearchEnabled/);
+});
+
+
+test('hosted research request contains current public question and static public references only',async()=>{
+ const calls=[];
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'test-key',model:'fixture',
+  fetchImpl:fakeProvider(calls),publicResearchEnabled:true,systemContext:{
+   conversation_continuity:{recent_exchanges:[{text:'PRIVATE_TRANSCRIPT_CANARY'}]},
+   universe_context_entries:[{summary:'PRIVATE_UNIVERSE_CANARY'}],
+   owner_business_context:{owner_id:'PRIVATE_OWNER_CANARY'},
+   published_research_references:[{title:'PRIVATE_CALLER_REFERENCE_CANARY'}]
+  }});
+ const payload=JSON.stringify(calls[0].payload);
+ assert.doesNotMatch(payload,/PRIVATE_.*CANARY|research:test/);
+ assert.match(payload,/NASA labor statistics/);
+ assert.match(payload,/20160008693/);
+ assert.equal(result.research_readback.status,'PROVIDER_SEARCH_COMPLETED_WITH_SOURCE_URLS');
+ assert.equal(result.research_readback.private_universe_context_sent_to_hosted_search,false);
+});
+test('private mixed explicit request retains local cognition without hosted search',async()=>{
+ const calls=[];
+ const mixed={...signal,fragments:[{cleaned_text:'Search the web for my private account data'}]};
+ const result=await invokeRealityModel({governedSignal:mixed,apiKey:'test-key',model:'fixture',
+  publicResearchEnabled:true,fetchImpl:fakeProvider(calls,{id:'local',status:'completed',output_text:'I can discuss the question.'})});
+ assert.equal(calls[0].payload.tools,undefined);
+ assert.match(result.answer,/Public web search was not used/);
+ assert.equal(result.research_readback.status,'PUBLIC_SEARCH_NOT_USED_PRIVATE_OR_MIXED_INPUT');
 });

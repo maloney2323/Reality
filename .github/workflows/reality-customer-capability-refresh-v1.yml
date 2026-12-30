@@ -10,6 +10,7 @@ on:
       - '.github/workflows/reality-customer-capability-refresh-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'api/reality/personal-capability-discovery-audit.js'
       - 'src/reality-customer-capability-discovery-audit-v1.js'

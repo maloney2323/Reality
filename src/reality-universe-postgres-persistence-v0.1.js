@@ -54,6 +54,16 @@ export function createUniversePostgresPersistence({
     return rows[0] || null;
   }
 
+  // Exact single-event read. An archived proof remains data: this accessor
+  // cannot reconstruct a prior authority chain or write a Universe event.
+  async function readExactEvidenceEvent(eventId) {
+    const id=required('EVENT_ID',eventId);
+    const query=new URLSearchParams({event_id:'eq.'+id,limit:'2',
+      select:'event_id,continuity_root_id,event_kind,payload,provenance,lineage_hash'});
+    const rows=await request('universe_events?'+query.toString());
+    return Array.isArray(rows)&&rows.length===1&&rows[0]?.event_id===id?rows[0]:null;
+  }
+
   async function latestEvent({ continuityRootId, worldlineId }) {
     // Never infer the tail of a cryptographic lineage from timestamps.
     // A child can be written later with an EARLIER assertion_time than its
@@ -169,14 +179,56 @@ export function createUniversePostgresPersistence({
     return Object.freeze({ ...event, ...record, prior_lineage_hash: priorLineageHash, status: 'PERSISTED' });
   }
 
-  async function reconstruct({ continuityRootId, worldlineId, assertionTime = new Date().toISOString() }) {
-    const params = new URLSearchParams({
-      continuity_root_id: 'eq.' + required('CONTINUITY_ROOT_ID', continuityRootId),
-      worldline_id: 'eq.' + required('WORLDLINE_ID', worldlineId),
-      assertion_time: 'lte.' + assertionTime,
-      order: 'assertion_time.asc,created_at.asc,event_id.asc',
-    });
-    return request('universe_events?' + params.toString());
+  async function reconstruct({ continuityRootId, worldlineId, assertionTime = new Date().toISOString(), recordedByCutoff = false }) {
+    // Explicit historical reads also exclude later backfills. Keep ordinary
+    // continuity recovery unchanged. The caller still verifies lineage.
+    if (typeof recordedByCutoff !== 'boolean') throw Error('HISTORICAL_CUTOFF_INVALID');
+    if (recordedByCutoff) {
+      if (typeof assertionTime !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(assertionTime) ||
+          !Number.isFinite(Date.parse(assertionTime))) throw Error('HISTORICAL_CUTOFF_INVALID');
+      const iso = new Date(assertionTime).toISOString();
+      if (iso.slice(0,19) !== assertionTime.slice(0,19)) throw Error('HISTORICAL_CUTOFF_INVALID');
+      assertionTime = iso;
+    }
+    // Full canonical history, not the first PostgREST page. Freeze the
+    // assertion-time cutoff and keep a deterministic, unique sort order
+    // across pages. The runtime's existing integrity verifier checks the
+    // reconstructed parent chain and hashes before using it for cognition.
+    const root = required('CONTINUITY_ROOT_ID', continuityRootId);
+    const worldline = required('WORLDLINE_ID', worldlineId);
+    const history = [], seen = new Set();
+    const pageSize = 400;
+    for (let offset = 0;; offset += pageSize) {
+      const params = new URLSearchParams({
+        continuity_root_id: 'eq.' + root,
+        worldline_id: 'eq.' + worldline,
+        assertion_time: 'lte.' + assertionTime,
+        ...(recordedByCutoff ? {created_at:'lte.' + assertionTime} : {}),
+        order: 'assertion_time.asc,created_at.asc,event_id.asc',
+        limit: String(pageSize),
+        offset: String(offset),
+      });
+      const page = await request('universe_events?' + params.toString());
+      if (!Array.isArray(page) || page.length > pageSize)
+        throw Error('CONTINUITY_RECONSTRUCTION_PAGE_INVALID');
+      for (const row of page) {
+        if (!row?.event_id || seen.has(row.event_id))
+          throw Error('CONTINUITY_RECONSTRUCTION_DUPLICATE_OR_INVALID');
+        if (row.continuity_root_id !== root || row.worldline_id !== worldline)
+          throw Error('CONTINUITY_RECONSTRUCTION_SCOPE_MISMATCH');
+        if (recordedByCutoff && [row.created_at,row.assertion_time].some(value => {
+          if (typeof value !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return true;
+          const delta = Date.parse(value) - Date.parse(assertionTime);
+          // Postgres can retain microseconds beyond JS millisecond precision.
+          return !Number.isFinite(delta) || delta > 0 ||
+            (delta === 0 && /\.\d{3}\d*[1-9]/.test(value));
+        })) throw Error('HISTORICAL_CUTOFF_UNVERIFIED');
+        seen.add(row.event_id);
+        history.push(row);
+      }
+      if (page.length < pageSize) break;
+    }
+    return history;
   }
 
   async function getCapability(capabilityId, version) {
@@ -189,5 +241,5 @@ export function createUniversePostgresPersistence({
     return rows[0] || null;
   }
 
-  return Object.freeze({ version: UNIVERSE_POSTGRES_PERSISTENCE_VERSION, appendEvent, reconstruct, getCapability });
+  return Object.freeze({ version: UNIVERSE_POSTGRES_PERSISTENCE_VERSION, appendEvent, reconstruct, getCapability, readExactEvidenceEvent });
 }

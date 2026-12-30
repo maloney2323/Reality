@@ -11,6 +11,7 @@ on:
       - '.github/workflows/reality-live-intelligence-orchestration-v0.1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-live-intelligence-orchestration-v0.1.js'
       - 'src/reality-model-gateway-v0.1.js'
       - 'src/reality-governed-fragmented-signal-cleaner-v0.1.js'

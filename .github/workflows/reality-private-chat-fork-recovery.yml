@@ -12,6 +12,7 @@ on:
       - .github/workflows/reality-private-chat-fork-recovery.yml
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - src/reality-private-chat-continuity-recovery-v1.js
       - src/reality-continuity-spine-runtime-v0.1.js
       - src/reality-live-intelligence-orchestration-v0.1.js

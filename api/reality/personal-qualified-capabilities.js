@@ -1,8 +1,7 @@
 // Read-only and owner-scoped. Does not install, authorize, or resume a job.
 import {authenticatedChatSession,privateChatConfig}
  from '../../src/reality-private-chat-auth-v0.1.js';
-import {resolveReliabilityBenchmarkDb}
- from '../../src/reality-reliability-db-boundary-v0.1.js';
+import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
 import {createCapabilityValueReport,summarizeQualifiedCapabilityValueReports}
  from '../../src/reality-capability-value-report-v1.js';
 import {assessTwoAuthorizationExecutionPreflight}
@@ -18,7 +17,7 @@ export default async function handler(req,res){
   if(!session)return res.status(401).json({ok:false,error:'CHAT_SIGN_IN_REQUIRED'});
   if(Object.keys(req.query||{}).length)
    return res.status(400).json({ok:false,error:'CLIENT_SCOPE_NOT_ACCEPTED'});
-  const db=resolveReliabilityBenchmarkDb();
+  const db=resolvePrivateConversationDatabase(session);
   if(!db?.strictSecrets||!db.secretKey||
     db.url!==session.config.url||
     db.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)

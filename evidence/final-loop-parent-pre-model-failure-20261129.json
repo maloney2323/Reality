@@ -1,0 +1,16 @@
+{
+  "schema": "reality-final-loop-parent-pre-model-external-witness-v1",
+  "log_source": "VERCEL_RUNTIME_LOG",
+  "request_id": "bmcd2-1795916657616-fad1180f8f63",
+  "observed_at": "2026-11-29T01:44:23.590Z",
+  "deployment_id": "dpl_EHE6fBdb64iHhCdJau2FtonbAaph",
+  "release_sha": "fb2bf1570f7cb2cf7c76a3d1e546f2b9874877cd",
+  "status": "FINAL_LOOP_PARENT_INTEGRATION_PROVIDER_OR_PATCH_UNVERIFIED",
+  "event_id": "edbb128c-ff6b-48a0-9a4f-7a496ed83632",
+  "batch_id": "21e0f98c-4ed6-4e64-83fb-12b1de4e4779",
+  "worker_run_id": "2af9cf04-e3e2-4471-b9f0-393938db7825",
+  "integration_claim_id": "954fec97-35cb-40ed-a0b1-aa5956786dfb",
+  "source_path": "src/reality-final-loop-parent-integration-worker-v1.js",
+  "source_checkpoint": "recheck catch returns before gateway construction or finalLoopParentIntegrationAdvisory",
+  "scope": "External operator witness: Vercel checkpoint joined to the signed wake and exact DB batch claim; not a database-generated proof or authorization."
+}

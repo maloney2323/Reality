@@ -9,6 +9,7 @@ on:
       - '.github/workflows/reality-model-gateway-v0.1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-model-gateway-v0.1.js'
       - 'api/reality/model.js'
       - 'test/reality-model-gateway-v0.1.test.js'

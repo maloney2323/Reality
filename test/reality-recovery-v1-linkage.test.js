@@ -23,8 +23,11 @@ const universe=()=>({
   missing_capabilities:[...original.missing_capabilities]}],
  capabilities:[],particles:[],evidence:[],
 });
+// Controlled fixture supplies the existing explicit qualified-gap input.
+// A missing inventory entry alone is NOT independent implementation-absence evidence.
+const qualifiedGap=Object.freeze({gap:'MISSING_CAPABILITY',subject:'git.repair.workflow'});
 const required={
- workItem:original,universe:universe(),
+ workItem:original,universe:universe(),capabilityGap:qualifiedGap,
  historicalFailureRefs:['github:actions:run:1','github:actions:run:2'],
  verificationSuiteRef:'tests:frozen-regression',
  inputSchema:{type:'object'},outputSchema:{type:'object'},
@@ -92,7 +95,7 @@ test('v1 missing imports are now resolved and gap projects exact same work',asyn
 test('without a real gap there is no synthesis or implied job completion',async()=>{
  const s=spies(),m=mocks(s);
  const result=await runAutonomousClosurePass({...required,
-  universe:{...universe(),work:[]},...m});
+  capabilityGap:null,universe:{...universe(),work:[]},...m});
  assert.equal(result.state,'NO_CAPABILITY_GAP');
  assert.equal(s.synthesisCalls,0);
  assert.equal(s.mergeCalls,0);
@@ -211,4 +214,13 @@ test('recovery primitives cannot reactivate different original task',()=>{
  assert.equal(continuation.state,'REACTIVATION_READY');
  assert.equal(continuation.job_completed,false);
  assert.equal(handleSynthesisFailure(exp,{nextAttempt:4,attemptLimit:3}).state,'ESCALATED');
+});
+
+test('unknown implementation must be inspected, not treated as a genuine capability gap',async()=>{
+ const s=spies(),m=mocks(s);
+ const result=await runAutonomousClosurePass({...required,capabilityGap:null,...m,authorization:authorize()});
+ assert.equal(result.state,'NO_CAPABILITY_GAP');
+ assert.ok(result.cognition.consequences.some(c=>c.type==='CAPABILITY_QUALIFICATION_REQUIRED'&&c.subject==='git.repair.workflow'));
+ assert.equal(result.cognition.state.derived.capability_reviews[0].implementation_absence_proven,false);
+ assert.equal(s.synthesisCalls,0);assert.equal(s.mergeCalls,0);
 });

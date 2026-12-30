@@ -101,14 +101,15 @@ test('source-read service function is service-role only and cannot authorize or 
  const chat=read('api/reality/personal-chat.js');
  assert.match(chat,/readVerifiedRileySourceWorkForChat/);
  assert.match(chat,/\.\.\.rileySourceWorkObservations/);
- assert.match(chat,/shift_owner_authorization_requires_explicit_button_click:false/);
+ assert.match(chat,/Universe\.projectOwnerConversationContext/);
+ assert.match(read('src/reality-universe-interface-v1.js'),/shift_owner_authorization_requires_explicit_button_click:false/);
 });
 test('main conversation displays qualified source names before opening owner shift button, with no passive automation',()=>{
  const index=read('index.html');
  const client=read('reality-riley-source-work-v1.js');
  assert.match(index,/id="realityRileySourceStatus"/);
  assert.match(index,/id="realityRileySourceList"/);
- assert.match(index,/id="realityRileyShiftLaunchLink" href="\/chat-simple#riley-shift"/);
+ assert.match(index,/id="realityRileyShiftLaunchLink" href="\/shifts"/);
  assert.match(index,/window\.realityRefreshRileyWork/);
  assert.match(index,/<script defer src="\/reality-riley-source-work-v1\.js"><\/script>/);
  assert.match(client,/personal-riley-source-work/);

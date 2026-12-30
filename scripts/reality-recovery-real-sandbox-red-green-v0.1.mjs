@@ -32,7 +32,11 @@ try{
   fail('RECOVERY_ACTUAL_HISTORICAL_IMPORT_FAILURE_NOT_REPRODUCED');
  // Copy the actual previously verified repair into an isolated Git worktree.
  // No GitHub provider POST, capability promotion, external side effects.
- for(const p of [source,orchestrator,testPath]){
+ // The repaired control plane now depends on the current Universe distinction
+ // between unknown inventory and independently proven capability absence.
+ // Copy that exact changed dependency as well; the historical red probe above
+ // remains untouched.
+ for(const p of [source,orchestrator,'src/reality-universe-cognition-v0.1.js',testPath]){
   if(!existsSync(join(root,p)))fail('RECOVERY_VERIFIED_CANDIDATE_MISSING');
   copyFileSync(join(root,p),join(sandbox,p));
  }
@@ -46,7 +50,7 @@ try{
  });
  if(tests.status!==0||
     !/# fail 0/.test(tests.stdout||'')||
-    !/# pass 9/.test(tests.stdout||''))
+    !/# pass 10\b/.test(tests.stdout||''))
   fail('RECOVERY_SAME_ORIGINAL_WORK_REGRESSIONS_NOT_PASSED');
  const receipt={
   proof_version:'reality-real-sandbox-recovery-v0.1',
@@ -59,7 +63,7 @@ try{
   proposed_upgrade_applied_in_sandbox:true,
   repaired_module_import:'PASS',
   same_work_regressions:'PASS',
-  test_summary:'9 passing recovery linkage tests',
+  test_summary:'10 passing recovery linkage tests, including unknown inventory qualification',
   capability_promoted_to_production:false,
   real_world_user_authorization_for_promotion:false,
   novel_code_generation_by_reality:false,
